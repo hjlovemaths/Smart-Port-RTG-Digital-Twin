@@ -218,10 +218,15 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
   function scheduleDraft(){clearTimeout(draftTimer); draftTimer=setTimeout(() => {
     if(!iecsAgent && !composing && !posting && state && !state.busy) api('draft',{text:input.value}).catch(e => status.textContent=e.message);
   }, 250);}
+  let shownOrderReview = null;
   async function poll() {
     if(pollBusy) return; pollBusy = true;
     try {
       state = await api('state');
+      if (iecsAgent && state.order_review?.revision && state.order_review.revision !== shownOrderReview) {
+        shownOrderReview = state.order_review.revision;
+        window.dispatchEvent(new CustomEvent('smartport-iecs-order-review', {detail: state.order_review}));
+      }
       if(!initialized){input.value = state.draft || ''; initialized = true;}
       host.hidden = false; renderResponse(); speech.update(state); layout();
       renderLiveCameras(state.live_camera);

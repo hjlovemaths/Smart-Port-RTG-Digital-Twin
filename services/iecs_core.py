@@ -6,7 +6,9 @@ import copy
 import json
 import math
 import sqlite3
+import time
 from collections import deque
+from uuid import uuid4
 # Kit may cache the services directory before a newly added sibling exists.
 # Resolve the calibration file explicitly instead of depending on that cache.
 import importlib.util
@@ -159,6 +161,7 @@ class IECS:
         self.db.execute('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time REAL, kind TEXT, payload TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT)')
         self.events=deque(maxlen=100)
+        self.open_waits = {}
         self.speed=1.; self.paused=False; self.time=0.
         self.road_claims={};self.planned_roads={};self.work_lanes={}
         self.vehicles={}; self.orders={}; self.containers={}; self.reserved={}; self.equipment={}
@@ -171,6 +174,7 @@ class IECS:
             home=[138.639, (65 if i<=10 else 160)+((i-1)%10)*5.4+2.2,.085]
             self.vehicles[f'ITT-{i:03d}']={'id':f'ITT-{i:03d}','number':f'{i:02d}',
                'home':home,'position':home[:],'heading':-90.,'status':'idle','order':None,'load':None}
+        self.event('session_started')
         self.checkpoint()
 
     @property
@@ -178,6 +182,8 @@ class IECS:
         return next(iter(self.road_claims),None)
 
     def event(self,kind,**payload):
+        if isinstance(payload.get('order'), str):
+            payload['evidence_clock'] = time.monotonic()
         item={'time':round(self.time,2),'kind':kind,**payload}; self.events.append(item)
         self.db.execute('INSERT INTO events(time,kind,payload) VALUES(?,?,?)',
                         (self.time,kind,json.dumps(payload,ensure_ascii=False)))
@@ -208,10 +214,13 @@ class IECS:
             'status':'queued','vehicle':None,'container':box,'source':source,'target':target,
             'step':0,'step_name':'等待派车','progress':0.,'path':[],'path_index':0,
             'transfer_start':None,'transfer_end':None,'wait_reason':'','error':None,
-            'created_at':self.time,'started_at':None,'completed_at':None,'elapsed_s':None,'wait_s':0.}
+            'created_at':self.time,'started_at':None,'completed_at':None,'elapsed_s':None,'wait_s':0.,
+            'evidence_key':uuid4().hex}
         self.reserved[source['id']]=oid; self.reserved[target['id']]=oid
         if vehicle_id:self.orders[oid]['requested_vehicle']=vehicle_id
-        self.event('order_created',order=oid,flow=flow,box=box); self.checkpoint()
+        self.event('order_created', order=oid, flow=flow, box=box, recorded_at=time.time(),
+                   source=source['id'], target=target['id'], evidence_key=self.orders[oid]['evidence_key'])
+        self.checkpoint()
         return oid
 
     def control(self,action,value=None):
@@ -228,6 +237,7 @@ class IECS:
             self.vehicles={k:v for k,v in self.vehicles.items() if k.startswith('ITT')}
             self.orders.clear();self.containers.clear();self.reserved.clear();self.equipment.clear()
             self.road_claims.clear();self.planned_roads.clear();self.work_lanes.clear()
+            self.open_waits.clear()
             self.paused=False;self.time=0.;self.sequence=0
         else:raise ValueError('未知控制')
         self.event(action,value=value);self.checkpoint()
@@ -337,13 +347,17 @@ class IECS:
             o['wait_reason']='等待 '+eq;return False
         self.equipment[eq]=o['id'];o['wait_reason']='';c=self.containers[o['container']]
         if self.transfer_adapter and o.get('source_prim'):
+            if not o.get('transfer_open'):
+                o['transfer_open'] = True
+                self.event('transfer_started', order=o['id'], equipment=eq, pick=pick)
             done=self.transfer_adapter(o,v,pick,dt)
             if not done:return False
+            o.pop('transfer_open', None)
             c.update(location=v['id'] if pick else location['id'],owner=v['id'] if pick else None,
                      heading=v['heading'] if pick else 0.,version=c['version']+1)
             if not pick:c['position']=location['point'][:]
             v['load']=c['id'] if pick else None;self.equipment.pop(eq,None)
-            self.event('transfer_completed',order=o['id'],box=c['id'],location=c['location'])
+            self.event('transfer_completed',order=o['id'],box=c['id'],location=c['location'],equipment=eq,pick=pick)
             return True
         if o['transfer_start'] is None:
             o['transfer_start']=c['position'][:]
@@ -361,7 +375,7 @@ class IECS:
             c.update(position=b[:],location=v['id'] if pick else location['id'],
                      owner=v['id'] if pick else None,heading=v['heading'] if pick else 0.,version=c['version']+1)
             v['load']=c['id'] if pick else None;self.equipment.pop(eq,None)
-            self.event('transfer_completed',order=o['id'],box=c['id'],location=c['location'])
+            self.event('transfer_completed',order=o['id'],box=c['id'],location=c['location'],equipment=eq,pick=pick)
             o['transfer_start']=None;o['transfer_end']=None;o['progress']=0.;return True
         return False
 
@@ -412,7 +426,7 @@ class IECS:
                     o['step_name']='空车归位';done=self._move(o,v,v['home'],dt,source=o['target'])
             if o['wait_reason']:o['wait_s']+=dt
             if done:
-                o['step']+=1;self.event('step_completed',order=o['id'],step=step)
+                o['step']+=1;self.event('step_completed',order=o['id'],step=step,phase=o['step_name'])
                 if o['step']==5:
                     elapsed=round(self.time-o['started_at'],2)
                     o.update(status='completed',step_name='完成',wait_reason='',completed_at=self.time,elapsed_s=elapsed)
@@ -427,7 +441,27 @@ class IECS:
                     self.event('order_completed',order=o['id'],vehicle=v['id'],flow=o['flow'],
                                elapsed_s=elapsed,wait_s=round(o['wait_s'],2),
                                queued_s=round(o['started_at']-o['created_at'],2))
+        if dt:
+            for order in self.orders.values():
+                self.record_wait_transition(order, self.time - dt)
         if int(self.time)!=int(self.time-dt):self.checkpoint()
+
+    def record_wait_transition(self, order, tick_start):
+        order_id = order['id']
+        reason = order['wait_reason']
+        phase = order['step_name']
+        active = self.open_waits.get(order_id)
+        if active and active['reason'] == reason and active['phase'] == phase:
+            return
+        if active:
+            self.open_waits.pop(order_id)
+            duration = max(0., tick_start - active['from_s'])
+            self.event('wait_ended', order=order_id, **active, until_s=round(tick_start, 2),
+                       duration_s=round(duration, 2))
+        if reason:
+            opened = {'reason': reason, 'phase': phase, 'from_s': tick_start}
+            self.open_waits[order_id] = opened
+            self.event('wait_started', order=order_id, **opened)
 
     def snapshot(self):
         return copy.deepcopy({'name':'IECS','simulation_time':self.time,'paused':self.paused,

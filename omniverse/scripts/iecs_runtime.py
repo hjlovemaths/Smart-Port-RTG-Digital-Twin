@@ -91,6 +91,7 @@ class Runtime:
         self.Gf,self.Usd,self.UsdGeom=Gf,Usd,UsdGeom
         self.stage=stage;self.closed=False;self.commands=queue.Queue();self.last_error=''
         self.external=None
+        self.order_evidence=None
         from iecs_scene_checks import inspect_scene
         self.scene_report=inspect_scene(stage)
         self.pickups={};self.ship_bindings={}
@@ -125,6 +126,8 @@ class Runtime:
             if with_ui:self.make_ui()
             if subscribe:
                 import omni.kit.app
+                from iecs_order_evidence import OrderEvidenceRecorder
+                self.order_evidence=OrderEvidenceRecorder(PROJECT)
                 self.subscription=omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(
                     self.on_update,name='IECS scheduler')
                 import omni.timeline
@@ -712,9 +715,12 @@ class Runtime:
             if flow=='unload':self.prepare_ship_order(oid,source_path)
             elif flow=='load':self.prepare_load_order(oid)
             else:self.prepare_ground_order(oid)
+            order = self.engine.orders[oid]
+            self.engine.event('order_prepared', order=oid, source=order['source']['id'],
+                              target=order['target']['id'] if not self.external else None)
             self.engine.checkpoint()
             return oid
-        except Exception:
+        except Exception as exc:
             o=self.engine.orders.pop(oid)
             self.engine.containers.pop(o['container'],None)
             pickup=self.pickups.pop(oid,None)
@@ -722,6 +728,7 @@ class Runtime:
             self.ship_bindings.pop(o['container'],None)
             for key in [k for k,v in self.engine.reserved.items() if v==oid]:self.engine.reserved.pop(key)
             if not self.engine.orders:self.release_ship()
+            self.engine.event('order_rejected', order=oid, error=str(exc))
             self.engine.checkpoint()
             raise
 
@@ -763,6 +770,13 @@ class Runtime:
             self.release_crane_motion()
         self.apply_scene()
         if self.external:self.external.observe()
+        if self.order_evidence:
+            try:
+                self.order_evidence.update(self)
+            except Exception as exc:
+                print(f'[IECS evidence] Recording stopped: {exc}',flush=True)
+                self.order_evidence.close()
+                self.order_evidence=None
         self.publish()
 
     def render_ui(self):
@@ -790,6 +804,7 @@ class Runtime:
     def close(self):
         if self.closed:return
         self.closed=True;self.subscription=None
+        if self.order_evidence:self.order_evidence.close()
         if self.external:self.external.close()
         for pickup in self.pickups.values():pickup.close()
         self.release_crane_motion()

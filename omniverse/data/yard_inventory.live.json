@@ -1749,8 +1749,8 @@
       "bayNumber": 37,
       "block": "3C",
       "logicalSizeFt": 20,
-      "occupiedBy": "3C/037",
-      "status": "stack"
+      "occupiedBy": "3C/038",
+      "status": "covered"
     },
     {
       "bayId": "3C/038",
@@ -1758,15 +1758,15 @@
       "block": "3C",
       "logicalSizeFt": 40,
       "occupiedBy": null,
-      "status": "empty"
+      "status": "stack"
     },
     {
       "bayId": "3C/039",
       "bayNumber": 39,
       "block": "3C",
       "logicalSizeFt": 20,
-      "occupiedBy": "3C/039",
-      "status": "stack"
+      "occupiedBy": "3C/038",
+      "status": "covered"
     },
     {
       "bayId": "3C/040",
@@ -1781,8 +1781,8 @@
       "bayNumber": 41,
       "block": "3C",
       "logicalSizeFt": 20,
-      "occupiedBy": "3C/042",
-      "status": "covered"
+      "occupiedBy": null,
+      "status": "empty"
     },
     {
       "bayId": "3C/042",
@@ -1790,14 +1790,14 @@
       "block": "3C",
       "logicalSizeFt": 40,
       "occupiedBy": null,
-      "status": "stack"
+      "status": "empty"
     },
     {
       "bayId": "3C/043",
       "bayNumber": 43,
       "block": "3C",
       "logicalSizeFt": 20,
-      "occupiedBy": "3C/042",
+      "occupiedBy": "3C/044",
       "status": "covered"
     },
     {
@@ -1806,15 +1806,15 @@
       "block": "3C",
       "logicalSizeFt": 40,
       "occupiedBy": null,
-      "status": "empty"
+      "status": "stack"
     },
     {
       "bayId": "3C/045",
       "bayNumber": 45,
       "block": "3C",
       "logicalSizeFt": 20,
-      "occupiedBy": null,
-      "status": "empty"
+      "occupiedBy": "3C/044",
+      "status": "covered"
     },
     {
       "bayId": "3C/046",
@@ -2365,8 +2365,8 @@
       "bayNumber": 23,
       "block": "4C",
       "logicalSizeFt": 20,
-      "occupiedBy": "4C/024",
-      "status": "covered"
+      "occupiedBy": "4C/023",
+      "status": "stack"
     },
     {
       "bayId": "4C/024",
@@ -2374,15 +2374,15 @@
       "block": "4C",
       "logicalSizeFt": 40,
       "occupiedBy": null,
-      "status": "stack"
+      "status": "empty"
     },
     {
       "bayId": "4C/025",
       "bayNumber": 25,
       "block": "4C",
       "logicalSizeFt": 20,
-      "occupiedBy": "4C/024",
-      "status": "covered"
+      "occupiedBy": null,
+      "status": "empty"
     },
     {
       "bayId": "4C/026",
@@ -2929,6 +2929,366 @@
       "duplicate": false,
       "taskId": "29099041",
       "workType": "UNLOAD"
+    },
+    "29119048": {
+      "applied": true,
+      "changedBays": [
+        "4C/013"
+      ],
+      "completedAtUtc": "2026-11-18T07:49:01Z",
+      "duplicate": false,
+      "taskId": "29119048",
+      "workType": "UNLOAD"
+    },
+    "29119807": {
+      "applied": true,
+      "changedBays": [
+        "4C/007"
+      ],
+      "completedAtUtc": "2026-11-18T07:21:03Z",
+      "duplicate": false,
+      "taskId": "29119807",
+      "workType": "UNLOAD"
+    },
+    "29121475": {
+      "applied": true,
+      "changedBays": [
+        "4C/031"
+      ],
+      "completedAtUtc": "2026-11-18T08:43:47Z",
+      "duplicate": false,
+      "taskId": "29121475",
+      "workType": "UNLOAD"
+    },
+    "29121476": {
+      "applied": true,
+      "changedBays": [
+        "4C/031"
+      ],
+      "completedAtUtc": "2026-11-18T08:41:17Z",
+      "duplicate": false,
+      "taskId": "29121476",
+      "workType": "UNLOAD"
+    },
+    "29121622": {
+      "applied": true,
+      "changedBays": [
+        "4C/031"
+      ],
+      "completedAtUtc": "2026-11-18T08:49:52Z",
+      "duplicate": false,
+      "taskId": "29121622",
+      "workType": "LOAD"
+    },
+    "29121625": {
+      "applied": true,
+      "changedBays": [
+        "4C/031"
+      ],
+      "completedAtUtc": "2026-11-18T08:52:29Z",
+      "duplicate": false,
+      "taskId": "29121625",
+      "workType": "LOAD"
+    },
+    "29121680": {
+      "applied": true,
+      "changedBays": [
+        "4C/031"
+      ],
+      "completedAtUtc": "2026-11-18T08:54:53Z",
+      "duplicate": false,
+      "taskId": "29121680",
+      "workType": "LOAD"
+    },
+    "29244379": {
+      "applied": true,
+      "changedBays": [
+        "3C/023"
+      ],
+      "completedAtUtc": "2026-11-24T03:28:42Z",
+      "duplicate": false,
+      "taskId": "29244379",
+      "workType": "UNLOAD"
+    },
+    "29244382": {
+      "applied": true,
+      "changedBays": [
+        "3C/047"
+      ],
+      "completedAtUtc": "2026-11-24T03:24:15Z",
+      "duplicate": false,
+      "taskId": "29244382",
+      "workType": "UNLOAD"
+    },
+    "29244404": {
+      "applied": true,
+      "changedBays": [
+        "3C/047"
+      ],
+      "completedAtUtc": "2026-11-24T03:49:03Z",
+      "duplicate": false,
+      "taskId": "29244404",
+      "workType": "UNLOAD"
+    },
+    "29244411": {
+      "applied": true,
+      "changedBays": [
+        "3C/077"
+      ],
+      "completedAtUtc": "2026-11-24T04:01:33Z",
+      "duplicate": false,
+      "taskId": "29244411",
+      "workType": "UNLOAD"
+    },
+    "29244541": {
+      "applied": true,
+      "changedBays": [
+        "3C/008"
+      ],
+      "completedAtUtc": "2026-11-24T06:16:23Z",
+      "duplicate": false,
+      "taskId": "29244541",
+      "workType": "UNLOAD"
+    },
+    "29244842": {
+      "applied": true,
+      "changedBays": [
+        "3C/008"
+      ],
+      "completedAtUtc": "2026-11-24T03:33:04Z",
+      "duplicate": false,
+      "taskId": "29244842",
+      "workType": "SWITCH"
+    },
+    "29244896": {
+      "applied": true,
+      "changedBays": [
+        "3C/008"
+      ],
+      "completedAtUtc": "2026-11-24T03:35:26Z",
+      "duplicate": false,
+      "taskId": "29244896",
+      "workType": "SWITCH"
+    },
+    "29245269": {
+      "applied": true,
+      "changedBays": [
+        "3C/012"
+      ],
+      "completedAtUtc": "2026-11-24T04:09:37Z",
+      "duplicate": false,
+      "taskId": "29245269",
+      "workType": "SWITCH"
+    },
+    "29245287": {
+      "applied": true,
+      "changedBays": [
+        "3C/026"
+      ],
+      "completedAtUtc": "2026-11-24T04:13:28Z",
+      "duplicate": false,
+      "taskId": "29245287",
+      "workType": "SWITCH"
+    },
+    "29245453": {
+      "applied": true,
+      "changedBays": [
+        "3C/077"
+      ],
+      "completedAtUtc": "2026-11-24T04:21:57Z",
+      "duplicate": false,
+      "taskId": "29245453",
+      "workType": "SWITCH"
+    },
+    "29245474": {
+      "applied": true,
+      "changedBays": [
+        "3C/077"
+      ],
+      "completedAtUtc": "2026-11-24T04:24:08Z",
+      "duplicate": false,
+      "taskId": "29245474",
+      "workType": "SWITCH"
+    },
+    "29245501": {
+      "applied": true,
+      "changedBays": [
+        "3C/074"
+      ],
+      "completedAtUtc": "2026-11-24T04:28:38Z",
+      "duplicate": false,
+      "taskId": "29245501",
+      "workType": "SWITCH"
+    },
+    "29245563": {
+      "applied": true,
+      "changedBays": [
+        "3C/066"
+      ],
+      "completedAtUtc": "2026-11-24T04:32:19Z",
+      "duplicate": false,
+      "taskId": "29245563",
+      "workType": "SWITCH"
+    },
+    "29245599": {
+      "applied": true,
+      "changedBays": [
+        "3C/063"
+      ],
+      "completedAtUtc": "2026-11-24T04:35:05Z",
+      "duplicate": false,
+      "taskId": "29245599",
+      "workType": "SWITCH"
+    },
+    "29245664": {
+      "applied": true,
+      "changedBays": [
+        "3C/061"
+      ],
+      "completedAtUtc": "2026-11-24T04:37:33Z",
+      "duplicate": false,
+      "taskId": "29245664",
+      "workType": "SWITCH"
+    },
+    "29245714": {
+      "applied": true,
+      "changedBays": [
+        "3C/030"
+      ],
+      "completedAtUtc": "2026-11-24T04:41:59Z",
+      "duplicate": false,
+      "taskId": "29245714",
+      "workType": "SWITCH"
+    },
+    "29245741": {
+      "applied": true,
+      "changedBays": [
+        "3C/012"
+      ],
+      "completedAtUtc": "2026-11-24T04:56:05Z",
+      "duplicate": false,
+      "taskId": "29245741",
+      "workType": "UNLOAD"
+    },
+    "29245742": {
+      "applied": true,
+      "changedBays": [
+        "3C/044"
+      ],
+      "completedAtUtc": "2026-11-24T04:52:19Z",
+      "duplicate": false,
+      "taskId": "29245742",
+      "workType": "UNLOAD"
+    },
+    "29245745": {
+      "applied": true,
+      "changedBays": [
+        "3C/038"
+      ],
+      "completedAtUtc": "2026-11-24T05:11:24Z",
+      "duplicate": false,
+      "taskId": "29245745",
+      "workType": "UNLOAD"
+    },
+    "29245747": {
+      "applied": true,
+      "changedBays": [
+        "3C/026"
+      ],
+      "completedAtUtc": "2026-11-24T05:18:01Z",
+      "duplicate": false,
+      "taskId": "29245747",
+      "workType": "UNLOAD"
+    },
+    "29245748": {
+      "applied": true,
+      "changedBays": [
+        "3C/038"
+      ],
+      "completedAtUtc": "2026-11-24T05:08:51Z",
+      "duplicate": false,
+      "taskId": "29245748",
+      "workType": "UNLOAD"
+    },
+    "29245761": {
+      "applied": true,
+      "changedBays": [
+        "3C/054"
+      ],
+      "completedAtUtc": "2026-11-24T05:52:43Z",
+      "duplicate": false,
+      "taskId": "29245761",
+      "workType": "UNLOAD"
+    },
+    "29245762": {
+      "applied": true,
+      "changedBays": [
+        "3C/054"
+      ],
+      "completedAtUtc": "2026-11-24T05:55:00Z",
+      "duplicate": false,
+      "taskId": "29245762",
+      "workType": "UNLOAD"
+    },
+    "29245764": {
+      "applied": true,
+      "changedBays": [
+        "3C/026"
+      ],
+      "completedAtUtc": "2026-11-24T05:59:57Z",
+      "duplicate": false,
+      "taskId": "29245764",
+      "workType": "UNLOAD"
+    },
+    "29245808": {
+      "applied": true,
+      "changedBays": [
+        "3C/038"
+      ],
+      "completedAtUtc": "2026-11-24T04:45:46Z",
+      "duplicate": false,
+      "taskId": "29245808",
+      "workType": "SWITCH"
+    },
+    "29245971": {
+      "applied": true,
+      "changedBays": [
+        "3C/038"
+      ],
+      "completedAtUtc": "2026-11-24T05:01:13Z",
+      "duplicate": false,
+      "taskId": "29245971",
+      "workType": "SWITCH"
+    },
+    "29246034": {
+      "applied": true,
+      "changedBays": [
+        "3C/054"
+      ],
+      "completedAtUtc": "2026-11-24T05:04:00Z",
+      "duplicate": false,
+      "taskId": "29246034",
+      "workType": "SWITCH"
+    },
+    "29246255": {
+      "applied": true,
+      "changedBays": [
+        "3C/002"
+      ],
+      "completedAtUtc": "2026-11-24T05:22:03Z",
+      "duplicate": false,
+      "taskId": "29246255",
+      "workType": "SWITCH"
+    },
+    "29247237": {
+      "applied": true,
+      "changedBays": [
+        "3C/086"
+      ],
+      "completedAtUtc": "2026-11-24T06:31:39Z",
+      "duplicate": false,
+      "taskId": "29247237",
+      "workType": "SWITCH"
     }
   },
   "createdAtUtc": "2026-07-31T05:13:01Z",
@@ -2940,7 +3300,7 @@
       "bayNumber": 2,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 10,
+      "revision": 13,
       "rows": [
         [
           {
@@ -2956,6 +3316,24 @@
             "colorIndex": 3,
             "containerId": "INV-611922A7DE1D",
             "containerNo": "SP611922A7D",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-5FA5EDE4F3DD",
+            "containerNo": "SP5FA5EDE4F",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-8DE4EC1A21F0",
+            "containerNo": "SP8DE4EC1A2",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -3027,6 +3405,15 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-C2351CC3A78F",
+            "containerNo": "SPC2351CC3A",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
@@ -3056,15 +3443,6 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
-          },
-          {
-            "colorIndex": 4,
-            "containerId": "INV-033024F6F952",
-            "containerNo": "SP033024F6F",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
           }
         ],
         [
@@ -3076,6 +3454,25 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-B968EA369ED0",
+            "containerNo": "SPB968EA369",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "TRHU6348543",
+            "containerNo": "TRHU6348543",
+            "heightM": 2.9,
+            "lastTaskId": "29246255",
+            "sizeFt": 40,
+            "source": "switch",
+            "type": "GP"
           }
         ],
         [
@@ -3087,11 +3484,20 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-BDBCCE964AD9",
+            "containerNo": "SPBDBCCE964",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-09-07T09:07:35Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T05:22:03Z"
     },
     "3C/005": {
       "bayId": "3C/005",
@@ -3220,46 +3626,9 @@
       "bayNumber": 8,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 15,
+      "revision": 25,
       "rows": [
-        [
-          {
-            "colorIndex": 3,
-            "containerId": "INV-4B89CEF6C2F6",
-            "containerNo": "SP4B89CEF6C",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-210B05834421",
-            "containerNo": "SP210B05834",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-84E18978E5F2",
-            "containerNo": "SP84E18978E",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 4,
-            "containerId": "INV-7BDDF7A75934",
-            "containerNo": "SP7BDDF7A75",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          }
-        ],
+        [],
         [
           {
             "colorIndex": 5,
@@ -3287,6 +3656,15 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-A206C7EF859F",
+            "containerNo": "SPA206C7EF8",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
@@ -3307,24 +3685,6 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-3CB4F11AF56F",
-            "containerNo": "SP3CB4F11AF",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-01AF28572586",
-            "containerNo": "SP01AF28572",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
           }
         ],
         [
@@ -3341,24 +3701,6 @@
             "colorIndex": 1,
             "containerId": "INV-7BE60BEE3E46",
             "containerNo": "SP7BE60BEE3",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-347809D6C02F",
-            "containerNo": "SP347809D6C",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-BDB3667A8A89",
-            "containerNo": "SPBDB3667A8",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -3385,20 +3727,57 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-305677F21F6B",
+            "containerNo": "SP305677F21",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-09-07T09:21:08Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T06:16:23Z"
     },
     "3C/012": {
       "bayId": "3C/012",
       "bayNumber": 12,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 4,
+      "revision": 9,
       "rows": [
-        [],
+        [
+          {
+            "colorIndex": 2,
+            "containerId": "INV-23AB9DFB8253",
+            "containerNo": "SP23AB9DFB8",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-52B838457975",
+            "containerNo": "SP52B838457",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-D5D2E34A521E",
+            "containerNo": "SPD5D2E34A5",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
         [
           {
             "colorIndex": 4,
@@ -3410,14 +3789,31 @@
             "type": "40GP"
           },
           {
-            "colorIndex": 5,
-            "containerId": "TXGU4191900",
-            "containerNo": "TXGU4191900",
-            "heightM": 2.9,
-            "lastTaskId": "27333123",
+            "colorIndex": 3,
+            "containerId": "INV-CE196E9E7761",
+            "containerNo": "SPCE196E9E7",
+            "heightM": 2.6,
             "sizeFt": 40,
-            "source": "task",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-18F45B5A5E8F",
+            "containerNo": "SP18F45B5A5",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-76592F7982E5",
+            "containerNo": "SP76592F798",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
@@ -3425,6 +3821,24 @@
             "colorIndex": 0,
             "containerId": "INV-2D60FDBEFD5B",
             "containerNo": "SP2D60FDBEF",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-7AC3BFC10540",
+            "containerNo": "SP7AC3BFC10",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-1C034DF562A8",
+            "containerNo": "SP1C034DF56",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -3442,22 +3856,14 @@
             "type": "40GP"
           },
           {
-            "colorIndex": 4,
-            "containerId": "INV-F6DE08EC6950",
-            "containerNo": "SPF6DE08EC6",
-            "heightM": 2.6,
+            "colorIndex": 2,
+            "containerId": "MIEU4574607",
+            "containerNo": "MIEU4574607",
+            "heightM": 2.9,
+            "lastTaskId": "29245269",
             "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 4,
-            "containerId": "INV-7B0CFD1F6ECC",
-            "containerNo": "SP7B0CFD1F6",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "source": "switch",
+            "type": "GP"
           }
         ],
         [
@@ -3469,12 +3875,58 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-6F86D820FF0B",
+            "containerNo": "SP6F86D820F",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-86C759A457C4",
+            "containerNo": "SP86C759A45",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
-        []
+        [
+          {
+            "colorIndex": 3,
+            "containerId": "INV-E90E24F9DE74",
+            "containerNo": "SPE90E24F9D",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-4BB0A70D6734",
+            "containerNo": "SP4BB0A70D6",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-2A803A77F9DA",
+            "containerNo": "SP2A803A77F",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-08-18T03:52:17Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T04:56:05Z"
     },
     "3C/015": {
       "bayId": "3C/015",
@@ -3880,7 +4332,7 @@
       "bayNumber": 23,
       "block": "3C",
       "containerSizeFt": 20,
-      "revision": 8,
+      "revision": 12,
       "rows": [
         [
           {
@@ -3891,27 +4343,44 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-7A858BACACA7",
-            "containerNo": "SP7A858BACA",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
           }
         ],
         [
           {
-            "colorIndex": 0,
-            "containerId": "MSKU5954429",
-            "containerNo": "MSKU5954429",
+            "colorIndex": 4,
+            "containerId": "INV-FAB20A6AF0BB",
+            "containerNo": "SPFAB20A6AF",
             "heightM": 2.6,
-            "lastTaskId": "27333900",
             "sizeFt": 20,
-            "source": "task",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-9F186FB09535",
+            "containerNo": "SP9F186FB09",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-7CC91104C959",
+            "containerNo": "SP7CC91104C",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-56FC0A85074C",
+            "containerNo": "SP56FC0A850",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -3928,6 +4397,24 @@
             "colorIndex": 1,
             "containerId": "INV-FEC70A8EFEB8",
             "containerNo": "SPFEC70A8EF",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-13A3F2902155",
+            "containerNo": "SP13A3F2902",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-58FD5596CDF3",
+            "containerNo": "SP58FD5596C",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
@@ -3999,53 +4486,34 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
-          }
-        ],
-        [
+          },
           {
-            "colorIndex": 3,
-            "containerId": "INV-3C31434C0AD7",
-            "containerNo": "SP3C31434C0",
+            "colorIndex": 4,
+            "containerId": "INV-490C94705EA2",
+            "containerNo": "SP490C94705",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
           }
-        ]
+        ],
+        []
       ],
       "source": "task-settlement",
-      "updatedAtUtc": "2026-08-18T04:10:43Z"
+      "updatedAtUtc": "2026-11-24T03:28:42Z"
     },
     "3C/026": {
       "bayId": "3C/026",
       "bayNumber": 26,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 4,
+      "revision": 11,
       "rows": [
         [
           {
             "colorIndex": 4,
             "containerId": "INV-50D74DC0F3A4",
             "containerNo": "SP50D74DC0F",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-B556E91A71CA",
-            "containerNo": "SPB556E91A7",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-062F29994E5D",
-            "containerNo": "SP062F29994",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -4062,6 +4530,25 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-EF675F6B5DF3",
+            "containerNo": "SPEF675F6B5",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "TGBU6306098",
+            "containerNo": "TGBU6306098",
+            "heightM": 2.9,
+            "lastTaskId": "29245287",
+            "sizeFt": 40,
+            "source": "switch",
+            "type": "GP"
           }
         ],
         [
@@ -4102,7 +4589,35 @@
             "type": "40GP"
           }
         ],
-        [],
+        [
+          {
+            "colorIndex": 1,
+            "containerId": "INV-C39CE3B1DFEF",
+            "containerNo": "SPC39CE3B1D",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-930A12BC83BE",
+            "containerNo": "SP930A12BC8",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-EF7AA22C3B39",
+            "containerNo": "SPEF7AA22C3",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
         [
           {
             "colorIndex": 2,
@@ -4112,27 +4627,18 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-2423BB134DBC",
-            "containerNo": "SP2423BB134",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-08-18T03:54:35Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T05:59:57Z"
     },
     "3C/030": {
       "bayId": "3C/030",
       "bayNumber": 30,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 5,
+      "revision": 8,
       "rows": [
         [
           {
@@ -4148,15 +4654,6 @@
             "colorIndex": 5,
             "containerId": "INV-6F797409C189",
             "containerNo": "SP6F797409C",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-298BFF3C8A4E",
-            "containerNo": "SP298BFF3C8",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -4183,14 +4680,22 @@
             "type": "40GP"
           },
           {
-            "colorIndex": 5,
-            "containerId": "MEDU4703278",
-            "containerNo": "MEDU4703278",
-            "heightM": 2.9,
-            "lastTaskId": "27232608",
+            "colorIndex": 4,
+            "containerId": "INV-04BF842240CA",
+            "containerNo": "SP04BF84224",
+            "heightM": 2.6,
             "sizeFt": 40,
-            "source": "task",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-8E098FE3C23E",
+            "containerNo": "SP8E098FE3C",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
@@ -4216,15 +4721,6 @@
             "colorIndex": 2,
             "containerId": "INV-3F97FA93349B",
             "containerNo": "SP3F97FA933",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 4,
-            "containerId": "INV-8039C789CCE3",
-            "containerNo": "SP8039C789C",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -4300,34 +4796,26 @@
         ],
         [
           {
-            "colorIndex": 5,
-            "containerId": "INV-8F426617B744",
-            "containerNo": "SP8F426617B",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
             "colorIndex": 2,
-            "containerId": "INV-0CA02FDFEF24",
-            "containerNo": "SP0CA02FDFE",
-            "heightM": 2.6,
+            "containerId": "DFSU7649280",
+            "containerNo": "DFSU7649280",
+            "heightM": 2.9,
+            "lastTaskId": "29245714",
             "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "source": "switch",
+            "type": "GP"
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-08-13T06:31:38Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T04:41:59Z"
     },
     "3C/034": {
       "bayId": "3C/034",
       "bayNumber": 34,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 16,
+      "revision": 17,
       "rows": [
         [
           {
@@ -4352,6 +4840,15 @@
             "colorIndex": 3,
             "containerId": "INV-255CC316B308",
             "containerNo": "SP255CC316B",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-8EF0E242DD3F",
+            "containerNo": "SP8EF0E242D",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -4385,27 +4882,44 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-6F0159179FAA",
-            "containerNo": "SP6F0159179",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
           }
         ],
         [
           {
             "colorIndex": 4,
-            "containerId": "KMTU9539440",
-            "containerNo": "KMTU9539440",
-            "heightM": 2.9,
-            "lastTaskId": "27334220",
+            "containerId": "INV-B628FA2C09E7",
+            "containerNo": "SPB628FA2C0",
+            "heightM": 2.6,
             "sizeFt": 40,
-            "source": "task",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-D4A997B88E70",
+            "containerNo": "SPD4A997B88",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-6535FB66EA6A",
+            "containerNo": "SP6535FB66E",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-D945BB970EBF",
+            "containerNo": "SPD945BB970",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
@@ -4464,6 +4978,25 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-9901BFAB0529",
+            "containerNo": "SP9901BFAB0",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "MSMU5430660",
+            "containerNo": "MSMU5430660",
+            "heightM": 2.9,
+            "lastTaskId": "29246972",
+            "sizeFt": 40,
+            "source": "task",
+            "type": "GP"
           }
         ],
         [
@@ -4487,384 +5020,218 @@
           }
         ]
       ],
-      "source": "task-settlement",
-      "updatedAtUtc": "2026-08-18T05:04:29Z"
-    },
-    "3C/037": {
-      "bayId": "3C/037",
-      "bayNumber": 37,
-      "block": "3C",
-      "containerSizeFt": 20,
-      "revision": 1,
-      "rows": [
-        [
-          {
-            "colorIndex": 2,
-            "containerId": "INV-E15F4C200101",
-            "containerNo": "SPE15F4C200",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 4,
-            "containerId": "INV-99AA57B80133",
-            "containerNo": "SP99AA57B80",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-6B32C382019B",
-            "containerNo": "SP6B32C3820",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-0A3FFDC14646",
-            "containerNo": "SP0A3FFDC14",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 0,
-            "containerId": "INV-D91767DA6CBD",
-            "containerNo": "SPD91767DA6",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-62E90E40FC9C",
-            "containerNo": "SP62E90E40F",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-FBE2DBDFDB25",
-            "containerNo": "SPFBE2DBDFD",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 3,
-            "containerId": "INV-54A9CD18A3E6",
-            "containerNo": "SP54A9CD18A",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-B8789BC99A4B",
-            "containerNo": "SPB8789BC99",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-34FFE470EE62",
-            "containerNo": "SP34FFE470E",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "DFSU1746390",
-            "containerNo": "DFSU1746390",
-            "heightM": 2.6,
-            "lastTaskId": "27316537",
-            "sizeFt": 20,
-            "source": "task",
-            "type": "GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 2,
-            "containerId": "INV-E9F4DB636F02",
-            "containerNo": "SPE9F4DB636",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-BAEEE421733D",
-            "containerNo": "SPBAEEE4217",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 4,
-            "containerId": "INV-58DEFD6B973A",
-            "containerNo": "SP58DEFD6B9",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-E7DB9CC9519B",
-            "containerNo": "SPE7DB9CC95",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-B696A30C78CD",
-            "containerNo": "SPB696A30C7",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 3,
-            "containerId": "INV-03FB6238240A",
-            "containerNo": "SP03FB62382",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ]
-      ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-08-17T09:27:29Z"
+      "updatedAtUtc": "2026-11-24T06:19:12Z"
     },
-    "3C/039": {
-      "bayId": "3C/039",
-      "bayNumber": 39,
-      "block": "3C",
-      "containerSizeFt": 20,
-      "revision": 7,
-      "rows": [
-        [
-          {
-            "colorIndex": 2,
-            "containerId": "INV-8C18401D0886",
-            "containerNo": "SP8C18401D0",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-8651A8D018D4",
-            "containerNo": "SP8651A8D01",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-B0EAF01F186D",
-            "containerNo": "SPB0EAF01F1",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-015498A18060",
-            "containerNo": "SP015498A18",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 5,
-            "containerId": "INV-170742756932",
-            "containerNo": "SP170742756",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-608D7A4F25E2",
-            "containerNo": "SP608D7A4F2",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-90EA346C55FE",
-            "containerNo": "SP90EA346C5",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-61590B4D1B51",
-            "containerNo": "SP61590B4D1",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 2,
-            "containerId": "INV-1F85ABF4B4B6",
-            "containerNo": "SP1F85ABF4B",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-5EB496EDC49B",
-            "containerNo": "SP5EB496EDC",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-006C2615D3D3",
-            "containerNo": "SP006C2615D",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-811846CD308F",
-            "containerNo": "SP811846CD3",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 3,
-            "containerId": "INV-A57151D16063",
-            "containerNo": "SPA57151D16",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-B1D918F382A5",
-            "containerNo": "SPB1D918F38",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-E440561264C7",
-            "containerNo": "SPE44056126",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 1,
-            "containerId": "CAIU3716201",
-            "containerNo": "CAIU3716201",
-            "heightM": 2.6,
-            "lastTaskId": "27316550",
-            "sizeFt": 20,
-            "source": "task",
-            "type": "GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 3,
-            "containerId": "INV-4AEEB9524CD7",
-            "containerNo": "SP4AEEB9524",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-03F84563EDEB",
-            "containerNo": "SP03F84563E",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ]
-      ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-08-17T09:29:56Z"
-    },
-    "3C/042": {
-      "bayId": "3C/042",
-      "bayNumber": 42,
+    "3C/038": {
+      "bayId": "3C/038",
+      "bayNumber": 38,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 8,
+      "revision": 11,
       "rows": [
         [
           {
+            "colorIndex": 0,
+            "containerId": "MSNU6618491",
+            "containerNo": "MSNU6618491",
+            "heightM": 2.9,
+            "lastTaskId": "29245808",
+            "sizeFt": 40,
+            "source": "switch",
+            "type": "GP"
+          }
+        ],
+        [],
+        [
+          {
+            "colorIndex": 2,
+            "containerId": "INV-8F3F8DD9A27D",
+            "containerNo": "SP8F3F8DD9A",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "MSMU8739436",
+            "containerNo": "MSMU8739436",
+            "heightM": 2.9,
+            "lastTaskId": "29245971",
+            "sizeFt": 40,
+            "source": "switch",
+            "type": "GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 5,
+            "containerId": "INV-D177133B25E1",
+            "containerNo": "SPD177133B2",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
             "colorIndex": 3,
-            "containerId": "INV-D2198E3FC233",
-            "containerNo": "SPD2198E3FC",
+            "containerId": "INV-60C39BAFAB13",
+            "containerNo": "SP60C39BAFA",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-52E7CBA5DDAC",
+            "containerNo": "SP52E7CBA5D",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-C0A991941385",
+            "containerNo": "SPC0A991941",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 3,
+            "containerId": "INV-E6CD58DAACEC",
+            "containerNo": "SPE6CD58DAA",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-E7586998DCB6",
+            "containerNo": "SPE7586998D",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-9F14C730AD16",
+            "containerNo": "SP9F14C730A",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 4,
+            "containerId": "INV-232FE1DEC07E",
+            "containerNo": "SP232FE1DEC",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-EB878460C6DC",
+            "containerNo": "SPEB878460C",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ]
+      ],
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T05:11:24Z"
+    },
+    "3C/044": {
+      "bayId": "3C/044",
+      "bayNumber": 44,
+      "block": "3C",
+      "containerSizeFt": 40,
+      "revision": 2,
+      "rows": [
+        [
+          {
+            "colorIndex": 2,
+            "containerId": "INV-00395EA55125",
+            "containerNo": "SP00395EA55",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-BC495632FE23",
+            "containerNo": "SPBC495632F",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-893B67015D86",
+            "containerNo": "SP893B67015",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-EBA44D4C8929",
+            "containerNo": "SPEBA44D4C8",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 4,
+            "containerId": "INV-BE15445F75E9",
+            "containerNo": "SPBE15445F7",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-045E6F15EA61",
+            "containerNo": "SP045E6F15E",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-FFCFC3A7F368",
+            "containerNo": "SPFFCFC3A7F",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-4E67CA1E73ED",
+            "containerNo": "SP4E67CA1E7",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -4874,8 +5241,8 @@
         [
           {
             "colorIndex": 5,
-            "containerId": "INV-67562E517F7D",
-            "containerNo": "SP67562E517",
+            "containerId": "INV-8B777D4EA404",
+            "containerNo": "SP8B777D4EA",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -4883,26 +5250,8 @@
           },
           {
             "colorIndex": 0,
-            "containerId": "INV-A30F26BEE52B",
-            "containerNo": "SPA30F26BEE",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-FE363753C8BD",
-            "containerNo": "SPFE363753C",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-A7CC8D938F89",
-            "containerNo": "SPA7CC8D938",
+            "containerId": "INV-D78CCA7B9610",
+            "containerNo": "SPD78CCA7B9",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -4911,9 +5260,9 @@
         ],
         [
           {
-            "colorIndex": 0,
-            "containerId": "INV-0F56B0B9354E",
-            "containerNo": "SP0F56B0B93",
+            "colorIndex": 5,
+            "containerId": "INV-D5DEF7C392EC",
+            "containerNo": "SPD5DEF7C39",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -4921,77 +5270,75 @@
           },
           {
             "colorIndex": 3,
-            "containerId": "INV-33FE6357A521",
-            "containerNo": "SP33FE6357A",
+            "containerId": "INV-D1B6AD02A0AE",
+            "containerNo": "SPD1B6AD02A",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
           },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-4961FB43F82D",
-            "containerNo": "SP4961FB43F",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-ACEE1A013E5B",
-            "containerNo": "SPACEE1A013",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 2,
-            "containerId": "INV-A05AD76ED6E9",
-            "containerNo": "SPA05AD76ED",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 2,
-            "containerId": "INV-B13A511F74CC",
-            "containerNo": "SPB13A511F7",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-1843EC9E5173",
-            "containerNo": "SP1843EC9E5",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-1AAF13028587",
-            "containerNo": "SP1AAF13028",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          }
-        ],
-        [
           {
             "colorIndex": 0,
-            "containerId": "INV-4EA08B006609",
-            "containerNo": "SP4EA08B006",
+            "containerId": "INV-B498B7CFBDEE",
+            "containerNo": "SPB498B7CFB",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-8DE6941A65CB",
+            "containerNo": "SP8DE6941A6",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 5,
+            "containerId": "INV-E24173E6313B",
+            "containerNo": "SPE24173E63",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-67FF417278FB",
+            "containerNo": "SP67FF41727",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-81B097E95F30",
+            "containerNo": "SP81B097E95",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 5,
+            "containerId": "INV-EEBB11C90AB5",
+            "containerNo": "SPEEBB11C90",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-8D8AE0D79CD9",
+            "containerNo": "SP8D8AE0D79",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -4999,15 +5346,15 @@
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-08-18T04:54:20Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T04:52:19Z"
     },
     "3C/047": {
       "bayId": "3C/047",
       "bayNumber": 47,
       "block": "3C",
       "containerSizeFt": 20,
-      "revision": 8,
+      "revision": 12,
       "rows": [
         [
           {
@@ -5036,6 +5383,15 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-A5756B388BF3",
+            "containerNo": "SPA5756B388",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -5043,6 +5399,24 @@
             "colorIndex": 3,
             "containerId": "INV-9A4D495ED777",
             "containerNo": "SP9A4D495ED",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-667AC22A7EDB",
+            "containerNo": "SP667AC22A7",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-CB03E15690BE",
+            "containerNo": "SPCB03E1569",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
@@ -5067,46 +5441,9 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-AD3674F96FE6",
-            "containerNo": "SPAD3674F96",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-ABB1CF2F160A",
-            "containerNo": "SPABB1CF2F1",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
           }
         ],
-        [
-          {
-            "colorIndex": 5,
-            "containerId": "INV-3B06877E9ECC",
-            "containerNo": "SP3B06877E9",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-FCDD7ADE64FF",
-            "containerNo": "SPFCDD7ADE6",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          }
-        ],
+        [],
         [
           {
             "colorIndex": 2,
@@ -5125,6 +5462,15 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-17A0DF069C9C",
+            "containerNo": "SP17A0DF069",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -5136,11 +5482,20 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-25F3366BDDA8",
+            "containerNo": "SP25F3366BD",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-09-04T05:12:14Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T03:49:03Z"
     },
     "3C/050": {
       "bayId": "3C/050",
@@ -5296,21 +5651,85 @@
       "bayNumber": 54,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 5,
+      "revision": 14,
       "rows": [
         [
           {
+            "colorIndex": 3,
+            "containerId": "INV-BB888EA39C55",
+            "containerNo": "SPBB888EA39",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-456323DE54C8",
+            "containerNo": "SP456323DE5",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-9A7379E75D92",
+            "containerNo": "SP9A7379E75",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
             "colorIndex": 0,
-            "containerId": "TCNU3343924",
-            "containerNo": "TCNU3343924",
+            "containerId": "INV-7C9B2939BB27",
+            "containerNo": "SP7C9B2939B",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 2,
+            "containerId": "INV-7E401D3E8400",
+            "containerNo": "SP7E401D3E8",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-F6599E7850FA",
+            "containerNo": "SPF6599E785",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-2CD99DE23ACD",
+            "containerNo": "SP2CD99DE23",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "CULU6020470",
+            "containerNo": "CULU6020470",
             "heightM": 2.9,
-            "lastTaskId": "28446208",
+            "lastTaskId": "29247283",
             "sizeFt": 40,
             "source": "task",
             "type": "GP"
           }
         ],
-        [],
         [],
         [
           {
@@ -5330,13 +5749,87 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-B40907BAD7F1",
+            "containerNo": "SPB40907BAD",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-0DF85551FD32",
+            "containerNo": "SP0DF85551F",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
-        [],
-        []
+        [
+          {
+            "colorIndex": 3,
+            "containerId": "INV-7999BF7F94BF",
+            "containerNo": "SP7999BF7F9",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-AC25CB433F45",
+            "containerNo": "SPAC25CB433",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-BF012E2F9336",
+            "containerNo": "SPBF012E2F9",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 3,
+            "containerId": "INV-D11EA8558BBF",
+            "containerNo": "SPD11EA8558",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-9872D7EE2E3F",
+            "containerNo": "SP9872D7EE2",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-C2DACBBEA6E4",
+            "containerNo": "SPC2DACBBEA",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ]
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-10-13T06:21:10Z"
+      "updatedAtUtc": "2026-11-24T06:32:12Z"
     },
     "3C/058": {
       "bayId": "3C/058",
@@ -5491,17 +5984,44 @@
       "bayNumber": 61,
       "block": "3C",
       "containerSizeFt": 20,
-      "revision": 10,
+      "revision": 13,
       "rows": [
         [
           {
-            "colorIndex": 5,
-            "containerId": "SITU2686880",
-            "containerNo": "SITU2686880",
+            "colorIndex": 2,
+            "containerId": "INV-DE8A0340FE38",
+            "containerNo": "SPDE8A0340F",
             "heightM": 2.6,
-            "lastTaskId": "27715570",
             "sizeFt": 20,
-            "source": "task",
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-AD08F0985412",
+            "containerNo": "SPAD08F0985",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-C7A2C0F9CB58",
+            "containerNo": "SPC7A2C0F9C",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "SITU2485947",
+            "containerNo": "SITU2485947",
+            "heightM": 2.6,
+            "lastTaskId": "29245664",
+            "sizeFt": 20,
+            "source": "switch",
             "type": "GP"
           }
         ],
@@ -5525,14 +6045,13 @@
             "type": "20GP"
           },
           {
-            "colorIndex": 2,
-            "containerId": "SITU2889023",
-            "containerNo": "SITU2889023",
+            "colorIndex": 4,
+            "containerId": "INV-2E75089EC95A",
+            "containerNo": "SP2E75089EC",
             "heightM": 2.6,
-            "lastTaskId": "27715572",
             "sizeFt": 20,
-            "source": "switch",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -5629,6 +6148,24 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-F565C5227BCA",
+            "containerNo": "SPF565C5227",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-233C9F6B6D60",
+            "containerNo": "SP233C9F6B6",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -5640,20 +6177,66 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-77E587097940",
+            "containerNo": "SP77E587097",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ]
       ],
       "source": "task-settlement",
-      "updatedAtUtc": "2026-09-07T06:39:21Z"
+      "updatedAtUtc": "2026-11-24T04:37:33Z"
     },
     "3C/063": {
       "bayId": "3C/063",
       "bayNumber": 63,
       "block": "3C",
       "containerSizeFt": 20,
-      "revision": 10,
+      "revision": 13,
       "rows": [
-        [],
+        [
+          {
+            "colorIndex": 2,
+            "containerId": "INV-585856A33E1B",
+            "containerNo": "SP585856A33",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-56B43AF1A479",
+            "containerNo": "SP56B43AF1A",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-0037FFD11DCF",
+            "containerNo": "SP0037FFD11",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-0888F93E57D5",
+            "containerNo": "SP0888F93E5",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          }
+        ],
         [
           {
             "colorIndex": 5,
@@ -5739,6 +6322,15 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-DD281F67DC2F",
+            "containerNo": "SPDD281F67D",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -5768,6 +6360,15 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-8E94A2D52339",
+            "containerNo": "SP8E94A2D52",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -5779,18 +6380,28 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "SEGU3384845",
+            "containerNo": "SEGU3384845",
+            "heightM": 2.6,
+            "lastTaskId": "29245599",
+            "sizeFt": 20,
+            "source": "switch",
+            "type": "GP"
           }
         ]
       ],
       "source": "task-settlement",
-      "updatedAtUtc": "2026-10-28T03:44:50Z"
+      "updatedAtUtc": "2026-11-24T04:35:05Z"
     },
     "3C/066": {
       "bayId": "3C/066",
       "bayNumber": 66,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 10,
+      "revision": 13,
       "rows": [
         [
           {
@@ -5801,44 +6412,45 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-F2D8751973A1",
+            "containerNo": "SPF2D875197",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-234F29F2422C",
+            "containerNo": "SP234F29F24",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-D54D83306515",
+            "containerNo": "SPD54D83306",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
           {
             "colorIndex": 2,
-            "containerId": "INV-05115E814F4E",
-            "containerNo": "SP05115E814",
-            "heightM": 2.6,
+            "containerId": "TCNU2738302",
+            "containerNo": "TCNU2738302",
+            "heightM": 2.9,
+            "lastTaskId": "29245563",
             "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-B526BFA2A67C",
-            "containerNo": "SPB526BFA2A",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-22EEAD21C3BD",
-            "containerNo": "SP22EEAD21C",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-8ABD3D19F419",
-            "containerNo": "SP8ABD3D19F",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "source": "switch",
+            "type": "GP"
           }
         ],
         [
@@ -5868,15 +6480,6 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-B937B72806E0",
-            "containerNo": "SPB937B7280",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
           }
         ],
         [
@@ -5902,6 +6505,15 @@
             "colorIndex": 4,
             "containerId": "INV-AE078DB6CD81",
             "containerNo": "SPAE078DB6C",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-9E72C5DC963F",
+            "containerNo": "SP9E72C5DC9",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -5958,8 +6570,8 @@
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-09-07T09:23:13Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T04:32:19Z"
     },
     "3C/070": {
       "bayId": "3C/070",
@@ -6098,7 +6710,7 @@
       "bayNumber": 74,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 11,
+      "revision": 14,
       "rows": [
         [
           {
@@ -6111,14 +6723,22 @@
             "type": "40GP"
           },
           {
-            "colorIndex": 5,
-            "containerId": "TIIU6140494",
-            "containerNo": "TIIU6140494",
-            "heightM": 2.9,
-            "lastTaskId": "28706538",
+            "colorIndex": 0,
+            "containerId": "INV-6F4371A61F30",
+            "containerNo": "SP6F4371A61",
+            "heightM": 2.6,
             "sizeFt": 40,
-            "source": "task",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-D9851DB5ACFF",
+            "containerNo": "SPD9851DB5A",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
@@ -6135,6 +6755,15 @@
             "colorIndex": 2,
             "containerId": "INV-D30AA30188F8",
             "containerNo": "SPD30AA3018",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-9D012B6DA645",
+            "containerNo": "SP9D012B6DA",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -6197,6 +6826,24 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-65371BDECDB7",
+            "containerNo": "SP65371BDEC",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-F4A719E8EB17",
+            "containerNo": "SPF4A719E8E",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
@@ -6219,13 +6866,14 @@
             "type": "40GP"
           },
           {
-            "colorIndex": 1,
-            "containerId": "INV-2CEE6C03D81C",
-            "containerNo": "SP2CEE6C03D",
-            "heightM": 2.6,
+            "colorIndex": 3,
+            "containerId": "MSKU1860213",
+            "containerNo": "MSKU1860213",
+            "heightM": 2.9,
+            "lastTaskId": "29245501",
             "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "source": "switch",
+            "type": "GP"
           }
         ],
         [
@@ -6237,23 +6885,137 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-55AD9789B440",
+            "containerNo": "SP55AD9789B",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-10-28T07:26:40Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T04:28:38Z"
     },
     "3C/077": {
       "bayId": "3C/077",
       "bayNumber": 77,
       "block": "3C",
       "containerSizeFt": 20,
-      "revision": 5,
+      "revision": 14,
       "rows": [
-        [],
-        [],
-        [],
-        [],
+        [
+          {
+            "colorIndex": 5,
+            "containerId": "INV-24C8F6601268",
+            "containerNo": "SP24C8F6601",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-74FFFF4246CC",
+            "containerNo": "SP74FFFF424",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-71829737A0AA",
+            "containerNo": "SP71829737A",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "MRKU9087216",
+            "containerNo": "MRKU9087216",
+            "heightM": 2.6,
+            "lastTaskId": "29245453",
+            "sizeFt": 20,
+            "source": "switch",
+            "type": "GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 4,
+            "containerId": "MRSU0613307",
+            "containerNo": "MRSU0613307",
+            "heightM": 2.6,
+            "lastTaskId": "29245474",
+            "sizeFt": 20,
+            "source": "switch",
+            "type": "GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 3,
+            "containerId": "INV-3D251AB4652B",
+            "containerNo": "SP3D251AB46",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-2FE2AF17976B",
+            "containerNo": "SP2FE2AF179",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 1,
+            "containerId": "INV-69352FA39BD7",
+            "containerNo": "SP69352FA39",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-26302DB9AE75",
+            "containerNo": "SP26302DB9A",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-24455E121519",
+            "containerNo": "SP24455E121",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-0C644B3DC3DC",
+            "containerNo": "SP0C644B3DC",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          }
+        ],
         [
           {
             "colorIndex": 2,
@@ -6305,7 +7067,7 @@
         ]
       ],
       "source": "task-settlement",
-      "updatedAtUtc": "2026-11-17T06:16:44Z"
+      "updatedAtUtc": "2026-11-24T04:24:08Z"
     },
     "3C/080": {
       "bayId": "3C/080",
@@ -6424,7 +7186,7 @@
       "bayNumber": 83,
       "block": "3C",
       "containerSizeFt": 20,
-      "revision": 4,
+      "revision": 5,
       "rows": [
         [
           {
@@ -6473,6 +7235,33 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-95D38D3347E9",
+            "containerNo": "SP95D38D334",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-9F8D8BCBA5B5",
+            "containerNo": "SP9F8D8BCBA",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-4BF45B2FC55A",
+            "containerNo": "SP4BF45B2FC",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -6489,24 +7278,6 @@
             "colorIndex": 5,
             "containerId": "INV-F3AABD96A385",
             "containerNo": "SPF3AABD96A",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-252FC40316E8",
-            "containerNo": "SP252FC4031",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-F89837C4156A",
-            "containerNo": "SPF89837C41",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
@@ -6562,14 +7333,22 @@
             "type": "20GP"
           },
           {
-            "colorIndex": 2,
-            "containerId": "HPCU2816278",
-            "containerNo": "HPCU2816278",
+            "colorIndex": 5,
+            "containerId": "INV-16499E17F82E",
+            "containerNo": "SP16499E17F",
             "heightM": 2.6,
-            "lastTaskId": "28703101",
             "sizeFt": 20,
-            "source": "task",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-C4668E3A71F5",
+            "containerNo": "SPC4668E3A7",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -6590,18 +7369,28 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "MRKU8370685",
+            "containerNo": "MRKU8370685",
+            "heightM": 2.6,
+            "lastTaskId": "29245329",
+            "sizeFt": 20,
+            "source": "task",
+            "type": "GP"
           }
         ]
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-10-28T03:33:14Z"
+      "updatedAtUtc": "2026-11-24T04:14:07Z"
     },
     "3C/086": {
       "bayId": "3C/086",
       "bayNumber": 86,
       "block": "3C",
       "containerSizeFt": 40,
-      "revision": 3,
+      "revision": 7,
       "rows": [
         [
           {
@@ -6630,26 +7419,18 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-0A686F61D0BD",
-            "containerNo": "SP0A686F61D",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
           }
         ],
         [
           {
             "colorIndex": 3,
-            "containerId": "INV-FD38E9C72126",
-            "containerNo": "SPFD38E9C72",
-            "heightM": 2.6,
+            "containerId": "GAOU6052661",
+            "containerNo": "GAOU6052661",
+            "heightM": 2.9,
+            "lastTaskId": "29247237",
             "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "source": "switch",
+            "type": "GP"
           }
         ],
         [
@@ -6657,6 +7438,33 @@
             "colorIndex": 3,
             "containerId": "INV-5739F5DAAB33",
             "containerNo": "SP5739F5DAA",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-FD596B6C2870",
+            "containerNo": "SPFD596B6C2",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-D3A5795681B1",
+            "containerNo": "SPD3A579568",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 1,
+            "containerId": "INV-55243106DBCB",
+            "containerNo": "SP55243106D",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -6672,9 +7480,73 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-742B7B261588",
+            "containerNo": "SP742B7B261",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-75B4B97189DB",
+            "containerNo": "SP75B4B9718",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-DBEFCB71741C",
+            "containerNo": "SPDBEFCB717",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
-        [],
+        [
+          {
+            "colorIndex": 2,
+            "containerId": "INV-49417D558BE3",
+            "containerNo": "SP49417D558",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-464E8D2F0509",
+            "containerNo": "SP464E8D2F0",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-87ACF7EC4DDC",
+            "containerNo": "SP87ACF7EC4",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-1E8DC3C781AB",
+            "containerNo": "SP1E8DC3C78",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ],
         [
           {
             "colorIndex": 1,
@@ -6684,11 +7556,20 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-8CBF77E3C653",
+            "containerNo": "SP8CBF77E3C",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-08-17T08:28:21Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-24T06:31:39Z"
     },
     "3C/090": {
       "bayId": "3C/090",
@@ -6844,7 +7725,7 @@
       "bayNumber": 4,
       "block": "4C",
       "containerSizeFt": 40,
-      "revision": 19,
+      "revision": 22,
       "rows": [
         [
           {
@@ -6895,14 +7776,13 @@
             "type": "40GP"
           },
           {
-            "colorIndex": 2,
-            "containerId": "SITU9111208",
-            "containerNo": "SITU9111208",
-            "heightM": 2.9,
-            "lastTaskId": "29119716",
+            "colorIndex": 4,
+            "containerId": "INV-17C45C7EB6D5",
+            "containerNo": "SP17C45C7EB",
+            "heightM": 2.6,
             "sizeFt": 40,
-            "source": "task",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
@@ -6928,6 +7808,15 @@
             "colorIndex": 2,
             "containerId": "INV-F7116FCE04F3",
             "containerNo": "SPF7116FCE0",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-4934D1A9F9ED",
+            "containerNo": "SP4934D1A9F",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -7001,13 +7890,14 @@
             "type": "40GP"
           },
           {
-            "colorIndex": 5,
-            "containerId": "INV-FC464B22DB5B",
-            "containerNo": "SPFC464B22D",
-            "heightM": 2.6,
+            "colorIndex": 3,
+            "containerId": "FSCU5975003",
+            "containerNo": "FSCU5975003",
+            "heightM": 2.9,
+            "lastTaskId": "29120089",
             "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "source": "task",
+            "type": "RF"
           }
         ],
         [
@@ -7028,36 +7918,18 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-811A0659A6EF",
-            "containerNo": "SP811A0659A",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-1B9BBA7D19EC",
-            "containerNo": "SP1B9BBA7D1",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
           }
         ]
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-11-18T07:08:19Z"
+      "updatedAtUtc": "2026-11-18T07:57:42Z"
     },
     "4C/007": {
       "bayId": "4C/007",
       "bayNumber": 7,
       "block": "4C",
       "containerSizeFt": 20,
-      "revision": 27,
+      "revision": 31,
       "rows": [
         [
           {
@@ -7070,14 +7942,22 @@
             "type": "20GP"
           },
           {
-            "colorIndex": 4,
-            "containerId": "TRHU2179363",
-            "containerNo": "TRHU2179363",
+            "colorIndex": 1,
+            "containerId": "INV-E6F00DA68C16",
+            "containerNo": "SPE6F00DA68",
             "heightM": 2.6,
-            "lastTaskId": "29119802",
             "sizeFt": 20,
-            "source": "task",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "INV-E398EBFE3F23",
+            "containerNo": "SPE398EBFE3",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -7209,14 +8089,14 @@
         ]
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-11-18T07:15:39Z"
+      "updatedAtUtc": "2026-11-18T08:17:32Z"
     },
     "4C/010": {
       "bayId": "4C/010",
       "bayNumber": 10,
       "block": "4C",
       "containerSizeFt": 40,
-      "revision": 25,
+      "revision": 28,
       "rows": [
         [
           {
@@ -7245,35 +8125,27 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-31D04E4ECE5F",
+            "containerNo": "SP31D04E4EC",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
           {
-            "colorIndex": 1,
-            "containerId": "INV-EB058413718C",
-            "containerNo": "SPEB0584137",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-94CB2D424D75",
-            "containerNo": "SP94CB2D424",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
             "colorIndex": 2,
-            "containerId": "INV-789BF4080847",
-            "containerNo": "SP789BF4080",
+            "containerId": "MRKU0510733",
+            "containerNo": "MRKU0510733",
             "heightM": 2.6,
+            "lastTaskId": "29121395",
             "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "source": "task",
+            "type": "GP"
           }
         ],
         [
@@ -7290,6 +8162,24 @@
             "colorIndex": 3,
             "containerId": "INV-0AEEA489FC9E",
             "containerNo": "SP0AEEA489F",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-36C9D67B1F9D",
+            "containerNo": "SP36C9D67B1",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-6FF1B7D867BA",
+            "containerNo": "SP6FF1B7D86",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -7340,14 +8230,14 @@
         ]
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-11-18T06:56:03Z"
+      "updatedAtUtc": "2026-11-18T08:35:27Z"
     },
     "4C/013": {
       "bayId": "4C/013",
       "bayNumber": 13,
       "block": "4C",
       "containerSizeFt": 20,
-      "revision": 16,
+      "revision": 21,
       "rows": [
         [
           {
@@ -7367,44 +8257,18 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-391155CD0D20",
-            "containerNo": "SP391155CD0",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
           }
         ],
         [
           {
-            "colorIndex": 0,
-            "containerId": "INV-E9E6054CE0DD",
-            "containerNo": "SPE9E6054CE",
+            "colorIndex": 1,
+            "containerId": "NYKU9776571",
+            "containerNo": "NYKU9776571",
             "heightM": 2.6,
+            "lastTaskId": "29121523",
             "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-32AB7A67DDA3",
-            "containerNo": "SP32AB7A67D",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-ACE660A916A1",
-            "containerNo": "SPACE660A91",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
+            "source": "task",
+            "type": "GP"
           }
         ],
         [
@@ -7412,33 +8276,6 @@
             "colorIndex": 0,
             "containerId": "INV-64E659EBB6E3",
             "containerNo": "SP64E659EBB",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-77E74A8EAF24",
-            "containerNo": "SP77E74A8EA",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-E8E5C4D4B840",
-            "containerNo": "SPE8E5C4D4B",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 4,
-            "containerId": "INV-AC6395046F15",
-            "containerNo": "SPAC6395046",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
@@ -7454,6 +8291,15 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-794E08551943",
+            "containerNo": "SP794E08551",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -7465,31 +8311,30 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
-          }
-        ],
-        [
+          },
           {
-            "colorIndex": 3,
-            "containerId": "INV-38D7D741F860",
-            "containerNo": "SP38D7D741F",
+            "colorIndex": 5,
+            "containerId": "INV-B7235192793A",
+            "containerNo": "SPB72351927",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
           },
           {
-            "colorIndex": 0,
-            "containerId": "INV-A004989C6D6F",
-            "containerNo": "SPA004989C6",
+            "colorIndex": 2,
+            "containerId": "INV-5999F9E420A8",
+            "containerNo": "SP5999F9E42",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
           }
-        ]
+        ],
+        []
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-10-28T07:56:56Z"
+      "updatedAtUtc": "2026-11-18T08:43:55Z"
     },
     "4C/015": {
       "bayId": "4C/015",
@@ -7664,23 +8509,22 @@
       "bayNumber": 18,
       "block": "4C",
       "containerSizeFt": 40,
-      "revision": 14,
+      "revision": 15,
       "rows": [
-        [],
         [
+          {
+            "colorIndex": 4,
+            "containerId": "INV-0DC68CB411C2",
+            "containerNo": "SP0DC68CB41",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
           {
             "colorIndex": 3,
-            "containerId": "INV-E5710AC0EAFD",
-            "containerNo": "SPE5710AC0E",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-5C33F5B1275F",
-            "containerNo": "SP5C33F5B12",
+            "containerId": "INV-C7B33AFB9D60",
+            "containerNo": "SPC7B33AFB9",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -7688,25 +8532,16 @@
           },
           {
             "colorIndex": 4,
-            "containerId": "INV-A9643C6A42E5",
-            "containerNo": "SPA9643C6A4",
+            "containerId": "INV-2CBBF2D97E56",
+            "containerNo": "SP2CBBF2D97",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
           }
         ],
-        [
-          {
-            "colorIndex": 4,
-            "containerId": "INV-21A1122A3A48",
-            "containerNo": "SP21A1122A3",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          }
-        ],
+        [],
+        [],
         [
           {
             "colorIndex": 3,
@@ -7718,14 +8553,13 @@
             "type": "40GP"
           },
           {
-            "colorIndex": 5,
-            "containerId": "CAIU5611792",
-            "containerNo": "CAIU5611792",
+            "colorIndex": 3,
+            "containerId": "INV-22A75E99B777",
+            "containerNo": "SP22A75E99B",
             "heightM": 2.6,
-            "lastTaskId": "27333792",
             "sizeFt": 40,
-            "source": "task",
-            "type": "OT"
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
         [
@@ -7737,12 +8571,49 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-E1D59A4A8E69",
+            "containerNo": "SPE1D59A4A8",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 4,
+            "containerId": "INV-EAEDD62853F2",
+            "containerNo": "SPEAEDD6285",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
           }
         ],
-        []
+        [
+          {
+            "colorIndex": 5,
+            "containerId": "INV-24C2385D91E2",
+            "containerNo": "SP24C2385D9",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          },
+          {
+            "colorIndex": 0,
+            "containerId": "INV-BB667CA2B1D6",
+            "containerNo": "SPBB667CA2B",
+            "heightM": 2.6,
+            "sizeFt": 40,
+            "source": "task-bay-map",
+            "type": "40GP"
+          }
+        ]
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-08-18T04:35:02Z"
+      "updatedAtUtc": "2026-11-18T07:53:53Z"
     },
     "4C/021": {
       "bayId": "4C/021",
@@ -7780,215 +8651,180 @@
       "source": "task-settlement",
       "updatedAtUtc": "2026-11-17T06:03:09Z"
     },
-    "4C/024": {
-      "bayId": "4C/024",
-      "bayNumber": 24,
+    "4C/023": {
+      "bayId": "4C/023",
+      "bayNumber": 23,
       "block": "4C",
-      "containerSizeFt": 40,
-      "revision": 10,
+      "containerSizeFt": 20,
+      "revision": 1,
       "rows": [
         [
           {
-            "colorIndex": 1,
-            "containerId": "INV-D99FBB6C3461",
-            "containerNo": "SPD99FBB6C3",
+            "colorIndex": 2,
+            "containerId": "INV-C3F47CAA9F2F",
+            "containerNo": "SPC3F47CAA9",
             "heightM": 2.6,
-            "sizeFt": 40,
+            "sizeFt": 20,
             "source": "task-bay-map",
-            "type": "40GP"
+            "type": "20GP"
           },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-067049DF3CFC",
+            "containerNo": "SP067049DF3",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-43E4439B1635",
+            "containerNo": "SP43E4439B1",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-BEE2EEB845E0",
+            "containerNo": "SPBEE2EEB84",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 2,
+            "containerId": "INV-FFC0AB61B9D1",
+            "containerNo": "SPFFC0AB61B",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-E575F598B8E9",
+            "containerNo": "SPE575F598B",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 2,
+            "containerId": "BBCU3279313",
+            "containerNo": "BBCU3279313",
+            "heightM": 2.6,
+            "lastTaskId": "29119967",
+            "sizeFt": 20,
+            "source": "task",
+            "type": "GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 2,
+            "containerId": "INV-75678B9A7331",
+            "containerNo": "SP75678B9A7",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          }
+        ],
+        [
           {
             "colorIndex": 4,
-            "containerId": "INV-BBED0317C0F5",
-            "containerNo": "SPBBED0317C",
+            "containerId": "INV-8E7BDC0C8688",
+            "containerNo": "SP8E7BDC0C8",
             "heightM": 2.6,
-            "sizeFt": 40,
+            "sizeFt": 20,
             "source": "task-bay-map",
-            "type": "40GP"
+            "type": "20GP"
           },
           {
-            "colorIndex": 3,
-            "containerId": "INV-BADBCD548DD2",
-            "containerNo": "SPBADBCD548",
+            "colorIndex": 0,
+            "containerId": "INV-230D0F8C00A2",
+            "containerNo": "SP230D0F8C0",
             "heightM": 2.6,
-            "sizeFt": 40,
+            "sizeFt": 20,
             "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-963B74B0EB7B",
-            "containerNo": "SP963B74B0E",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 5,
-            "containerId": "INV-9B7DABEF09BE",
-            "containerNo": "SP9B7DABEF0",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-9F586647B3A1",
-            "containerNo": "SP9F586647B",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-502EC1697D6B",
-            "containerNo": "SP502EC1697",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "type": "20GP"
           },
           {
             "colorIndex": 2,
-            "containerId": "INV-9FFE4C4703A9",
-            "containerNo": "SP9FFE4C470",
+            "containerId": "INV-C8587BDBC5EF",
+            "containerNo": "SPC8587BDBC",
             "heightM": 2.6,
-            "sizeFt": 40,
+            "sizeFt": 20,
             "source": "task-bay-map",
-            "type": "40GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 1,
-            "containerId": "INV-1BB6071A7F25",
-            "containerNo": "SP1BB6071A7",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "type": "20GP"
           },
           {
             "colorIndex": 3,
-            "containerId": "INV-47832FFE7B8B",
-            "containerNo": "SP47832FFE7",
+            "containerId": "INV-9C42FBB17853",
+            "containerNo": "SP9C42FBB17",
             "heightM": 2.6,
-            "sizeFt": 40,
+            "sizeFt": 20,
             "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-DB408D8217D2",
-            "containerNo": "SPDB408D821",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "type": "20GP"
           }
         ],
         [
+          {
+            "colorIndex": 5,
+            "containerId": "INV-A33C34B5600B",
+            "containerNo": "SPA33C34B56",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
           {
             "colorIndex": 2,
-            "containerId": "INV-7BED1DE474B2",
-            "containerNo": "SP7BED1DE47",
+            "containerId": "INV-E9030CEF201A",
+            "containerNo": "SPE9030CEF2",
             "heightM": 2.6,
-            "sizeFt": 40,
+            "sizeFt": 20,
             "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-EF8667A5F8A0",
-            "containerNo": "SPEF8667A5F",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-5AC7215201D9",
-            "containerNo": "SP5AC721520",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-88483FA7D177",
-            "containerNo": "SP88483FA7D",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "type": "20GP"
           }
         ],
         [
           {
-            "colorIndex": 3,
-            "containerId": "INV-B9C008A666ED",
-            "containerNo": "SPB9C008A66",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-EA7010AFC67D",
-            "containerNo": "SPEA7010AFC",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-205195CEB4B2",
-            "containerNo": "SP205195CEB",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 5,
-            "containerId": "INV-D98AFB0BFC04",
-            "containerNo": "SPD98AFB0BF",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
             "colorIndex": 0,
-            "containerId": "INV-AFCDD90198C0",
-            "containerNo": "SPAFCDD9019",
+            "containerId": "INV-3A91D106FAB4",
+            "containerNo": "SP3A91D106F",
             "heightM": 2.6,
-            "sizeFt": 40,
+            "sizeFt": 20,
             "source": "task-bay-map",
-            "type": "40GP"
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-F60C863CE895",
+            "containerNo": "SPF60C863CE",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ]
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-10-28T01:49:42Z"
+      "updatedAtUtc": "2026-11-18T07:43:26Z"
     },
     "4C/028": {
       "bayId": "4C/028",
       "bayNumber": 28,
       "block": "4C",
       "containerSizeFt": 40,
-      "revision": 9,
+      "revision": 10,
       "rows": [
         [
           {
@@ -8001,85 +8837,22 @@
             "type": "40GP"
           },
           {
-            "colorIndex": 0,
-            "containerId": "INV-A55F06AE1FB4",
-            "containerNo": "SPA55F06AE1",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-97E6A93D3AF0",
-            "containerNo": "SP97E6A93D3",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-76833C006642",
-            "containerNo": "SP76833C006",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          }
-        ],
-        [
-          {
-            "colorIndex": 3,
-            "containerId": "INV-35086FC5F3DE",
-            "containerNo": "SP35086FC5F",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
             "colorIndex": 4,
-            "containerId": "INV-7673BAAF10D5",
-            "containerNo": "SP7673BAAF1",
-            "heightM": 2.6,
+            "containerId": "MNBU0517168",
+            "containerNo": "MNBU0517168",
+            "heightM": 2.9,
+            "lastTaskId": "29121330",
             "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "source": "task",
+            "type": "RF"
           }
         ],
+        [],
         [
           {
             "colorIndex": 3,
             "containerId": "INV-F3AAF1985D3D",
             "containerNo": "SPF3AAF1985",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-8E9BA2503F9C",
-            "containerNo": "SP8E9BA2503",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 5,
-            "containerId": "INV-11F5E36F7D90",
-            "containerNo": "SP11F5E36F7",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 4,
-            "containerId": "INV-1914DB2CA143",
-            "containerNo": "SP1914DB2CA",
             "heightM": 2.6,
             "sizeFt": 40,
             "source": "task-bay-map",
@@ -8138,30 +8911,20 @@
         []
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-10-28T04:52:51Z"
+      "updatedAtUtc": "2026-11-18T08:18:54Z"
     },
     "4C/031": {
       "bayId": "4C/031",
       "bayNumber": 31,
       "block": "4C",
       "containerSizeFt": 20,
-      "revision": 9,
+      "revision": 16,
       "rows": [
-        [],
         [
           {
-            "colorIndex": 1,
-            "containerId": "INV-19D05332A749",
-            "containerNo": "SP19D05332A",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
-          },
-          {
-            "colorIndex": 0,
-            "containerId": "INV-8E94622F44C9",
-            "containerNo": "SP8E94622F4",
+            "colorIndex": 3,
+            "containerId": "INV-68D6B3AFD467",
+            "containerNo": "SP68D6B3AFD",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
@@ -8169,21 +8932,44 @@
           },
           {
             "colorIndex": 4,
-            "containerId": "INV-70C558C5B1F3",
-            "containerNo": "SP70C558C5B",
+            "containerId": "INV-F9CE192E410E",
+            "containerNo": "SPF9CE192E4",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
+          }
+        ],
+        [
+          {
+            "colorIndex": 5,
+            "containerId": "IAAU2120611",
+            "containerNo": "IAAU2120611",
+            "heightM": 2.6,
+            "lastTaskId": "29121622",
+            "sizeFt": 20,
+            "source": "task",
+            "type": "GP"
           },
           {
             "colorIndex": 1,
-            "containerId": "INV-7F689366DB86",
-            "containerNo": "SP7F689366D",
+            "containerId": "IAAU2120490",
+            "containerNo": "IAAU2120490",
             "heightM": 2.6,
+            "lastTaskId": "29121625",
             "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
+            "source": "task",
+            "type": "GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "IAAU2120191",
+            "containerNo": "IAAU2120191",
+            "heightM": 2.6,
+            "lastTaskId": "29121680",
+            "sizeFt": 20,
+            "source": "task",
+            "type": "GP"
           }
         ],
         [
@@ -8197,14 +8983,22 @@
             "type": "20GP"
           },
           {
-            "colorIndex": 1,
-            "containerId": "PCIU0071128",
-            "containerNo": "PCIU0071128",
+            "colorIndex": 0,
+            "containerId": "INV-F1189EA9AA23",
+            "containerNo": "SPF1189EA9A",
             "heightM": 2.6,
-            "lastTaskId": "28704644",
             "sizeFt": 20,
-            "source": "task",
-            "type": "GP"
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-6972708FBB7E",
+            "containerNo": "SP6972708FB",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
           }
         ],
         [
@@ -8216,19 +9010,36 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
-          }
-        ],
-        [
+          },
           {
-            "colorIndex": 2,
-            "containerId": "INV-88A08AE704B9",
-            "containerNo": "SP88A08AE70",
+            "colorIndex": 0,
+            "containerId": "INV-36E30754E839",
+            "containerNo": "SP36E30754E",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 5,
+            "containerId": "INV-7561CD9AE9D7",
+            "containerNo": "SP7561CD9AE",
+            "heightM": 2.6,
+            "sizeFt": 20,
+            "source": "task-bay-map",
+            "type": "20GP"
+          },
+          {
+            "colorIndex": 3,
+            "containerId": "INV-0E93EDAE6D80",
+            "containerNo": "SP0E93EDAE6",
             "heightM": 2.6,
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
           }
         ],
+        [],
         [
           {
             "colorIndex": 5,
@@ -8238,20 +9049,11 @@
             "sizeFt": 20,
             "source": "task-bay-map",
             "type": "20GP"
-          },
-          {
-            "colorIndex": 1,
-            "containerId": "INV-D10986036A3E",
-            "containerNo": "SPD10986036",
-            "heightM": 2.6,
-            "sizeFt": 20,
-            "source": "task-bay-map",
-            "type": "20GP"
           }
         ]
       ],
-      "source": "task-bay-map",
-      "updatedAtUtc": "2026-10-28T04:26:45Z"
+      "source": "task-settlement",
+      "updatedAtUtc": "2026-11-18T08:54:53Z"
     },
     "4C/034": {
       "bayId": "4C/034",
@@ -8416,7 +9218,7 @@
       "bayNumber": 40,
       "block": "4C",
       "containerSizeFt": 40,
-      "revision": 11,
+      "revision": 12,
       "rows": [
         [
           {
@@ -8439,21 +9241,13 @@
           },
           {
             "colorIndex": 4,
-            "containerId": "INV-5123EF752D95",
-            "containerNo": "SP5123EF752",
-            "heightM": 2.6,
+            "containerId": "FFAU9130287",
+            "containerNo": "FFAU9130287",
+            "heightM": 2.9,
+            "lastTaskId": "29244322",
             "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-0B87F7FE5317",
-            "containerNo": "SP0B87F7FE5",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
+            "source": "task",
+            "type": "GP"
           }
         ],
         [
@@ -8579,24 +9373,6 @@
             "sizeFt": 40,
             "source": "task-bay-map",
             "type": "40GP"
-          },
-          {
-            "colorIndex": 2,
-            "containerId": "INV-EC312614007B",
-            "containerNo": "SPEC3126140",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
-          },
-          {
-            "colorIndex": 3,
-            "containerId": "INV-135169F764C0",
-            "containerNo": "SP135169F76",
-            "heightM": 2.6,
-            "sizeFt": 40,
-            "source": "task-bay-map",
-            "type": "40GP"
           }
         ],
         [
@@ -8612,15 +9388,15 @@
         ]
       ],
       "source": "task-bay-map",
-      "updatedAtUtc": "2026-10-28T06:57:32Z"
+      "updatedAtUtc": "2026-11-24T03:03:21Z"
     }
   },
   "stats": {
     "anchorCount": 314,
-    "completedTaskCount": 41,
-    "containerCount": 530,
-    "initializedStackCount": 40,
-    "occupiedStackCount": 40
+    "completedTaskCount": 77,
+    "containerCount": 577,
+    "initializedStackCount": 39,
+    "occupiedStackCount": 39
   },
-  "updatedAtUtc": "2026-11-18T07:15:39Z"
+  "updatedAtUtc": "2026-11-24T06:32:12Z"
 }

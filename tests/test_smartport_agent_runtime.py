@@ -366,8 +366,26 @@ def test_physics_target_adapter_fills_untouched_axes(runtime, monkeypatch):
 def test_capabilities_can_be_read_without_loading_or_starting_service_modules(runtime, monkeypatch):
     monkeypatch.setattr(project_interfaces, "load", lambda _name: pytest.fail("Capability listing must not load services"))
     result = runtime.execute(None, "get_agent_capabilities", {})
-    assert result["interface_count"] == 51
+    assert result["interface_count"] == 52
     assert any(item["name"] == "get_current_tasks" for item in result["interfaces"])
+
+
+def test_agent_order_review_reads_saved_history_without_open_stage(tmp_path):
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    database = tmp_path / "outputs/iecs/iecs.sqlite3"
+    database.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, time REAL, kind TEXT, payload TEXT)")
+        db.execute("INSERT INTO events VALUES(1, 0, 'order_created', ?)",
+                   (json.dumps({"order": "IECS-00001", "box": "DEMO-BOX", "flow": "load"}),))
+        db.commit()
+    owner = scene_runtime.SceneRuntime(tmp_path)
+    report = owner.execute(None, "get_iecs_order_review", {"order_id": "iecs-00001", "open_panel": True})
+    assert report["order_id"] == "IECS-00001" and report["container"] == "DEMO-BOX"
+    assert report["open_panel"] and report["run_id"] == 1 and "runs" not in report
 
 
 def test_documented_interface_names_and_machine_schemas_match_the_live_catalog():

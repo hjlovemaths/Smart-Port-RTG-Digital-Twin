@@ -24,7 +24,7 @@ CAMERA_PATH = "/World/SmartPortAgent/ViewportCamera"
 # In trolley space, below the upper rope anchors/platform (Z=8.81).
 UNDER_TROLLEY_EYE = (2.55, -5.0, 8.0)
 UNDER_TROLLEY_FOV_DEG = 110.0
-CORE_TOOLS = {"get_agent_capabilities", "get_equipment_status", "get_current_tasks", "list_viewpoints",
+CORE_TOOLS = {"get_agent_capabilities", "get_equipment_status", "get_current_tasks", "get_iecs_order_review", "list_viewpoints",
               "set_viewport_view", "switch_viewport_camera", "set_sts_axis_positions", "stop_equipment",
               "get_operation_status", "cancel_operation", "control_transfer_camera"}
 
@@ -926,6 +926,16 @@ class SceneRuntime:
             result = current_tasks(stage)
             result["agent_operations"] = [copy.deepcopy(item) for item in self.operations.values() if item["status"] in {"running", "cancelling"}]
             return result
+        if name == "get_iecs_order_review":
+            from iecs_order_review import review_order
+
+            report = review_order(self.project_root, iecs_runtime(stage), args["order_id"],
+                                  args.get("source", "current"), args.get("run_id"))
+            report.pop("runs")
+            report["timeline_excerpt"] = len(report["events"]) > 36 or report["truncated"]
+            report["events"] = report["events"][-36:]
+            report["open_panel"] = args.get("open_panel", False)
+            return report
         if name == "get_equipment_status": return self.equipment_status(args)
         if name == "control_transfer_camera":return self.control_transfer_camera(args['action'])
         if name == "move_rtg_to_bay": return self.rtg_move(args, bay=True)

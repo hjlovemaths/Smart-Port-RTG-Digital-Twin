@@ -37,6 +37,8 @@ async def test_iecs_account_enters_workbench_with_only_iecs_controls(server):
  async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server),base_url='http://test:8011',headers={'origin':'http://test:8011'}) as c:
   await c.post('/auth/login',data={'username':'viewer','password':'ViewerTestPassword!'})
   assert (await c.get('/api/iecs/state')).status_code==403
+  assert (await c.get('/api/iecs/order-review?order_id=IECS-00001')).status_code==403
+  assert (await c.get('/api/iecs/order-evidence?order_id=IECS-00001')).status_code==403
   assert (await c.get('/api/iecs/agent/state')).status_code==403
   assert (await c.post('/api/iecs/agent/send',json={'text':'目前进度'})).status_code==403
   assert (await c.post('/api/iecs/agent/settings',json={})).status_code==403
@@ -58,6 +60,8 @@ async def test_iecs_account_enters_workbench_with_only_iecs_controls(server):
   assert (await c.post('/api/iecs/command',json={'action':'pause'})).status_code==200
   assert (await c.post('/api/iecs/command',json={'action':'pause'},headers={'origin':'http://other'})).status_code==403
   assert (await c.get('/api/iecs/events')).status_code==200
+  assert (await c.get('/api/iecs/order-review?order_id=IECS-00001')).status_code==200
+  assert (await c.get('/api/iecs/order-evidence?order_id=IECS-00001')).status_code==200
   assert (await c.get('/api/iecs/agent/state')).status_code==200
   assert (await c.post('/api/iecs/agent/send',json={'text':'目前进度'})).status_code==200
   assert (await c.post('/api/iecs/agent/send',json={'text':'目前进度'},headers={'origin':'http://other'})).status_code==403

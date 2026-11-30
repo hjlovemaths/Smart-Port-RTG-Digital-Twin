@@ -101,6 +101,8 @@ class ExternalDispatch:
         return (self.qc or {}).get('tosTaskId', '')
 
     def event(self, direction, pid, message, **fields):
+        if self.order_id and direction != '拒绝':
+            fields['order'] = self.order_id
         self.engine.event('iecs_message', direction=direction, pid=pid, message=message, **fields)
 
     def send(self, pid, kind, message='', *, path='/process', once=None, **fields):
@@ -121,7 +123,7 @@ class ExternalDispatch:
         if not self.fault:
             self.fault = message
             self.engine.paused = True
-            self.engine.event('iecs_fault', error=message)
+            self.engine.event('iecs_fault', order=self.order_id or None, error=message)
 
     def poll(self):
         for _ in range(16):
@@ -294,6 +296,7 @@ class ExternalDispatch:
         self.order['target'] = target
         reservations[target_id] = self.order_id
         self.rtg = task
+        self.engine.event('target_confirmed', order=self.order_id, target=target_id)
         self.send(212,'RTG','RTG 接单',taskId=task['taskId'],tosTaskId=task.get('tosTaskId',self.tos),
                   operationStatus=2,reportTime=payload.get('curTime',''),checkResultMsg='')
 

@@ -1,5 +1,5 @@
 {
-  "interface_count": 51,
+  "interface_count": 52,
   "tools": [
     {
       "type": "function",
@@ -544,6 +544,42 @@
           "type": "object",
           "properties": {},
           "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "get_iecs_order_review",
+        "description": "Read the event timeline for one IECS order (单票复盘、等了多久、为什么等待). Use the exact order_id. Default to the active dispatch source and newest occurrence. Use source to select simulation or external history and run_id only if the user specifies a historical record. Durations are scheduler simulated seconds. Never invent missing historical wait causes. Set open_panel=true when asked to display the timeline in the IECS workbench.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "order_id": {
+              "type": "string",
+              "pattern": "^[Ii][Ee][Cc][Ss]-[0-9]{5,12}$"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "current",
+                "simulation",
+                "external"
+              ]
+            },
+            "run_id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "open_panel": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "order_id"
+          ],
           "additionalProperties": false
         }
       }

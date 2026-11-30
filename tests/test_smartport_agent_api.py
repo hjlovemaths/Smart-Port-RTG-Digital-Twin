@@ -144,7 +144,7 @@ def test_iecs_chat_uses_scoped_tools_and_session_history():
     assert observed["payload"]["model"] == settings["model"]
     assert agent_api.REPLY_STYLE in observed["payload"]["messages"][0]["content"]
     assert {tool["function"]["name"] for tool in observed["payload"]["tools"]} == IECS_AGENT_TOOLS
-    assert {"get_current_tasks", "set_viewport_view"} <= IECS_AGENT_TOOLS
+    assert {"get_current_tasks", "get_iecs_order_review", "set_viewport_view"} <= IECS_AGENT_TOOLS
     assert not {"control_iecs", "set_rtg_axis_positions"} & IECS_AGENT_TOOLS
     state = first.handle(panel, "state", {}, active)
     assert state["chat"] == [{"speaker": "你", "text": prompt}, {"speaker": "Agent", "text": "当前没有等待车辆。"}]
@@ -159,6 +159,18 @@ def test_iecs_chat_uses_scoped_tools_and_session_history():
     assert not changed["key_configured"]
     with pytest.raises(ValueError, match="会话已失效"):
         first.handle(panel, "state", {}, lambda: False)
+
+
+def test_order_review_open_request_stays_in_iecs_conversation():
+    first, second = IECSConversation(), IECSConversation()
+    review = {"order_id": "IECS-00003", "source": "simulation", "run_id": 15, "open_panel": True}
+    first.events.put({"kind": "tool_result", "name": "get_iecs_order_review",
+                      "result": {"ok": True, "result": review}})
+    state = first.handle(None, "state", {}, lambda: True)
+    assert state["order_review"]["order_id"] == review["order_id"]
+    assert state["order_review"]["run_id"] == 15
+    assert state["order_review"]["revision"]
+    assert second.handle(None, "state", {}, lambda: True)["order_review"] is None
 
 
 @pytest.mark.parametrize("endpoint", [

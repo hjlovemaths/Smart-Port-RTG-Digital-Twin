@@ -48,6 +48,31 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       <dl class="iecs-link-details" data-link-details></dl>
     </section>
     <section data-task-section><h2>任务与载箱</h2><ol data-orders></ol><p data-checks></p></section>
+    <section data-order-review aria-labelledby="iecs-order-review-title">
+      <h2 id="iecs-order-review-title">单票作业复盘</h2>
+      <form class="iecs-toolbar" data-review-form>
+        <input name="order_id" aria-label="IECS 订单号" placeholder="IECS-00001" required maxlength="17" autocomplete="off">
+        <select name="source" aria-label="订单来源"><option value="simulation">模拟</option><option value="external">真实联调</option></select>
+        <button type="submit">查询</button>
+      </form>
+      <p data-review-status class="iecs-event" role="status"></p>
+      <div data-review-result hidden>
+        <div class="iecs-toolbar"><label for="iecs-review-run">记录批次</label><select id="iecs-review-run"></select></div>
+        <dl class="iecs-link-details" data-review-summary></dl>
+        <p class="iecs-event" data-review-note></p>
+        <section id="iecs-event-telemetry" class="iecs-evidence" data-review-evidence hidden aria-labelledby="iecs-evidence-title">
+          <h3 id="iecs-evidence-title"></h3>
+          <p class="iecs-event" data-evidence-status role="status"></p>
+          <div class="iecs-toolbar" data-evidence-parts hidden>
+            <label for="iecs-evidence-part">遥测时段</label><select id="iecs-evidence-part"></select>
+          </div>
+          <input type="range" min="0" value="0" aria-label="遥测采样位置" data-evidence-scrub hidden>
+          <p class="iecs-event" data-evidence-time></p>
+          <dl class="iecs-link-details" data-evidence-telemetry></dl>
+        </section>
+        <ol data-review-events class="iecs-review-timeline"></ol>
+      </div>
+    </section>
     <section data-traffic-section hidden>
       <details id="iecs-traffic">
         <summary>IECS 收发报文</summary>
@@ -84,10 +109,23 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   const trafficPayload = host.querySelector('[data-traffic-payload]');
   const feedback = host.querySelector('[data-feedback]');
   const orderList = host.querySelector('[data-orders]');
+  const reviewSection = host.querySelector('[data-order-review]');
+  const reviewForm = reviewSection.querySelector('form');
+  const reviewRun = reviewSection.querySelector('#iecs-review-run');
+  const reviewStatus = reviewSection.querySelector('[data-review-status]');
+  const reviewResult = reviewSection.querySelector('[data-review-result]');
+  const evidence = reviewSection.querySelector('[data-review-evidence]');
+  const evidenceStatus = evidence.querySelector('[data-evidence-status]');
+  const evidenceParts = evidence.querySelector('#iecs-evidence-part');
+  const evidenceScrub = evidence.querySelector('[data-evidence-scrub]');
+  let evidenceRequest, evidenceSelection;
   const names = Object.fromEntries(Array.from(flow.options, option => [option.value, option.textContent]));
   const statusNames = {queued:'排队中',running:'执行中',completed:'已完成'};
   const eventNames = {order_created:'订单提交',pause:'暂停',resume:'继续',reset:'复位',speed:'调整倍率',
-    command_rejected:'指令被拒绝',order_completed:'订单完成',ship_demo_box_bound:'绑定演示船箱',gate_admitted:'外车入闸'};
+    command_rejected:'指令被拒绝',order_completed:'订单完成',ship_demo_box_bound:'绑定演示船箱',gate_admitted:'外车入闸',
+    session_started:'启动会话',order_prepared:'确认作业箱位',target_confirmed:'确认目标箱位',order_rejected:'订单未能准备',
+    wait_started:'开始等待',wait_ended:'结束等待',assigned:'分配集卡',step_completed:'完成阶段',
+    transfer_started:'开始交接',transfer_completed:'交接完成',real_yard_box_bound:'绑定场箱'};
   let state = {running:false};
   let mode = null;
   let pending = false;
@@ -99,6 +137,8 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   let trafficInFlight = false;
   let trafficList = '';
   let trafficEntry = '';
+  let reviewGeneration = 0;
+  let selectedReview = null;
   async function api(path, payload) {
     const response = await fetch('/api/iecs/' + path, payload ? {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
@@ -119,6 +159,9 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     const details = event.payload || event;
     if (event.kind === 'iecs_message') return `${event.time.toFixed(1)} 秒 · ${details.direction} ${details.pid ?? ''} · ${details.message}`;
     if (event.kind === 'iecs_fault') return `${event.time.toFixed(1)} 秒 · 联调暂停 · ${details.error}`;
+    if (event.kind === 'wait_started' || event.kind === 'wait_ended') {
+      return `${event.time.toFixed(1)} 秒 · ${eventNames[event.kind]} ${details.order} · ${details.reason}`;
+    }
     const timer = event.kind === 'order_completed' && Number.isFinite(details.elapsed_s)
       ? ` · 耗时 ${details.elapsed_s.toFixed(1)} 仿真秒（等待 ${details.wait_s.toFixed(1)} 秒）` : '';
     return `${event.time.toFixed(1)} 秒 · ${eventNames[event.kind] || event.kind} ${details.order || ''}${timer}`;
@@ -134,9 +177,12 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       if (!row) {
         row = document.createElement('li');
         row.dataset.order = order.id;
-        row.innerHTML = '<div class="iecs-order-row"><span></span><button type="button">聚焦</button></div>';
+        row.innerHTML = '<div class="iecs-order-row"><span></span><button type="button" data-order-review-id>复盘</button><button type="button" data-order-focus>聚焦</button></div>';
       }
-      const button = row.querySelector('button');
+      const reviewButton = row.querySelector('[data-order-review-id]');
+      reviewButton.dataset.orderReviewId = order.id;
+      reviewButton.setAttribute('aria-label', `复盘订单 ${order.id}`);
+      const button = row.querySelector('[data-order-focus]');
       button.dataset.orderFocus = order.id;
       button.setAttribute('aria-label', `聚焦第 ${index + 1} 条任务 ${order.id}`);
       button.hidden = !allowFocus;
@@ -160,6 +206,181 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     });
     for (const row of rows.values()) row.remove();
   }
+  function renderReview(report) {
+    const formatTime = seconds => Number.isFinite(seconds) ? `${seconds.toFixed(2)} 秒` : '';
+    const status = report.status === 'rejected' ? '订单未能准备'
+      : report.status === 'unrecorded' ? '无完工记录' : statusNames[report.status] || report.status;
+    const entries = [
+      ['订单', `${report.order_id} · ${report.flow || '未知流程'} · ${status}`],
+      ['箱号 / 集卡', [report.container, report.vehicle].filter(Boolean).join(' / ')],
+      ['起点 → 目标', report.from || report.to ? `${report.from || '未记录'} → ${report.to || '未记录'}` : ''],
+      ['阶段 / 箱子位置', [report.phase, report.location].filter(Boolean).join(' / ')],
+      ['派车前排队', formatTime(report.queued_s)],
+      ['派车后总耗时', formatTime(report.elapsed_s)],
+      ['派车后累计等待', formatTime(report.wait_s)],
+      ['当前等待', [report.wait_reason, formatTime(report.current_wait_s)].filter(Boolean).join(' · ')],
+      ['最长已记录等待', report.longest_recorded_wait
+        ? [report.longest_recorded_wait.reason, formatTime(report.longest_recorded_wait.duration_s)].join(' · ') : ''],
+    ];
+    descriptionList(reviewSection.querySelector('[data-review-summary]'), entries);
+    const timeLabel = new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', dateStyle:'short', timeStyle:'medium'});
+    const batches = report.runs.map(run => new Option(
+      `#${run.id}${run.recorded_at ? ' · ' + timeLabel.format(new Date(run.recorded_at * 1000)) : ''}${run.container ? ' · ' + run.container : ''}`,
+      run.id));
+    if (!report.runs.some(run => run.id === report.run_id)) batches.push(new Option(`#${report.run_id}`, report.run_id));
+    reviewRun.replaceChildren(...batches);
+    reviewRun.value = String(report.run_id);
+    const notes = ['时间以订单建立为零点，耗时使用仿真时钟。'];
+    if (report.paused) notes.push('本轮已暂停。');
+    if (!report.wait_details_recorded && report.wait_s > 0) notes.push('此记录缺少分段等待原因。');
+    if (!report.evidence_recordable) notes.push('此记录生成时尚未采集遥测。');
+    else if (!report.events.some(item => item.has_telemetry)) notes.push('本批次暂无可查看的遥测。');
+    if (report.truncated) notes.push('显示最近 240 条事件。');
+    reviewSection.querySelector('[data-review-note]').textContent = notes.join('');
+    reviewSection.querySelector('[data-review-events]').replaceChildren(...report.events.map(item => {
+      const row = document.createElement('li');
+      const time = document.createElement('span');
+      time.className = 'iecs-event';
+      time.textContent = `+${formatTime(item.offset_s)}`;
+      const detail = document.createElement('div');
+      const name = document.createElement('strong');
+      name.textContent = item.label;
+      const description = document.createElement('span');
+      description.textContent = [item.detail, formatTime(item.duration_s)].filter(Boolean).join(' · ');
+      detail.append(name, description);
+      if (item.has_telemetry) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = '设备遥测';
+        button.setAttribute('aria-label', `查看 +${formatTime(item.offset_s)} ${item.label}的设备遥测`);
+        button.setAttribute('aria-controls', evidence.id);
+        button.setAttribute('aria-expanded', 'false');
+        button.onclick = () => {
+          if (evidenceSelection?.button === button) {
+            closeEvidence();
+            return;
+          }
+          closeEvidence();
+          evidenceSelection = {report, item, button};
+          button.setAttribute('aria-expanded', 'true');
+          row.append(evidence);
+          openEvidence(1);
+          evidence.scrollIntoView({block:'nearest'});
+        };
+        detail.append(button);
+      }
+      row.append(time, detail);
+      return row;
+    }));
+    reviewResult.hidden = false;
+  }
+  function descriptionList(list, entries) {
+    list.replaceChildren(...entries.filter(([,value]) => value).flatMap(([label,value]) => {
+      const term = document.createElement('dt');
+      const detail = document.createElement('dd');
+      term.textContent = label;
+      detail.textContent = value;
+      return [term, detail];
+    }));
+  }
+  function resetEvidence() {
+    evidenceRequest?.abort();
+    evidence.querySelector('[data-evidence-parts]').hidden = true;
+    evidenceScrub.hidden = true;
+    evidenceScrub.oninput = null;
+    renderTelemetry(null);
+  }
+  function closeEvidence() {
+    resetEvidence();
+    evidence.hidden = true;
+    evidenceSelection?.button.setAttribute('aria-expanded', 'false');
+    evidenceSelection = null;
+  }
+  function renderTelemetry(sample) {
+    const time = evidence.querySelector('[data-evidence-time]');
+    time.textContent = sample ? `数字场景遥测 · 场景时钟 ${sample.sim_s.toFixed(2)} 秒` : '这个时段没有可显示的遥测';
+    const axes = values => values ? [values.gantry, values.trolley, values.hoist].map(value => value.toFixed(2)).join(' / ') + ' m' : '';
+    const vehicle = sample?.vehicle;
+    descriptionList(evidence.querySelector('[data-evidence-telemetry]'), [
+      ['作业阶段', sample?.phase],
+      ['等待原因', sample?.wait_reason?.replace('Collision wait:', '等待前方车辆')],
+      ['箱子位置 / 归属', [sample?.cargo_location, sample?.cargo_owner].filter(Boolean).join(' / ')],
+      ['集卡', [vehicle?.id, vehicle?.load ? '载箱 ' + vehicle.load : ''].filter(Boolean).join(' · ')],
+      ['集卡 XYZ', vehicle ? vehicle.xyz_m.map(value => value.toFixed(2)).join(' / ') + ' m' : ''],
+      ['车速（采样估算）', Number.isFinite(vehicle?.speed_m_s) ? vehicle.speed_m_s.toFixed(2) + ' m/s' : ''],
+      ['岸桥 大车/小车/起升', axes(sample?.sts_axes)],
+      ['RTG 三轴相对位移', axes(sample?.rtg_offsets)],
+    ]);
+  }
+  async function openEvidence(part) {
+    const {report, item} = evidenceSelection;
+    resetEvidence();
+    evidence.hidden = false;
+    evidence.querySelector('h3').textContent = `${item.label} · +${item.offset_s.toFixed(2)} 秒`;
+    evidenceStatus.textContent = '正在读取遥测…';
+    const request = evidenceRequest = new AbortController();
+    const query = new URLSearchParams({order_id:report.order_id, source:report.source,
+      run_id:report.run_id, event_id:item.id, part});
+    const url = '/api/iecs/order-evidence?' + query;
+    try {
+      const response = await fetch(url, {cache:'no-store', signal:request.signal});
+      if (response.status === 401) location.replace('/login');
+      const record = await response.json();
+      if (!response.ok) {
+        throw Error(typeof record.detail === 'string' ? record.detail : '无法读取遥测');
+      }
+      if (request.signal.aborted) return;
+      const {samples} = record;
+      renderTelemetry(samples[0]);
+      evidenceStatus.textContent = record.truncated ? '本段显示前 300 个采样点。' : '';
+      if (samples.length > 1) {
+        evidenceScrub.max = samples.length - 1;
+        evidenceScrub.value = 0;
+        evidenceScrub.hidden = false;
+        evidenceScrub.oninput = () => renderTelemetry(samples[Number(evidenceScrub.value)]);
+      }
+      if (record.parts > 1) {
+        evidenceParts.replaceChildren(...Array.from({length:record.parts}, (_,i) => new Option(`第 ${i + 1} 段`, i + 1)));
+        evidenceParts.value = String(part);
+        evidence.querySelector('[data-evidence-parts]').hidden = false;
+      }
+    } catch (error) {
+      if (!request.signal.aborted) evidenceStatus.textContent = error.message;
+    }
+  }
+  evidenceParts.addEventListener('change', () => openEvidence(Number(evidenceParts.value)));
+  async function openReview(orderId, source, runId = null, scroll = false) {
+    const generation = ++reviewGeneration;
+    closeEvidence();
+    reviewForm.elements.order_id.value = orderId;
+    reviewForm.elements.source.value = source;
+    reviewResult.hidden = true;
+    reviewStatus.textContent = '正在读取订单复盘…';
+    if (scroll) reviewSection.scrollIntoView({block:'nearest'});
+    const params = new URLSearchParams({order_id: orderId, source});
+    if (runId !== null) params.set('run_id', runId);
+    try {
+      const report = await api('order-review?' + params);
+      if (generation !== reviewGeneration) return;
+      selectedReview = report;
+      reviewForm.elements.order_id.value = report.order_id;
+      reviewStatus.textContent = '';
+      renderReview(report);
+    } catch (error) {
+      if (generation === reviewGeneration) reviewStatus.textContent = error.message;
+    }
+  }
+  reviewForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const orderId = reviewForm.elements.order_id.value.trim().toUpperCase();
+    const source = reviewForm.elements.source.value;
+    openReview(orderId, source);
+  });
+  reviewRun.addEventListener('change', () => openReview(selectedReview.order_id, selectedReview.source, reviewRun.value));
+  window.addEventListener('smartport-iecs-order-review', event => {
+    const {order_id, source, run_id} = event.detail;
+    openReview(order_id, source, run_id, true);
+  });
   function render() {
     const externalTab = mode === 'external';
     const external = state.external;
@@ -238,7 +459,10 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
           browsingHistory = false; historyCursor = null; resetTraffic();
         }
         state = next;
-        if (mode === null) mode = next.external ? 'external' : 'simulation';
+        if (mode === null) {
+          mode = next.external ? 'external' : 'simulation';
+          if (!selectedReview) reviewForm.elements.source.value = mode;
+        }
         render();
       }
     } catch (error) { feedback.textContent = error.message; }
@@ -324,6 +548,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     if (!button || pending) return;
     if (button.dataset.mode) {
       mode = button.dataset.mode; browsingHistory = false; historyCursor = null;
+      if (!selectedReview) reviewForm.elements.source.value = mode;
       feedback.textContent = ''; render();
       refreshTraffic();
     } else if (button.dataset.link) {
@@ -333,6 +558,8 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       if ((action === 'start' || action === 'stop') && !abort && state.orders?.length &&
           !window.confirm('此操作会恢复本轮数字场景，继续吗？')) return;
       await externalCommand(action, {abort});
+    } else if (button.dataset.orderReviewId) {
+      await openReview(button.dataset.orderReviewId, mode === 'external' ? 'external' : 'simulation', null, true);
     } else if (button.dataset.orderFocus) {
       await command('focus', {order_id:button.dataset.orderFocus});
     } else if (button.dataset.action) {
