@@ -3,6 +3,7 @@ import builtins,math,time
 from pxr import Gf,Usd,UsdGeom
 from sts_control import shared_sts_controller
 from sts_driver_cargo import STSCargo
+from spectator_stream import DRIVER_SIGNAL_PORTS
 
 CRANE='STS_01'
 ROOT='/World/STSControls/'+CRANE
@@ -29,7 +30,7 @@ class STSDriver:
         try:
             if view is None:
                 from role_viewport import DriverViewport
-                self.private_view=DriverViewport(stage,CAMERA,'smartport_sts_driver','SmartPortSTSDriverTexture',49250,48010)
+                self.private_view=DriverViewport(stage,CAMERA,'smartport_sts_driver','SmartPortSTSDriverTexture',DRIVER_SIGNAL_PORTS['sts_driver'],48010)
             self.camera_stage=self.private_view.stage
             with Usd.EditContext(self.camera_stage,self.camera_stage.GetSessionLayer()):
                 self.camera=UsdGeom.Camera.Define(self.camera_stage,CAMERA)

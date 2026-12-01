@@ -3,13 +3,20 @@
 import asyncio
 from collections import Counter
 from datetime import datetime, timezone
+from itertools import chain
 import json
+from math import ceil
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from rtg_lidar_mounts import GANTRY_PATH, HOIST_PATH, SIM_MOUNTS, TROLLEY_PATH, mount_transform, world_pose
+from rtg_lidar_mounts import (
+    GANTRY_PATH, HAP_ROI_EQUIVALENT_LINES, HAP_ROI_HALF_FOV_DEG, HAP_ROI_RESOLUTION_DEG,
+    HOIST_PATH, SIM_MOUNTS, TROLLEY_PATH, TROLLEY_HORIZONTAL_FOV_DEG,
+    TROLLEY_LIDAR_MOUNTS, TROLLEY_VERTICAL_FOV_DEG,
+    mount_transform, trolley_scan_pose, world_pose,
+)
 from sts_lidar_mounts import STS_MOUNTS
 
 
@@ -17,11 +24,17 @@ RANGES_M = (20, 40, 60)
 FORMATS = ("ply", "pcd", "npy")
 RTG_PATH = GANTRY_PATH.rsplit("/", 1)[0]
 POINT_COLORS = ((123, 145, 161), (245, 179, 89), (90, 217, 237))
-LATEST_FILES = {"rtg": "latest-combined.json", "sts01": "latest-sts01.json"}
+LATEST_FILES = {"rtg": "latest-combined.json", "sts01": "latest-sts01.json",
+                **{f"sts{number:02d}": f"latest-sts{number:02d}.json" for number in range(8, 12)}}
 MOUNTS = {"rtg": SIM_MOUNTS, "sts01": STS_MOUNTS}
 
 
 def mount_settings(equipment="rtg"):
+    if equipment == "sts08":
+        from .cad_ship_scan import HORIZONTAL_FOV, SCANNER, VERTICAL_FOV
+
+        return [{"id": SCANNER, "group": "trolley", "model": "EMX 激光 110 · CAD 机位",
+                 "horizontal_fov_deg": HORIZONTAL_FOV, "vertical_fov_deg": VERTICAL_FOV}]
     return [
         {
             "id": mount.id,
@@ -29,28 +42,58 @@ def mount_settings(equipment="rtg"):
             "offset_m": mount.offset,
             "yaw_deg": mount.angles[0],
             "pitch_down_deg": mount.angles[1],
+            **({"model": "Livox HAP", "roi_equivalent_lines": HAP_ROI_EQUIVALENT_LINES,
+                "horizontal_fov_deg": TROLLEY_HORIZONTAL_FOV_DEG, "vertical_fov_deg": TROLLEY_VERTICAL_FOV_DEG}
+               if mount in TROLLEY_LIDAR_MOUNTS else {}),
         }
         for mount in MOUNTS[equipment]
     ]
 
 
-def _scan_directions(yaw, pitch, *, rotary, downward=False):
+def _direction_grid(yaw, pitch, azimuth_angles, elevation_angles):
     import numpy as np
 
-    azimuth_angles = np.arange(0, 360, 2) if rotary else np.arange(-70, 71, 2)
     azimuth, elevation = np.meshgrid(
-        np.deg2rad(azimuth_angles), np.deg2rad(np.arange(-22, 24, 2)),
+        np.deg2rad(azimuth_angles), np.deg2rad(elevation_angles),
     )
     x, y, z = np.cos(elevation) * np.cos(azimuth), np.cos(elevation) * np.sin(azimuth), np.sin(elevation)
     yaw, pitch = np.deg2rad([yaw, pitch])
     horizontal = x * np.cos(pitch) + z * np.sin(pitch)
     vertical = -x * np.sin(pitch) + z * np.cos(pitch)
-    directions = np.stack((
+    return np.stack((
         horizontal * np.cos(yaw) - y * np.sin(yaw),
         horizontal * np.sin(yaw) + y * np.cos(yaw),
         vertical,
     ), axis=-1)
-    return directions[vertical < 0] if rotary or downward else directions.reshape(-1, 3)
+
+
+def _scan_directions(yaw, pitch, *, rotary, downward=False):
+    azimuth = range(0, 360, 2) if rotary else range(-70, 71, 2)
+    directions = _direction_grid(yaw, pitch, azimuth, range(-22, 24, 2))
+    return directions[directions[..., 2] < 0] if rotary or downward else directions.reshape(-1, 3)
+
+
+def trolley_scan_grid(travel_yaw, *, roi=False):
+    """Angles from nadir in the trolley-travel and gantry-travel planes."""
+    import numpy as np
+
+    horizontal, vertical = TROLLEY_HORIZONTAL_FOV_DEG, TROLLEY_VERTICAL_FOV_DEG
+    step_x, step_y = 2, 2
+    if roi:
+        half_x, half_y = HAP_ROI_HALF_FOV_DEG
+        horizontal, vertical = (-half_x, half_x), (-half_y, half_y)
+        step_x, step_y = HAP_ROI_RESOLUTION_DEG
+    left, right = horizontal
+    bottom, top = vertical
+    across, along = np.meshgrid(
+        np.tan(np.deg2rad(np.linspace(left, right, ceil((right - left) / step_x) + 1))),
+        np.tan(np.deg2rad(np.linspace(bottom, top, ceil((top - bottom) / step_y) + 1))),
+    )
+    yaw = np.deg2rad(travel_yaw)
+    rays = np.stack((across * np.cos(yaw) - along * np.sin(yaw),
+                     across * np.sin(yaw) + along * np.cos(yaw),
+                     -np.ones_like(across)), axis=-1)
+    return rays / np.linalg.norm(rays, axis=-1, keepdims=True)
 
 
 async def _raycast(query, raycast, app, rays):
@@ -84,13 +127,18 @@ def _mounted_rays(query, stage, time_code, metres_per_unit, range_m, equipment):
     rays = []
     segments = {}
     for mount in mounts:
-        position, yaw, pitch = world_pose(transforms[mount.parent_path], mount.offset, mount.angles)
+        transform = transforms[mount.parent_path]
         first = len(rays)
+        if mount in TROLLEY_LIDAR_MOUNTS:
+            position, yaw = trolley_scan_pose(transform, mount)
+            directions = chain(trolley_scan_grid(yaw).reshape(-1, 3),
+                               trolley_scan_grid(yaw, roi=True).reshape(-1, 3))
+        else:
+            position, yaw, pitch = world_pose(transform, mount.offset, mount.angles)
+            directions = _scan_directions(yaw, pitch, rotary=mount.group == "trolley", downward=equipment == "sts01")
         rays.extend(
             query.Ray(position, tuple(direction), 0.25 / metres_per_unit, range_m / metres_per_unit, False)
-            for direction in _scan_directions(
-                yaw, pitch, rotary=mount.group == "trolley", downward=equipment == "sts01",
-            )
+            for direction in directions
         )
         segments[mount.id] = slice(first, len(rays))
     return rays, segments
@@ -206,19 +254,24 @@ async def _scan_structure(query, raycast, app, stage, time_code, metres_per_unit
     return point_hits, {"view_count": len(views), "parts": dict(parts)}
 
 
-def _ship_points(hits, paths, segments):
+def _ship_points(hits, paths, segments, *, vessel=None, bay_window=None):
     from large_vessel_layout import SHIP
 
+    vessel = vessel or SHIP
     points, labels = [], []
     faces = Counter(top=0, side=0)
     returns = {}
     for name, segment in segments.items():
         count = 0
         for hit, path in zip(hits[segment], paths[segment]):
-            if not path.startswith(SHIP + "/"):
+            if not path.startswith(vessel + "/"):
                 continue
-            box = path.startswith(SHIP + "/StructureSlots/") or "container" in path[len(SHIP):].lower()
-            points.append(tuple(hit.hit_position))
+            point = tuple(hit.hit_position)
+            if bay_window and not bay_window[0] <= point[1] <= bay_window[1]:
+                continue
+            relative = path[len(vessel):]
+            box = relative.startswith(("/StructureSlots/", "/DemoCargo/", "/DispatchCargo/")) or "container" in relative.lower()
+            points.append(point)
             labels.append(int(box))
             count += 1
             if box:
@@ -227,13 +280,12 @@ def _ship_points(hits, paths, segments):
                 elif abs(hit.normal[2]) <= .15:
                     faces["side"] += 1
         returns[name] = count
-    if not points:
+    if not points and not bay_window:
         raise ValueError("本次未扫到船体。请将 STS_01 小车移到船箱区上方，或选用更大量程。")
     return points, labels, {"returns": returns, "ship_faces": dict(faces)}
 
 
-async def capture(stage, project_root, range_m, equipment="rtg"):
-    import numpy as np
+async def _scan_mounted(stage, range_m, equipment):
     import omni.kit.app
     import omni.kit.raycast.query as query
     from omni.kit.viewport.utility import get_active_viewport
@@ -247,6 +299,22 @@ async def capture(stage, project_root, range_m, equipment="rtg"):
     rays, segments = _mounted_rays(query, stage, time_code, metres_per_unit, range_m, equipment)
     hits = await _raycast(query, raycast, app, rays)
     paths = [hit.get_target_usd_path() if hit.valid else "" for hit in hits]
+    return hits, paths, segments, (query, raycast, app, time_code, metres_per_unit)
+
+
+async def scan_ship(stage, range_m):
+    hits, paths, segments, _ = await _scan_mounted(stage, range_m, "sts01")
+    return _ship_points(hits, paths, segments)
+
+
+async def capture(stage, project_root, range_m, equipment="rtg"):
+    if equipment.startswith("sts") and equipment != "sts01":
+        from .cad_ship_scan import capture_current_bay
+
+        return await capture_current_bay(stage, project_root, range_m, equipment.upper().replace("STS", "STS_"))
+
+    hits, paths, segments, context = await _scan_mounted(stage, range_m, equipment)
+    query, raycast, app, time_code, metres_per_unit = context
     if equipment == "sts01":
         points, labels, stats = _ship_points(hits, paths, segments)
     else:
@@ -262,6 +330,14 @@ async def capture(stage, project_root, range_m, equipment="rtg"):
         points.extend(structure_points)
         labels.extend([2] * len(structure_points))
         stats.update(structure_stats)
+    return await export_capture(project_root, points, labels, stats, metres_per_unit, range_m, equipment,
+                                len(segments), mode="ship" if equipment == "sts01" else "combined")
+
+
+async def export_capture(project_root, points, labels, stats, metres_per_unit, range_m, equipment,
+                         scanner_count, *, mode):
+    import numpy as np
+
     points = np.asarray(points, dtype=np.float32) * metres_per_unit
     labels = np.asarray(labels, dtype=np.uint8)
     # Prefer the RTG or box classification if neighbouring surfaces share a voxel.
@@ -275,11 +351,11 @@ async def capture(stage, project_root, range_m, equipment="rtg"):
         "point_count": len(points),
         "point_counts": {"surroundings": surroundings, "containers": containers, "rtg": rtg},
         "equipment": equipment,
-        "mode": "ship" if equipment == "sts01" else "combined",
+        "mode": mode,
         "frame": "world",
         "range_m": range_m,
         "captured_at": datetime.now(timezone.utc).isoformat(),
-        "scanner_count": len(segments),
+        "scanner_count": scanner_count,
         **stats,
         "preview": {"url": f"/api/sim/pointcloud/{capture_id}/preview", "colors": POINT_COLORS},
         "files": {

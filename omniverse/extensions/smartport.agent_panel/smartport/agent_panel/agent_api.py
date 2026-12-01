@@ -22,6 +22,32 @@ from . import runtime_catalog
 DEFAULT_ENDPOINT = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-flash"
 MAX_HISTORY_MESSAGES = 48
+
+
+def ship_scan_crane(text: str) -> str | None:
+    text = re.sub(r"\s+", "", text.upper()).rstrip("。！!")
+    if text in {"船扫演示", "演示船扫", "演示船型扫描"}:
+        return "STS_08"
+    match = re.fullmatch(r"(?:用|让)?STS[_-]?(01|08|09|10|11)(?:演示船型扫描|演示船扫|船扫演示|扫描当前贝位)", text)
+    return f"STS_{match[1]}" if match else None
+
+
+def is_ship_scan_prompt(text: str) -> bool:
+    return ship_scan_crane(text) is not None
+
+
+def yard_scan_bay(text: str) -> str | None:
+    text = re.sub(r"\s+", "", text.upper()).rstrip("。！!")
+    bay = r"([1-4]C)[/\-]?(\d{1,3})贝?"
+    match = re.fullmatch(rf"(?:用|让)RTG(?:去|到|在){bay}(?:演示|进行)?(?:堆场)?集装箱扫描", text)
+    match = match or re.fullmatch(rf"(?:演示)?堆场集装箱扫描[，,]?(?:贝位)?{bay}", text)
+    if match:
+        return f"{match[1]}/{int(match[2]):03d}"
+    if re.fullmatch(r"(?:(?:用|让)RTG)?(?:演示|进行)?堆场集装箱扫描", text):
+        return ""
+    return None
+
+
 REPLY_STYLE = """默认使用简体中文回答，包括用户用英文提问时；只有用户明确要求其他语言时才切换。回答简洁易懂。保留接口名称、参数名、设备编号、贝位编号和单位的原始写法。工具调用结果中的技术标识保持原样，说明和操作结果使用中文。
 默认只直接回答用户所问的结果，通常一句话，必要时最多两句；用户明确要求详情或同时询问多项时再展开。不主动附带依据、来源、时间戳、坐标、任务编号、工作模式、库存模式等未被问到的字段。不在结尾追问或推荐其他查询。使用纯文本，不使用 Markdown 加粗标记、标题或项目列表。只有结果未知、数据过期、仅为模拟/上次记录、或操作失败时，才补充一句必要说明，不能为了简短把不确定数据说成实时事实。"""
 
@@ -306,9 +332,10 @@ def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, An
         if key == "order_id":
             value = value.upper()
         if key == "crane_id":
-            match = re.fullmatch(r"(?:STS[_ -]?)?0?([1-7])", value.upper())
+            maximum = 8 if prop == runtime_catalog.MANUAL_CRANE else 7
+            match = re.fullmatch(rf"(?:STS[_ -]?)?0?([1-{maximum}])", value.upper())
             if not match:
-                raise ValueError("crane_id must be STS_01 through STS_07")
+                raise ValueError(f"crane_id must be STS_01 through STS_{maximum:02d}")
             value = f"STS_{int(match.group(1)):02d}"
         if key.endswith("_path") and (not value.startswith("/") or ".." in value or ":" in value):
             raise ValueError(f"{key} must be an absolute USD prim path")
@@ -346,6 +373,9 @@ def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, An
     if name == "switch_viewport_camera" and len(result) != 1:
         raise ValueError("Specify exactly one camera_path or camera_number")
     if name == "set_sts_axis_positions":
+        if result["crane_id"] == "STS_08" and (result.get("park_for_luffing") or
+                "boom_deg" in result):
+            raise ValueError("STS_08 支持大车、小车和吊具轴，不支持俯仰。")
         hoist = set(result) & {"hoist_m", "hoist_distance_m"}
         axes = (set(result) & {"gantry_m", "trolley_m", "boom_deg"}) | hoist
         if len(hoist) > 1:
@@ -359,10 +389,18 @@ def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, An
         if axes and result.get("park_for_luffing"):
             raise ValueError("Park and boom movement must be separate commands")
     if name == "control_iecs":
+        if "truck_number" in result and (action != "submit" or result.get("flow") not in {"unload", "load", "transfer"}):
+            raise ValueError("集卡编号用于指定卸船入场、堆场装船或场内转栈的车辆。")
+        if result.get("truck_number", 0) >= 21:
+            result["port"] = True
         selectors = result.keys() & runtime_catalog.IECS_ORDER_SELECTORS.keys()
         if selectors and (action != "focus" or len(selectors) != 1):
             raise ValueError("指定订单聚焦时只接受一个订单编号或列表序号")
         if action == "submit": required.add("flow")
+        if "vessel" in result and (action != "submit" or result.get("flow") not in {"unload", "load"}):
+            raise ValueError("货船选项用于卸船入场或堆场装船。")
+        if result.keys() & {"source_yard","target_yard","crane","lane","size_ft","vessel"} and (action != "submit" or not result.get("port")):
+            raise ValueError("指定场号、岸桥、车道或尺型时须提交全港仿真任务")
         if action == "speed": required.add("speed")
     if name == "control_sea_motion":
         required.update({"strength": {"strength"}, "quality": {"smooth"}, "hold": {"ship_path"}, "release": {"ship_path"}}.get(action, set()))

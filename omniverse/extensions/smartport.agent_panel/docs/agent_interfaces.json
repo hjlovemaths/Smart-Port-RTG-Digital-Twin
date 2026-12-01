@@ -527,7 +527,7 @@
             },
             "crane_id": {
               "type": "string",
-              "description": "STS_01 through STS_07; specify the requested crane"
+              "description": "STS_01 through STS_08; STS_08 has gantry, trolley and hoist axes"
             }
           },
           "required": [],
@@ -639,7 +639,7 @@
             },
             "crane_id": {
               "type": "string",
-              "description": "STS_01 through STS_07; specify the requested crane"
+              "description": "STS_01 through STS_08; STS_08 has gantry, trolley and hoist axes"
             },
             "truck_number": {
               "type": "integer",
@@ -720,7 +720,7 @@
           "properties": {
             "crane_id": {
               "type": "string",
-              "description": "STS_01 through STS_07; specify the requested crane"
+              "description": "STS_01 through STS_08; STS_08 has gantry, trolley and hoist axes"
             },
             "gantry_m": {
               "type": "number"
@@ -799,7 +799,7 @@
             },
             "crane_id": {
               "type": "string",
-              "description": "STS_01 through STS_07; specify the requested crane"
+              "description": "STS_01 through STS_08; STS_08 has gantry, trolley and hoist axes"
             }
           },
           "required": [
@@ -1019,7 +1019,7 @@
       "type": "function",
       "function": {
         "name": "control_iecs",
-        "description": "Use the existing integrated equipment scheduling simulator: unload/load/gate-in/gate-out/yard transfer, mixed workload, pause/resume/reset, speed, scene validation, inventory preview and task focus. Uses reversible demo layers.",
+        "description": "Schedule simulated unload/load/gate-in/gate-out/yard transfer. Use submit with truck_number to dispatch a specific numbered truck for unload, load or transfer. Waterfront trucks 21–26 use port-wide scheduling and accept one 20ft or 40ft demo box. For port-wide work use submit with port=true, optionally selecting source_yard, target_yard, vessel, crane and lane. For the new middle vessel, use vessel=berth_03 with size_ft=20 and optionally crane=STS_08 through STS_11. port_batch runs the eight baseline orders. Uses reversible demo layers.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1030,6 +1030,7 @@
                 "start",
                 "submit",
                 "mixed",
+                "port_batch",
                 "pause",
                 "resume",
                 "reset",
@@ -1058,6 +1059,60 @@
                 10,
                 20
               ]
+            },
+            "port": {
+              "type": "boolean"
+            },
+            "source_yard": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            "target_yard": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            "crane": {
+              "type": "string",
+              "enum": [
+                "STS_01",
+                "STS_02",
+                "STS_03",
+                "STS_04",
+                "STS_05",
+                "STS_06",
+                "STS_07",
+                "STS_08",
+                "STS_09",
+                "STS_10",
+                "STS_11"
+              ]
+            },
+            "lane": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "vessel": {
+              "type": "string",
+              "enum": [
+                "berth_01",
+                "berth_02",
+                "berth_03"
+              ]
+            },
+            "size_ft": {
+              "type": "integer",
+              "enum": [
+                20,
+                40
+              ]
+            },
+            "truck_number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 26
             },
             "order_id": {
               "type": "string",

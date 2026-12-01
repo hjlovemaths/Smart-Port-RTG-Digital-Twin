@@ -20,17 +20,20 @@ def overlap(a,b):
 
 def swept_conflict(vehicle,end,heading,others):
     start=vehicle['position'];length=math.dist(start[:2],end[:2])
+    size=vehicle.get('body_size',(7.9,1.6))
+    radius=math.hypot(*size)/2
     # Two truck rectangles cannot touch if their centres are more than their
     # combined diagonal radii apart. Include the entire sampled translation.
     nearby=[other for other in others if other['id']!=vehicle['id'] and other['status'] not in ('departed','waiting_gate')
-            and math.dist(start[:2],other['position'][:2])<=length+8.1]
+            and math.dist(start[:2],other['position'][:2])<=length+radius+math.hypot(*other.get('body_size',(7.9,1.6)))/2]
     if not nearby:return None
     turn=(heading-vehicle['heading']+180)%360-180
     samples=max(1,math.ceil(length/.15),math.ceil(abs(turn)/2))
-    obstacles=[(other['id'],rectangle(other['position'],other['heading'])) for other in nearby]
+    obstacles=[(other['id'],rectangle(other['position'],other['heading'],*other.get('body_size',(7.9,1.6))))
+               for other in nearby]
     for i in range(samples+1):
         t=i/samples
-        rect=rectangle([start[j]+(end[j]-start[j])*t for j in range(2)],vehicle['heading']+turn*t)
+        rect=rectangle([start[j]+(end[j]-start[j])*t for j in range(2)],vehicle['heading']+turn*t,*size)
         for identity,obstacle in obstacles:
             if overlap(rect,obstacle):return identity
     return None

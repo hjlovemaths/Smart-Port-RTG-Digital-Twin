@@ -1,0 +1,134 @@
+#usda 1.0
+(
+    doc = "Converted SolidWorks assembly fitted to the quay rails between STS_03 and STS_04."
+)
+
+def "World"
+{
+    def "ImportedCranes"
+    {
+        def Xform "STS_08" (
+            displayName = "STS_08 · 防城港 65t–65m 岸桥"
+            prepend references = @../assets/sts/fangchenggang_65t_65m.usdc@</assembly>
+        )
+        {
+            custom string source:assemblyName = "防城港岸桥项目.SLDASM"
+            custom double sts:cadTrackGaugeMeters = 35
+            custom double sts:displayScale = 0.6659999934860642
+            custom double sts:gantryMin = -4
+            custom double sts:gantryMax = 4
+            custom double sts:trolleyMin = -12
+            custom double sts:trolleyMax = 50
+            custom rel sts:trolleyParts = [
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__021_w4wfx2hnHczf1>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1001_d64ykr3wZQWsP3YYj0VXk1hmiBP>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1011_d64ykr3wZQWsP3YYj0VXk1hmiBP>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1021_d64ykr3cg5dgMWw3geQ5Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1031_d64ykr3cg5nx2rmKkqV05Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__10411021_nBR9Zsz6WIYa3y1ng0lg6Xv3Yd7hcg09qzCYmh0Zn86hf2xX3Vpb0voGnpu0Vdz3pxk0FYgw0ih8ZzZV0a1>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1051_d64ykr3YY9xZIarOog35Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1061_d64ykr3cg5dgMarOog35Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1071_d64ykr3YY9xZIarOog35Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1082_d64xhp3fg1aPygAssMVo6egT7Yx0hkNlVg0jYs2tZW0xtVHd0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__11131_r746tpX5xc4gFlt2Xs3qlc0pcRrg5ks3htY0xsZ4jex0liWHb0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1_x1fhf1ygBht4hmDzWBzye0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V101_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V102_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V103_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V104_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__60028051_eCyr07xYm9khm1vsD>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V105_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V106_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V107_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V108_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__80030051_eCyr07xYm9khm1vsD>,
+            ]
+            custom rel sts:groundSupports = [
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1_x1fXd1yjEsup0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__2_x1fXd1yjEsup0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__3_x1fXd1yjEsup0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__4_x1fXd1yjEsup0>,
+            ]
+            custom double sts:trackGaugeMeters = 23.309999772012247
+            float xformOp:rotateX = 90
+            float3 xformOp:scale = (0.000666, 0.000666, 0.000666)
+            double3 xformOp:translate = (-228.82500034274796, 181.38842543432543, 0.20169994823314066)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX", "xformOp:scale"]
+
+            def Xform "GuidanceDisplays" (
+                displayName = "陆侧原位引导屏 · LD243 / LD307"
+                prepend references = @../assets/sts/fangchenggang_guidance_bogie_faces.usda@</guidance_assembly>
+            )
+            {
+                custom string source:assemblyName = "防城港岸桥项目-引导屏安装.SLDASM"
+                # Register the installation assembly to the shared 大车架-2 in CAD millimetres.
+                double3 xformOp:translate = (0, 50, 0)
+                float xformOp:rotateY = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+            }
+
+            # CAD X spans the rails and CAD Z runs along them. Mirror around the
+            # crane origin so each pair stays registered to its bogie face.
+            def Xform "GuidanceDisplays_LandsideMirror" (
+                displayName = "陆侧镜像引导屏 · LD243 / LD307"
+                prepend references = @../assets/sts/fangchenggang_guidance_bogie_faces.usda@</guidance_assembly>
+            )
+            {
+                double3 xformOp:translate = (0, 50, 0)
+                float3 xformOp:scale:mirror = (1, 1, -1)
+                float xformOp:rotateY = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale:mirror", "xformOp:rotateY"]
+            }
+
+            def Xform "GuidanceDisplays_Seaside" (
+                displayName = "海侧引导屏 · LD243 / LD307"
+                prepend references = @../assets/sts/fangchenggang_guidance_bogie_faces.usda@</guidance_assembly>
+            )
+            {
+                double3 xformOp:translate = (0, 50, 0)
+                float3 xformOp:scale:mirror = (-1, 1, 1)
+                float xformOp:rotateY = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale:mirror", "xformOp:rotateY"]
+            }
+
+            def Xform "GuidanceDisplays_SeasideMirror" (
+                displayName = "海侧镜像引导屏 · LD243 / LD307"
+                prepend references = @../assets/sts/fangchenggang_guidance_bogie_faces.usda@</guidance_assembly>
+            )
+            {
+                double3 xformOp:translate = (0, 50, 0)
+                float3 xformOp:scale:mirror = (-1, 1, -1)
+                float xformOp:rotateY = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale:mirror", "xformOp:rotateY"]
+            }
+
+            def Xform "RFIDInstallation" (
+                displayName = "RFID 天线及设备机箱"
+                prepend references = @../assets/sts/fangchenggang_rfid.usdc@</rfid_assembly>
+            )
+            {
+                custom string source:assemblyName = "RFID天线及机箱安装方案-07.14.SLDASM"
+                # Align the plan's beam underside and outer face to the crane:
+                # Y 14250 -> 14300 and, after rotation, Z -11300 -> -10985.
+                double3 xformOp:translate = (0, 50, 315)
+                float xformOp:rotateY = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+            }
+        }
+    }
+
+    over "STSControls"
+    {
+        # Keep 3 m between neighboring crane envelopes at their closest travel limits.
+        over "STS_03"
+        {
+            custom double sts:gantryMax = 57.4819980666734
+        }
+
+        over "STS_04"
+        {
+            custom double sts:gantryMin = -57.4819896743395
+        }
+    }
+}
+

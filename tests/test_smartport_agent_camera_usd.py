@@ -224,7 +224,11 @@ class AgentCameraUsdTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "所选设备已离开"):
             bridge._focus_map_device(panel, {"id": "/World/PortAndRTG"})
         camera = self.stage.GetPrimAtPath(self.scene.CAMERA_PATH)
-        for device_name, target_suffix in (("M60 RTG", ""), ("STS_03", "/Gantry")):
+        for device_name, target_suffix in (
+            ("RTG_05 · 5 号场（主 RTG）", "/ANIM_CTRL_RTG_GANTRY_TRAVEL"),
+            ("STS_03", "/Gantry"),
+            ("STS_08 · 防城港岸桥", ""),
+        ):
             device = devices[device_name]
             result = bridge._focus_map_device(panel, {"id": device["id"]})
             self.assertEqual(result["view"], "angled")

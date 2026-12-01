@@ -31,7 +31,7 @@ async def test_jpeg_frame_get_reaches_route_only_for_lease_owner(tmp_path,monkey
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server),base_url=base,headers={'origin':base}) as client:
         assert (await client.get(url)).status_code==401
         await client.post('/auth/login',data={'username':'operator','password':'DriverTestPassword!'})
-        encoder=SimpleNamespace(transport='jpeg',jpeg_frame=frame,signal_port=49240)
+        encoder=SimpleNamespace(transport='jpeg',jpeg_frame=frame,signal_port=49060)
         owner=client.cookies.get(COOKIE)+':'+client_id
         monkeypatch.setattr(builtins,attr,SimpleNamespace(closed=False,owner=owner,private_view=SimpleNamespace(encoder=encoder)),raising=False)
         response=await client.get(url)

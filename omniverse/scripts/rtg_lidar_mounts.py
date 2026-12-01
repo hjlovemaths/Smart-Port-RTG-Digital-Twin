@@ -15,6 +15,12 @@ PERIMETER_TRANSLATION = (2.55, -6.25, 8.10)
 YARD_TRANSLATION = (2.55, -3.75, 8.10)
 PERIMETER_ANGLES = (90.0, 28.0)
 YARD_ANGLES = (-90.0, 65.0)
+TROLLEY_HORIZONTAL_FOV_DEG = (-60, 60)
+TROLLEY_VERTICAL_FOV_DEG = (-12.5, 12.5)
+HAP_ROI_HALF_FOV_DEG = (20, 6)
+HAP_ROI_RESOLUTION_DEG = (.18, .23)
+HAP_ROI_EQUIVALENT_LINES = 144
+HAP_DIMENSIONS_M = (.105, .1316, .065)  # depth, aperture width, body height
 
 
 class LidarMount(NamedTuple):
@@ -25,11 +31,15 @@ class LidarMount(NamedTuple):
     angles: tuple[float, float]
 
 
-# Keep the original four views and add opposing views at different heights.
-# Telescope-mounted scanners follow both the hoist and the changing box length.
-SIM_MOUNTS = (
-    LidarMount("yard", "trolley", TROLLEY_PATH, YARD_TRANSLATION, YARD_ANGLES),
-    LidarMount("perimeter", "trolley", TROLLEY_PATH, PERIMETER_TRANSLATION, PERIMETER_ANGLES),
+# Inboard of the lower box beam edges (X 1.01..4.29, Y -7.94..-2.06).
+# The brackets meet the underside of the box beam at Z 8.87.
+TROLLEY_LIDAR_MOUNTS = (
+    LidarMount("trolley_front_left", "trolley", TROLLEY_PATH, (1.55, -7.26, 8.70), (90.0, 90.0)),
+    LidarMount("trolley_rear_left", "trolley", TROLLEY_PATH, (1.55, -2.74, 8.70), (90.0, 90.0)),
+    LidarMount("trolley_front_right", "trolley", TROLLEY_PATH, (3.75, -7.26, 8.70), (90.0, 90.0)),
+    LidarMount("trolley_rear_right", "trolley", TROLLEY_PATH, (3.75, -2.74, 8.70), (90.0, 90.0)),
+)
+SIM_MOUNTS = TROLLEY_LIDAR_MOUNTS + (
     LidarMount("yard_column", "column", GANTRY_PATH, (-5.36, -2.35, 3.0), (-25.0, 10.0)),
     LidarMount("lane_column", "column", GANTRY_PATH, (3.77, -7.65, 3.0), (150.0, 10.0)),
     LidarMount("yard_column_cross", "column", GANTRY_PATH, (-5.36, -7.65, 2.15), (25.0, 14.0)),
@@ -72,6 +82,12 @@ def world_pose(matrix, translation, angles):
     return tuple(position), yaw, pitch
 
 
+def trolley_scan_pose(matrix, mount):
+    # Positive controller travel is opposite the authored trolley-local axes.
+    origin, travel_yaw, _ = world_pose(matrix, mount.offset, (180.0, 0.0))
+    return origin, travel_yaw
+
+
 def orientation_wxyz(yaw, pitch):
     """Rotate sensor +X by a downward pitch, then a world-frame yaw."""
     yaw, pitch = radians(yaw) / 2, radians(pitch) / 2
@@ -81,22 +97,57 @@ def orientation_wxyz(yaw, pitch):
     )
 
 
+def _install_hap_body(stage, path):
+    from pxr import Gf, UsdGeom
+
+    # The authored trolley is scaled across its travel axis. The HAP aperture
+    # runs along that axis, so compensate the body width in its local Y axis.
+    travel_scale = trolley_transform(stage).TransformDir(Gf.Vec3d(1, 0, 0)).GetLength()
+    depth, width, height = HAP_DIMENSIONS_M
+    parts = (
+        ("Bracket", -.16, (.12, width * .7, height * .7), (.28, .34, .4)),
+        ("Housing", -depth / 2, HAP_DIMENSIONS_M, (.06, .09, .13)),
+        ("Lens", .002, (.004, width * .82, height * .64), (.08, .31, .39)),
+    )
+    for part, x, size, color in parts:
+        cube = UsdGeom.Cube.Define(stage, f"{path}/{part}")
+        cube.CreateSizeAttr(1)
+        cube.ClearXformOpOrder()
+        cube.AddTranslateOp().Set(Gf.Vec3d(x, 0, 0))
+        cube.AddScaleOp().Set(Gf.Vec3f(size[0], size[1] / travel_scale, size[2]))
+        cube.CreateDisplayColorAttr([Gf.Vec3f(*color)])
+
+
 def install_sim_housings(stage, mounts=SIM_MOUNTS, *, housing_scale=1.0):
     """Show the SIM scanners on their moving assemblies."""
     from pxr import Gf, Usd, UsdGeom
 
     with Usd.EditContext(stage, stage.GetSessionLayer()):
+        if TROLLEY_LIDAR_MOUNTS[0] in mounts:
+            for name in ("SIM_LIDAR_YARD", "SIM_LIDAR_PERIMETER"):
+                path = f"{TROLLEY_PATH}/{name}"
+                if stage.GetSessionLayer().GetPrimAtPath(path):
+                    stage.RemovePrim(path)
         for sensor in mounts:
             if not stage.GetPrimAtPath(sensor.parent_path):
                 continue
             path = f"{sensor.parent_path}/SIM_LIDAR_{sensor.id.upper()}"
-            if stage.GetPrimAtPath(path):
+            existing = stage.GetPrimAtPath(path)
+            if existing:
+                if sensor in TROLLEY_LIDAR_MOUNTS and stage.GetSessionLayer().GetPrimAtPath(path):
+                    existing.GetAttribute("xformOp:translate").Set(Gf.Vec3d(*sensor.offset))
+                    existing.GetAttribute("xformOp:rotateZ").Set(sensor.angles[0])
+                    existing.GetAttribute("xformOp:rotateY").Set(sensor.angles[1])
+                    _install_hap_body(stage, path)
                 continue
             mount = UsdGeom.Xform.Define(stage, path)
             mount.AddTranslateOp().Set(Gf.Vec3d(*sensor.offset))
             yaw, pitch = sensor.angles
             mount.AddRotateZOp().Set(yaw)
             mount.AddRotateYOp().Set(pitch)
+            if sensor in TROLLEY_LIDAR_MOUNTS:
+                _install_hap_body(stage, path)
+                continue
             for part, x, scale, color in (
                 ("Bracket", -0.23, (0.12, 0.065, 0.045), (0.28, 0.34, 0.40)),
                 ("Housing", -0.10, (0.10, 0.105, 0.085), (0.06, 0.09, 0.13)),

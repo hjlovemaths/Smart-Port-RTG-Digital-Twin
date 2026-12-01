@@ -103,6 +103,32 @@
 #web-live-camera img{width:100%;height:100%;object-fit:contain}
 #web-live-camera .camera-screen span{padding:6px;color:#a9c6d4;text-align:center}
 
+.web-scan-demo {
+  position: fixed; z-index: 24; left: 12px; top: 56px;
+  width: min(310px, calc(100vw - 24px)); box-sizing: border-box; padding: 12px;
+  background: #102631f5; border: 1px solid #426477; border-radius: 8px;
+  color: #e9f3f7; font: 13px system-ui, sans-serif; box-shadow: 0 8px 24px #0005;
+}
+.web-scan-demo header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.web-scan-demo header div { display: flex; gap: 6px; }
+.web-scan-demo h2 { margin: 0; font-size: 16px; color: #b7e5f7; }
+.web-scan-demo button {
+  border: 1px solid #426477; border-radius: 5px; background: #17394d;
+  color: #eff9fc; padding: 4px 10px; cursor: pointer;
+}
+.web-scan-demo progress { width: 100%; height: 6px; accent-color: #67c9df; }
+.web-scan-demo button:disabled { opacity: .5; cursor: default; }
+.web-scan-demo .scan-downloads:not([hidden]) { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+.web-scan-demo .scan-downloads a { color: #b7e5f7; }
+#web-yard-scan { width: min(390px, calc(100vw - 24px)); }
+.bay-height-profile { border-top: 1px solid #426477; padding-top: 10px; }
+.bay-height-profile h3 { margin: 0; font-size: 14px; }
+.bay-height-profile p { margin: 4px 0 10px; color: #b3ccda; font-size: 11px; }
+.bay-height-profile ol { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; list-style: none; margin: 0; padding: 0; }
+.bay-height-profile li { display: grid; gap: 4px; text-align: center; font-size: 11px; }
+.bay-height-track { height: 84px; display: flex; align-items: flex-end; border-bottom: 1px solid #9cb5c2; background: #0a1e29; }
+.bay-height-track i { width: 100%; background: #207e9a; box-shadow: inset 0 2px #88e1f7; }
+
 .sts-report-panel{position:fixed;z-index:24;top:50%;left:50%;transform:translate(-50%,-50%);width:min(1760px,92vw);height:min(960px,90dvh);display:flex;flex-direction:column;gap:12px;box-sizing:border-box;padding:14px;background:#10242e;border:1px solid #426477;border-radius:10px;box-shadow:0 12px 32px #0007;color:#e9f3f7;font:13px system-ui,sans-serif}
 .sts-report-panel[hidden],.sts-report-panel [hidden]{display:none!important}
 .sts-report-panel .sts-statistics-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}

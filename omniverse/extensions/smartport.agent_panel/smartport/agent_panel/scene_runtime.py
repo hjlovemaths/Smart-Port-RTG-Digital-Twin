@@ -13,7 +13,7 @@ import weakref
 from pathlib import Path
 from typing import Any
 
-from . import agent_api, runtime_catalog
+from . import agent_api, imported_sts, runtime_catalog
 
 
 RTG_ROOT = "/World/PortAndRTG/RTG_PRIMARY_DYNAMIC"
@@ -175,6 +175,9 @@ def current_tasks(stage):
         iecs_status = {key: value for key, value in snapshot.items() if key in {
             "name", "simulation_time", "paused", "speed", "orders", "vehicles", "alarms", "reservations", "equipment", "mode"}}
         iecs_status.update(running=True, error=iecs.last_error, mixed_pending=list(iecs.mixed_pending))
+        cached = getattr(iecs,"cached",{})
+        for key in ("port_available", "port_equipment", "port_vessels"):
+            if key in cached:iecs_status[key]=cached[key]
         if iecs.external:
             iecs_status.update(mode="external",external=iecs.external.snapshot())
     transfer_module=existing_module("ship_to_yard_transfer")
@@ -199,7 +202,10 @@ class SceneRuntime:
         self.motion = None
         self.sim_motion_id = None
         self.sim_sts_motion_id = None
+        self.sim_sts08_motion_id = None
         self.sim_capture_id = None
+        self.ship_scan_id = None
+        self.yard_scan_id = None
         self.operations = {}
         self.jobs = {}
         self.sequence = 0
@@ -258,7 +264,10 @@ class SceneRuntime:
         self.jobs[identifier] = asyncio.ensure_future(run())
         return dict(self.operations[identifier])
 
-    def _guard_manual(self, equipment, crane_id=None, *, allow_truck_driver=False, allow_rtg_driver=False, allow_sts_driver=False, allow_iecs=False):
+    def _guard_manual(self, equipment, crane_id=None, *, allow_truck_driver=False, allow_rtg_driver=False, allow_sts_driver=False, allow_iecs=False, allow_ship_scan=False):
+        scanner = sys.modules.get(__package__ + ".cad_ship_scan")
+        if equipment == "sts" and not allow_ship_scan and scanner and scanner.active_controller(self.stage, crane_id):
+            raise ValueError("激光 110 正在扫贝，请等待完成或先停止扫描。")
         driver=getattr(builtins,'_smartport_truck_driver',None)
         if driver and not driver.closed and not allow_truck_driver:raise ValueError('驾驶员正在使用01号集卡，设备作业暂不可操作')
         rtg_driver=getattr(builtins,'_smartport_rtg_driver',None)
@@ -284,8 +293,10 @@ class SceneRuntime:
             captured_equipment = capture.get("equipment", "rtg")
             if equipment == "rtg" and captured_equipment == "rtg":
                 raise ValueError("正在采集主 RTG 点云，请等待采集完成。")
-            if equipment == "sts" and captured_equipment == "sts01" and crane_id in (None, "STS_01"):
-                raise ValueError("正在采集 STS_01 点云，请等待采集完成。")
+            if equipment == "sts" and captured_equipment in ("sts01", "sts08"):
+                captured_crane = "STS_" + captured_equipment[-2:]
+                if crane_id in (None, captured_crane):
+                    raise ValueError(f"正在采集 {captured_crane} 点云，请等待采集完成。")
         iecs = iecs_runtime(self.stage)
         if not allow_iecs and iecs:
             if getattr(iecs, "external", None):
@@ -393,16 +404,26 @@ class SceneRuntime:
                 self.operations[motion["id"]].update(status="failed", error=str(exc))
                 self.motion = None
                 self.notify({"kind": "tool_result", "name": "rtg_motion_failed", "result": dict(self.operations[motion["id"]])})
-        if self.sim_sts_motion_id:
+        if self.sim_sts_motion_id or self.sim_sts08_motion_id:
             from .sim_workbench import update_sts_motion
 
             update_sts_motion(self)
+            update_sts_motion(self, "sts08")
         panel = current_sts_panel(stage)
+        scanner = sys.modules.get(__package__ + ".cad_ship_scan")
         for key, controller in tuple(self.owned_sts.items()):
             if controller.closed:
                 self.owned_sts.pop(key)
             elif self.transfer_task and not self.transfer_task.closed and controller is self.transfer_task.c:
                 continue
+            elif scanner and scanner.active_controller(stage, key) is controller:
+                continue
+            elif key == imported_sts.CRANE_ID and (controller.state != controller.targets or controller.guides_moving):
+                try:
+                    self._guard_manual("sts", key)
+                except ValueError:
+                    controller.hold()
+                controller.tick(dt)
             elif panel is None or controller not in panel.controllers.values():
                 controller.tick(dt)
         if self.follow:
@@ -470,16 +491,93 @@ class SceneRuntime:
                                       "stopped": controller.stopped if controller else False,
                                       "park_hoist": controller.park_hoist if controller else 7.7 + float(offset[2]),
                                       "units": "local scene control metres; boom degrees"})
+            imported = self.stage.GetPrimAtPath(imported_sts.CRANE_PATH)
+            if imported and args.get("crane_id") in (None, imported_sts.CRANE_ID):
+                controller = self.owned_sts.get(imported_sts.CRANE_ID)
+                positions = imported_sts.positions(imported)
+                result["sts"].append({
+                    "crane_id": imported_sts.CRANE_ID, "positions": positions,
+                    "targets": dict(controller.targets) if controller else dict(positions),
+                    "limits": imported_sts.limits(imported),
+                    "hoist_axis_increases_upward": True,
+                    "hoist_lowest_m": imported_sts.limits(imported)["hoist"][0],
+                    "hoist_highest_m": imported_sts.limits(imported)["hoist"][1],
+                    "stopped": bool(controller and controller.stopped),
+                    "guide_flaps": self.sts_guide_state(),
+                    "units": "metres; gantry and trolley relative to CAD home; hoist is spreader bottom height, upward positive",
+                })
         return result
 
+    def sts_guide_state(self):
+        crane = imported_sts.CRANE_ID
+        iecs = iecs_runtime(self.stage)
+        managed = iecs.port_sts.get(crane) if iecs else None
+        controller = managed or self.owned_sts.get(crane)
+        return {
+            "angle_deg": controller.guide_angle if controller else 0.0,
+            "target_deg": controller.guide_target if controller else 0.0,
+            "moving": bool(controller and controller.guides_moving),
+            "iecs_owned": managed is not None,
+        }
+
+    def set_sts_spreader_lock(self, locked):
+        crane = imported_sts.CRANE_ID
+        self._guard_manual("sts", crane)
+        if self.sts_guide_state()["iecs_owned"]:
+            raise ValueError("请先复位 IECS 作业，释放这台岸桥的仿真姿态。")
+        controller = self.owned_sts.get(crane)
+        created = controller is None
+        if created:
+            controller = imported_sts.Controller(self.stage)
+        try:
+            if controller.state != controller.targets:
+                raise ValueError(f"请等待 {crane} 停稳后再操作四角导板。")
+            controller.set_spreader_lock(locked)
+        except Exception:
+            if created:
+                controller.close()
+            raise
+        if created:
+            self.owned_sts[crane] = controller
+
     def move_sts(self, args):
-        from sts_control import shared_sts_controller
         crane = args["crane_id"]
         self._guard_manual("sts", crane)
+        values = {key: args[source] for source, key in (("gantry_m", "gantry"), ("trolley_m", "trolley"), ("hoist_m", "hoist"), ("boom_deg", "boom")) if source in args}
+        if crane == imported_sts.CRANE_ID:
+            iecs = iecs_runtime(self.stage)
+            if iecs and crane in iecs.port_sts:
+                raise ValueError("请先复位 IECS 作业，释放这台岸桥的仿真姿态。")
+            if args.get("park_for_luffing") or "boom" in values:
+                raise ValueError("STS_08 不支持俯仰。")
+            controller = self.owned_sts.get(crane)
+            created = controller is None
+            if controller is None:
+                controller = imported_sts.Controller(self.stage)
+            try:
+                direction = args.get("hoist_direction")
+                if direction:
+                    current = controller.state["hoist"]
+                    requested = (current + args["hoist_distance_m"] * (1 if direction == "raise" else -1)
+                                 if "hoist_distance_m" in args else values["hoist"])
+                    delta = requested - current
+                    if (direction == "raise" and delta < -1e-6) or (direction == "lower" and delta > 1e-6):
+                        raise ValueError(f"{crane} 当前吊具轴值 {current:.2f} 米，目标方向与请求不符。")
+                    values["hoist"] = requested
+                controller.command(**values)
+            except Exception:
+                if created:
+                    controller.close()
+                raise
+            if created:
+                self.owned_sts[crane] = controller
+            return {"crane_id": crane, "status": "moving" if controller.targets != controller.state else "completed",
+                    "positions": dict(controller.state), "targets": dict(controller.targets)}
+        from sts_control import shared_sts_controller
+
         existed = crane in sts_controllers(self.stage)
         controller = shared_sts_controller(self.stage, crane)
         self.owned_sts[crane] = controller
-        values = {key: args[source] for source, key in (("gantry_m", "gantry"), ("trolley_m", "trolley"), ("hoist_m", "hoist"), ("boom_deg", "boom")) if source in args}
         if args.get("park_for_luffing"):
             values = {"trolley": -8.0, "hoist": controller.park_hoist}
         try:
@@ -509,6 +607,17 @@ class SceneRuntime:
 
     def stop_equipment(self, args):
         target = args["equipment"]
+        scanner = sys.modules.get(__package__ + ".cad_ship_scan")
+        if target in {"sts", "all"} and scanner:
+            active = scanner.active_controller(self.stage, args.get("crane_id"))
+            if active:
+                active.hold()
+        if target in {"sts", "all"} and args.get("crane_id") in (None, imported_sts.CRANE_ID):
+            controller = self.owned_sts.get(imported_sts.CRANE_ID)
+            if controller:
+                controller.hold()
+            if target == "sts" and args.get("crane_id"):
+                return {"status": "stopped", "equipment": target, "crane_id": imported_sts.CRANE_ID, "usd_only": True}
         transfer_module=existing_module('ship_to_yard_transfer')
         transfer=transfer_module.active_task(self.stage) if transfer_module else None
         if transfer and (target in ('all','rtg') or not args.get('crane_id') or transfer.plan['crane_id']==args['crane_id']):transfer.pause()
@@ -640,7 +749,8 @@ class SceneRuntime:
         if truck:
             path = truck.GetPath()
         if target == "sts":
-            path = "/World/STSControls/" + args["crane_id"]
+            crane = args["crane_id"]
+            path = (imported_sts.CRANE_ROOT if crane in imported_sts.CRANES else "/World/STSControls") + "/" + crane
         if target == "task":
             panel = current_sts_panel(self.stage)
             if panel and panel.unload_task:
@@ -786,6 +896,8 @@ class SceneRuntime:
         else:
             if args["target"] == "iecs_order":
                 center, radius, order_path, order_focus = self._iecs_order_bounds(args)
+            elif "_focus_point" in args:
+                center, radius = Gf.Vec3d(*args["_focus_point"]), 15.0
             else:
                 center, radius = self._target_bounds(args, truck)
             angles = {"angled": (135.0, 28.0), "front": (90.0, 8.0), "back": (-90.0, 8.0),
@@ -834,7 +946,8 @@ class SceneRuntime:
             if order_focus is not None:
                 target_path = order_path
             if args["target"] == "sts":
-                target_path = "/World/STSControls/" + args["crane_id"]
+                crane = args["crane_id"]
+                target_path = (imported_sts.CRANE_ROOT if crane in imported_sts.CRANES else "/World/STSControls") + "/" + crane
                 if self.stage.GetPrimAtPath(target_path + "/Gantry"):
                     target_path += "/Gantry"
             if under_sts_spreader:
@@ -881,10 +994,14 @@ class SceneRuntime:
             return self.set_view({"target": "sts", "crane_id": path.rsplit("/", 1)[-1]}, viewport)
         if kind == "rtg" and path == RTG_ROOT and self.stage.GetPrimAtPath(GANTRY):
             path = GANTRY
-        return self.set_view({
-            "target": kind, "device_path": path,
-            "view": "chase" if kind == "truck" else "angled", "follow": kind == "truck",
-        }, viewport)
+        args = {
+            "target": kind, "device_path": device.get("view_path", path),
+            "view": "chase" if kind == "truck" and not path.startswith("/World/WaterfrontCadTrucks/") else "angled",
+            "follow": kind == "truck",
+        }
+        if device.get("visible") is False:
+            args["distance_m"] = 50
+        return self.set_view(args, viewport)
 
     def switch_camera(self, args):
         self.pause_transfer_camera('manual')
@@ -954,10 +1071,10 @@ class SceneRuntime:
             identifier = args["operation_id"]
             if identifier not in self.operations: raise ValueError("Unknown operation_id")
             if self.motion and self.motion["id"] == identifier: self._cancel_motion()
-            if self.sim_sts_motion_id == identifier:
+            if identifier in (self.sim_sts_motion_id, self.sim_sts08_motion_id):
                 from .sim_workbench import stop_sts_motion
 
-                stop_sts_motion(self)
+                stop_sts_motion(self, "sts08" if identifier == self.sim_sts08_motion_id else "sts01")
             if identifier in self.jobs and not self.jobs[identifier].done():
                 self.operations[identifier]["status"] = "cancelling"
                 self.jobs[identifier].cancel()
@@ -977,13 +1094,17 @@ class SceneRuntime:
         if self.transfer_task and not self.transfer_task.closed:self.transfer_task.close()
         self.transfer_task=None
         self._cancel_motion()
-        if self.sim_sts_motion_id:
+        if self.sim_sts_motion_id or self.sim_sts08_motion_id:
             from .sim_workbench import stop_sts_motion
 
             stop_sts_motion(self)
+            stop_sts_motion(self, "sts08")
         self.sim_motion_id = None
         self.sim_sts_motion_id = None
+        self.sim_sts08_motion_id = None
         self.sim_capture_id = None
+        self.ship_scan_id = None
+        self.yard_scan_id = None
         for task in self.jobs.values():
             if not task.done(): task.cancel()
         self.jobs.clear()

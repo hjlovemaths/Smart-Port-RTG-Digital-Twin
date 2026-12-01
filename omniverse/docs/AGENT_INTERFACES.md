@@ -17,6 +17,8 @@
 | 跟随吊具 | `从右侧跟随 RTG 吊具。` |
 | 俯视指定贝位 | `俯视 4C41 贝位。` |
 | 看岸桥 | `从斜视角看 STS_04。` |
+| 演示船型扫描 | `用 STS_01 演示船型扫描` |
+| 演示堆场集装箱扫描 | `用 RTG 去 3C/002 演示堆场集装箱扫描` |
 | 移动后切换视角 | `将 RTG 在 5 秒内移动到 4C03 贝位中心，然后切换到 RTG 斜视角。` |
 | 移动岸桥小车 | `将 STS_04 的小车移动到 5 米。` |
 | 查看当前任务 | `查看当前 RTG、岸桥和 IECS 任务及阶段。` |
@@ -58,14 +60,14 @@
 | 11 | `move_rtg_to_bay` | `bay_id`、`anchor=start/center/end`、可选 `duration_s=0.2..120`。连续移动，保留贝位标定。 |
 | 12 | `set_rtg_axis_positions` | 主 RTG 的 `gantry_m`、`trolley_m`、`hoist_m`，至少一轴；可选 `duration_s`，默认 3 秒。未指定轴不变。 |
 | 13 | `set_rtg_spreader_size` | `size_ft=20/40`，控制伸缩吊具尺寸并返回实际值。 |
-| 14 | `set_sts_axis_positions` | `crane_id=STS_01..STS_07`。吊具轴值越大，吊具越高。用 `hoist_m` 设绝对轴值，或用 `hoist_distance_m` 配合 `hoist_direction=raise/lower` 指定相对行程。显式上升或下降时同时传入方向，程序会校验。大车、小车和抬梁参数为 `gantry_m`、`trolley_m`、`boom_deg`。`park_for_luffing=true` 单独调用。 |
+| 14 | `set_sts_axis_positions` | `crane_id=STS_01..STS_08`。STS_08 的 `gantry_m` 和 `trolley_m` 以 CAD 初始位置为零点，大车沿场景 +Y，小车向海为正；`hoist_m` 是吊具底面距场景零平面的高度，限位 1–28 米。所有岸桥吊具轴值越大，吊具越高。用 `hoist_m` 设绝对轴值，或用 `hoist_distance_m` 配合 `hoist_direction=raise/lower` 指定相对行程。显式上升或下降时同时传入方向，程序会校验。STS_01–07 支持 `boom_deg` 和单独调用的 `park_for_luffing=true`；STS_08 不支持俯仰。 |
 | 15 | `stop_equipment` | `equipment=rtg/sts/all`，岸桥可指定 `crane_id`。停止本地控制目标；涉及共享任务时暂停相应任务。 |
 | 16 | `resume_sts_crane` | 指定 `crane_id` 解除本地停止锁存；已经取消的目标不会自动重启，需要重新给目标。 |
 | 17 | `control_timeline` | `action=status/play/pause/stop`，读取或控制 Kit 时间轴。 |
 | 18 | `control_sts_task` | `action=status/start_unload/start_double20/pause/resume/reset/focus`。使用已有单箱卸船和双 20 英尺往返演示。 |
 | 19 | `submit_rtg_task` | 仿真任务 `work_type=LOAD/UNLOAD/SWITCH`；按类型指定 `start_pos`／`end_pos`，可带 `bay_map`、箱尺寸／高度／箱号、`task_id`、排队选项。 |
 | 20 | `control_rtg_simulation` | `status/start/stop/clear_task/preview_scenarios/start_scenarios/continue_scenarios/stop_scenarios/scenario_status`。支持任务数、随机种子、箱区、贝位范围和仿真库存重置选项。 |
-| 21 | `control_iecs` | `status/start/submit/mixed/pause/resume/reset/speed/check_scene/inventory_preview/focus/stop`。流程 `unload/load/gate_in/gate_out/transfer`，倍率 1／5／10／20。`focus` 可带订单编号或列表序号。 |
+| 21 | `control_iecs` | `status/start/submit/mixed/port_batch/pause/resume/reset/speed/check_scene/inventory_preview/focus/stop`。`port_batch` 发布八场联动任务。单票指定 `port=true` 后可选来源场、目标场、岸桥、车道和尺型。卸船入场和堆场装船还可用 `vessel=berth_01/berth_02/berth_03` 选船。3 号泊位由 STS_08～STS_11 服务，使用 20 尺箱，订单按交接通道顺序放行。卸船入场、堆场装船和场内转栈可用 `truck_number=1..26` 指定车辆。21～26 号使用全港流程，支持单个 20 尺或 40 尺场景箱。倍率 1／5／10／20。`focus` 可带订单编号或列表序号。 |
 | 22 | `control_live_twin` | `action=status/start/stop`，控制已有本机 TwinState 接收器，接收真实数据并更新数字场景。 |
 | 23 | `set_environment` | `mode=day/night/rain/fog`，切换环境预设。 |
 | 24 | `set_time_of_day` | `hour=0..24`，设置港区时间和光照。 |
@@ -97,6 +99,23 @@
 所有参数的精确类型、范围及必填条件见
 [`agent_interfaces.json`](../extensions/smartport.agent_panel/docs/agent_interfaces.json)。
 也可以直接询问 Agent：`set_sts_axis_positions 接口接受哪些参数？`
+
+“用 STS_01 演示船型扫描”由 Agent 在本地执行。它切换到岸桥斜视镜头，
+让小车沿船宽方向移动约 6 米，场景内同步显示随动的扫描扇面和船体、箱体回波。
+演示量程为 60 米，启动前要求 STS_01 已停稳且吊具位于船箱区上方。
+
+“船扫演示”默认使用 STS08，也可以输入“用 STS09 演示船型扫描”指定 STS08～STS11。
+岸桥对准最近的可达贝位后，小车沿船宽移动约 6 米。仿真射线从小车架的 110 号激光雷达
+机位发出，沿船宽覆盖 120°，沿船长覆盖 20°，只保留目标船舶和该贝位内的回波。
+网页 Agent 显示扫描进度，并提供该贝位的 PLY、PCD 和 NPY 文件。
+SIM 工作台也支持在 STS08 小车已停于船箱区上方时采集当前贝位的一帧点云。
+
+堆场扫描会先提升主 RTG 吊具，再沿现有对贝路径移动至用户指定的贝位。小车对准 R3 和 R4
+之间的箱区中心后，安装在平台下方内收四角的 Livox HAP 雷达开始扫掠。视场以竖直向下
+为中心，沿小车横移轴 120°、沿大车行走轴 25°。仿真采用角度网格近似采样，在中央
+40° × 12° 的 ROI 内按约 0.18° × 0.23° 加密。贝扫高度图以箱区地面
+为零点，取仿真垂直射线命中的每排最高箱面。
+偶数贝覆盖两侧的奇数物理槽，图中取该排较高一侧。未得到有效回波的排标为“未测得”。
 
 ## 使用顺序与运行条件
 

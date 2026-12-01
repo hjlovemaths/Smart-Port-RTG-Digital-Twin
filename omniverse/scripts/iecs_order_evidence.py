@@ -97,13 +97,18 @@ class OrderEvidenceRecorder:
                 if duration > 0 and old["vehicle"]["id"] == details["id"]:
                     details["speed_m_s"] = round(math.dist(position, old["vehicle"]["xyz_m"]) / duration, 2)
             result["vehicle"] = details
-        if engine.equipment.get("STS_01") == order["id"] and runtime.shared_sts:
-            result["sts_axes"] = {axis: round(runtime.shared_sts.state[axis], 3)
+        location = order["source"] if order["step"] == 1 else order["target"]
+        device = location.get("equipment")
+        sts = (runtime.port_sts.get(device) if order.get("port") else runtime.shared_sts)
+        if engine.equipment.get(device or "STS_01") == order["id"] and sts:
+            result["equipment"] = device or "STS_01"
+            result["sts_axes"] = {axis: round(sts.state[axis], 3)
                                   for axis in ("gantry", "trolley", "hoist")}
-        if engine.equipment.get("RTG") == order["id"]:
+        if engine.equipment.get(device or "RTG") == order["id"] and location["kind"] == "yard":
             rig = runtime.yard_drops.get((order["id"], order["step"] == 1)) or runtime.yard_drops.get(order["id"])
-            motion = runtime.visual_rtg or rig
+            motion = getattr(rig, "motion", None) or runtime.visual_rtg or rig
             if motion:
+                result["equipment"] = device or "RTG"
                 result["rtg_offsets"] = dict(zip(("gantry", "trolley", "hoist"),
                                                 (round(x, 3) for x in motion.offset)))
         return result

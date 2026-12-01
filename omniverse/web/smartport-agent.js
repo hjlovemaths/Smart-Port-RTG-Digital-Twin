@@ -2,6 +2,111 @@
 import {createStsStatisticsPanel} from './smartport-sts-statistics.js?v=6';
 import {enablePanelDrag} from './smartport-panel-drag.js?v=1';
 
+function createScanPanel(api, refresh, yard = false) {
+  const panel = document.createElement('aside');
+  panel.id = yard ? 'web-yard-scan' : 'web-ship-scan';
+  panel.className = 'web-scan-demo';
+  panel.hidden = true;
+  panel.setAttribute('aria-labelledby', panel.id + '-title');
+  panel.innerHTML = `<header><h2 id="${panel.id}-title"></h2>
+    <div><button type="button" data-action="replay">回放</button><button type="button" data-action="close">关闭</button></div></header>
+    <p role="status"></p>
+    <progress max="1" aria-label="扫描演示进度"></progress>
+    ${yard ? '' : '<div class="scan-downloads" data-scan-files hidden></div>'}
+    ${yard ? '<section class="bay-height-profile" hidden><h3>贝扫高度图</h3><p>以箱区地面为零点 · 仿真场景高度</p><ol></ol></section>' : ''}`;
+  document.body.append(panel);
+  const title = panel.querySelector('h2');
+  const profile = panel.querySelector('.bay-height-profile');
+  const message = panel.querySelector('p[role=status]');
+  const progress = panel.querySelector('progress');
+  const replay = panel.querySelector('[data-action=replay]');
+  const files = panel.querySelector('[data-scan-files]');
+  let currentId, dismissedId, currentBay, plottedId, crane;
+  let replaying = false, replayError = '';
+
+  panel.querySelector('[data-action=close]').onclick = () => {
+    dismissedId = currentId;
+    panel.hidden = true;
+  };
+
+  replay.onclick = async () => {
+    if (replay.disabled) return;
+    replaying = replay.disabled = true;
+    replayError = '';
+    try {
+      const text = yard ? `用 RTG 去 ${currentBay} 演示堆场集装箱扫描` : `用 ${crane} 演示船型扫描`;
+      const result = await api('send', {text});
+      if (!result.accepted) replayError = '暂时无法回放，请稍后重试。';
+    } catch (error) {
+      replayError = error.message;
+    } finally {
+      replaying = false;
+      await refresh();
+    }
+  };
+
+  function render(scan, agentBusy) {
+    const id = scan?.operation_id;
+    if (id && id !== currentId) replayError = '';
+    currentId = id;
+    currentBay = scan?.bay_id;
+    crane = scan?.crane_id ?? 'STS_01';
+    panel.hidden = !id || id === dismissedId;
+    if (panel.hidden) return;
+    title.textContent = yard ? `RTG 堆场扫描 · ${currentBay}` :
+      `${crane} 船型扫描${currentBay ? ` · ${currentBay} 贝` : ''}`;
+    replay.disabled = replaying || agentBusy || scan.status === 'running' || scan.status === 'cancelling';
+    progress.hidden = scan.status !== 'running';
+    progress.value = scan.progress ?? 0;
+    const points = (scan.result?.point_count ?? scan.point_count ?? 0).toLocaleString('zh-CN');
+    const running = yard ? ({raise: '正在提升吊具', travel: `正在驶向 ${currentBay}`,
+      prepare: '正在准备扫描位置', center: '小车正在驶向箱区中心', scan: '正在扫描当前贝'}[scan.phase] || '正在准备演示…')
+      : scan.phase === 'position' ? '正在对准船舶贝位'
+      : scan.phase === 'show_returns' ? '展示船体与箱体回波'
+      : scan.range_m ? `小车扫掠中 · 量程 ${scan.range_m} 米` : '正在准备扫描…';
+    message.textContent = replayError || {
+      running: yard ? running : `${running} · ${points} 点`,
+      completed: yard ? `${currentBay} 扫描完成` : `演示完成 · ${points} 个仿真点`,
+      cancelling: '正在取消演示…',
+      cancelled: '演示已停止',
+      failed: scan.error || '演示失败',
+    }[scan.status] || '';
+    if (files) {
+      const resultFiles = scan.result?.files;
+      files.hidden = !resultFiles;
+      if (resultFiles && plottedId !== id) {
+        plottedId = id;
+        files.replaceChildren(...Object.entries(resultFiles).map(([format, url]) => {
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = '';
+          link.textContent = `下载 ${format.toUpperCase()}`;
+          return link;
+        }));
+      }
+    }
+    if (profile) {
+      const rows = scan.result?.rows;
+      profile.hidden = !rows;
+      if (rows && plottedId !== id) {
+        plottedId = id;
+        const max = Math.max(1, ...rows.map(row => row.height_m ?? 0));
+        profile.querySelector('ol').replaceChildren(...rows.map(row => {
+          const item = document.createElement('li');
+          item.innerHTML = '<div class="bay-height-track"><i></i></div><strong></strong><span></span>';
+          const label = row.height_m == null ? '未测得' : `${row.height_m.toFixed(2)} m`;
+          item.querySelector('i').style.height = `${100 * (row.height_m ?? 0) / max}%`;
+          item.querySelector('strong').textContent = label;
+          item.querySelector('span').textContent = `R${row.row}`;
+          if (row.container) item.title = `顶层 ${row.container} · 第 ${row.tier} 层`;
+          return item;
+        }));
+      }
+    }
+  }
+  return {render};
+}
+
 const iecsAgent = document.documentElement.classList.contains('smartport-iecs');
 if (iecsAgent || (document.documentElement.classList.contains('smartport-video-only') && !document.documentElement.classList.contains('smartport-spectator') && !document.documentElement.classList.contains('smartport-driver'))) {
   const host = document.createElement('section');
@@ -22,6 +127,8 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
   document.body.append(host, modal, responseCard);
   const statistics = iecsAgent ? null : createStsStatisticsPanel(api);
   const analysisReport = iecsAgent ? null : createStsStatisticsPanel(api, {analysis: true});
+  const shipScan = iecsAgent ? null : createScanPanel(api, poll);
+  const yardScan = iecsAgent ? null : createScanPanel(api, poll, true);
   let importButton, importing = false;
   if (!iecsAgent) {
     const file = document.createElement('input');
@@ -170,7 +277,7 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
   // browser editing, but do not also send these keystrokes to the 3D viewport.
   for (const name of ['keydown','keyup','keypress','beforeinput','input','compositionstart','compositionupdate','compositionend']) {
     document.addEventListener(name, event => {
-      if (host.contains(event.target) || modal.contains(event.target) || responseCard.contains(event.target) || liveCamera.contains(event.target) || statistics?.element.contains(event.target) || analysisReport?.element.contains(event.target)) event.stopImmediatePropagation();
+      if (host.contains(event.target) || modal.contains(event.target) || responseCard.contains(event.target) || liveCamera.contains(event.target) || statistics?.element.contains(event.target) || analysisReport?.element.contains(event.target) || event.target.closest?.('.web-scan-demo')) event.stopImmediatePropagation();
     }, true);
   }
   // Target listeners perform editing actions because document capture above
@@ -232,6 +339,10 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
       renderLiveCameras(state.live_camera);
       statistics?.update(state.sts_statistics ?? null);
       analysisReport?.update(state.sts_analysis ?? null);
+      const sequence = scan => Number(scan?.operation_id.split('-').at(-1) ?? -1);
+      const yardIsLatest = sequence(state.yard_scan) > sequence(state.ship_scan);
+      shipScan?.render(yardIsLatest ? null : state.ship_scan, state.busy);
+      yardScan?.render(yardIsLatest ? state.yard_scan : null, state.busy);
       if (importButton) {
         importButton.disabled = importing || state.busy;
         importButton.textContent = importing ? '正在导入…' : (state.dataset || '导入数据');
@@ -244,6 +355,8 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
       renderLiveCameras(null);
       statistics?.update(null);
       analysisReport?.update(null);
+      shipScan?.render(null);
+      yardScan?.render(null);
       if(initialized || iecsAgent) {
         host.hidden = false; status.textContent = e.message;
         sendButton.disabled = true;

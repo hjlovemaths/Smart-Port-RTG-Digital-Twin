@@ -47,6 +47,12 @@
     metersPerUnit = 1
     startTimeCode = 1
     subLayers = [
+        @./third_berth.usdc@,
+        @./sts08_spreader.usda@,
+        @./waterfront_cad_trucks.usda@,
+        @./fangchenggang_sts.usda@,
+        @./port_expansion_demo.usdc@,
+        @./sts_open_frame.usda@,
         @./sts_spreader_home.usda@,
         @./sts_boom_extension.usda@,
         @./ship_structure_boxes.usda@,

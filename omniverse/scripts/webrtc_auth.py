@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import parse_qs,urlsplit
 from starlette.requests import Request
 from starlette.responses import HTMLResponse,JSONResponse,RedirectResponse
+from spectator_stream import DRIVER_SIGNAL_PORTS, ROLE_SIGNAL_PORTS, SPECTATOR_SIGNAL_PORTS
 
 STORE=Path(__file__).resolve().parents[2]/'.cache/webrtc-auth/accounts.json'
 COOKIE='smartport_session'
@@ -65,10 +66,11 @@ class Accounts:
                 if session['username']==username:session.update(expires=0,driver_released=True)
     def spectator_port(self,session):
         now=time.time()
-        available=tuple(self.available_ports()) if self.available_ports else (49200,49210,49220,49230,49240,49250)
+        available=tuple(self.available_ports()) if self.available_ports else ROLE_SIGNAL_PORTS
         # A driver stream is a different render product, not a copy of admin.
-        device_port={'driver':49230,'rtg_driver':49240,'sts_driver':49250}.get(session.get('role'))
-        available=tuple(p for p in available if p==device_port) if device_port else tuple(p for p in available if p not in (49230,49240,49250))
+        device_port=DRIVER_SIGNAL_PORTS.get(session.get('role'))
+        allowed=(device_port,) if device_port else SPECTATOR_SIGNAL_PORTS
+        available=tuple(p for p in available if p in allowed)
         active={v.get('spectator_port') for v in self.sessions.values() if v is not session and v.get('lease_until',0)>now and v['expires']>now}
         port=session.get('spectator_port')
         if port not in available or port in active:
@@ -188,9 +190,10 @@ class ViewerAuth:
         if path=='/api/stream-config' and (session['role'] in ('viewer','driver','rtg_driver','sts_driver','iecs','sim') or r.query_params.get('spectator')=='1'):
             # Config is fetched before /driver acquires its viewport. Connect
             # is deferred by the browser until that dedicated server is ready.
-            try:port={'driver':49230,'rtg_driver':49240,'sts_driver':49250}.get(session['role']) or self.accounts.spectator_port(session)
+            try:port=DRIVER_SIGNAL_PORTS.get(session['role']) or self.accounts.spectator_port(session)
             except ValueError as error:return JSONResponse({'detail':str(error)},409)
-            return JSONResponse({'streams':[{'name':{'driver':'集卡司机独立画面','rtg_driver':'RTG司机独立画面','sts_driver':'STS司机独立画面'}.get(session['role'],'观众流 '+str((port-49200)//10+1)),'type':'spectator','port':port,'streamType':'webrtc','allowDynamicResize':False,'spectatorIndex':(port-49200)//10}]})
+            index=ROLE_SIGNAL_PORTS.index(port)
+            return JSONResponse({'streams':[{'name':{'driver':'集卡司机独立画面','rtg_driver':'RTG司机独立画面','sts_driver':'STS司机独立画面'}.get(session['role'],'观众流 '+str(index+1)),'type':'spectator','port':port,'streamType':'webrtc','allowDynamicResize':False,'spectatorIndex':index}]})
         if path.startswith('/api/speech/'):
             if session['role']!='admin':return JSONResponse({'detail':'仅管理员可使用语音功能'},403)
             from speech_web import handle_speech
@@ -201,7 +204,7 @@ class ViewerAuth:
                 if r.query_params.get('spectator')!='1':return RedirectResponse('/?spectator=1',303)
                 return None
             if path=='/api/stream-config':
-                return JSONResponse({'streams':[{'name':'观众流','type':'spectator','port':49200,'streamType':'webrtc','allowDynamicResize':False,'spectatorIndex':0}]})
+                return JSONResponse({'streams':[{'name':'观众流','type':'spectator','port':SPECTATOR_SIGNAL_PORTS[0],'streamType':'webrtc','allowDynamicResize':False,'spectatorIndex':0}]})
             if not path.startswith('/static/'):return JSONResponse({'detail':'观众账号没有操作权限'},403)
             if r.method not in ('GET','HEAD'):return JSONResponse({},403)
         return None
@@ -248,7 +251,7 @@ def install_auth(app):
     # Kit has already started its ASGI service by the time the Agent installs.
     def live_ports():
         result=[]
-        for port in (49200,49210,49220):
+        for port in SPECTATOR_SIGNAL_PORTS:
             with socket.socket() as probe:
                 probe.settimeout(.05)
                 try:

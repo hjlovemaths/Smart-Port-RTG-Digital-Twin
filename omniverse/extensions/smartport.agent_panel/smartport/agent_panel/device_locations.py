@@ -4,10 +4,13 @@ import math
 import re
 
 from .viewport_navigation import STATIC_RTG_NAMES
+from . import imported_sts
 
 RTG_ROOT = "/World/PortAndRTG/RTG_PRIMARY_DYNAMIC"
+PORT_ROOT = "/World/PortAndRTG"
 STS_ROOT = "/World/STSControls"
 PARK = "/World/ParkedYardTrucks"
+CAD_PARK = "/World/WaterfrontCadTrucks"
 EXTERNAL = "/World/IECS/ExternalTrucks"
 TRUCK_MARKERS = "/World/IECS/TruckMarkers/"
 RTG_STATIC = "/World/PortAndRTG/SMART_PORT_STATIC_RTG_YARD_"
@@ -43,6 +46,7 @@ def _map_layout():
         _region("岸桥码头", -256, -10, -201.5, 505, "land"),
         _region("堆场", -101.5, -12, 154, 503, "land"),
         _region("停车区", 129, 63, 148, 212, "parking"),
+        _region("停车区", 128, 290, 148, 346, "parking"),
         _region("闸口", 125, GATE_Y - 5, 151, GATE_Y + 5, "bridge"),
     ]
     regions.extend(_region("", -202, y - 3.7, -101, y + 3.7, "bridge") for y in CAUSEWAYS)
@@ -82,6 +86,8 @@ def _device_root(hit_path):
     suffix = hit_path.split("/")
     if hit_path == RTG_ROOT or hit_path.startswith(RTG_ROOT + "/"):
         return RTG_ROOT, "rtg", "主 RTG"
+    if hit_path.startswith(PORT_ROOT + "/") and re.fullmatch(r"RTG_0[1-8]", suffix[3]):
+        return "/".join(suffix[:4]), "rtg", suffix[3]
     if hit_path.startswith(RTG_STATIC):
         root = "/".join(suffix[:4])
         suffix_code = root[len(RTG_STATIC):]
@@ -89,8 +95,12 @@ def _device_root(hit_path):
             return root, "rtg", suffix_code + " RTG"
     if hit_path.startswith(STS_ROOT + "/") and re.fullmatch(r"STS_\d{2}", suffix[3]):
         return "/".join(suffix[:4]), "sts", suffix[3]
+    if hit_path.startswith(imported_sts.CRANE_ROOT + "/") and suffix[3] in imported_sts.CRANES:
+        return "/".join(suffix[:4]), "sts", suffix[3] + " · 防城港岸桥"
     if hit_path.startswith(PARK + "/") and (label := _park_name(suffix[3])):
         return "/".join(suffix[:4]), "truck", label
+    if hit_path.startswith(CAD_PARK + "/") and (match := re.fullmatch(r"Truck_(2[1-6])", suffix[3])):
+        return "/".join(suffix[:4]), "truck", _truck_name(int(match[1]))
     if hit_path.startswith(EXTERNAL + "/") and re.fullmatch(r"EXT_\d+", suffix[4]):
         return "/".join(suffix[:5]), "truck", suffix[4].replace("_", "-")
     for path in (*TRUCK_REPLACEMENTS, TASK_TRUCK, "/World/STSUnloadTask/Truck"):
@@ -109,17 +119,22 @@ def _local_position(stage, path, time):
     return None
 
 
-def _rtg_axes(stage, time):
+def _rtg_axes(stage, time, path=RTG_ROOT):
     from pxr import UsdGeom, UsdPhysics
     import rtg_live_control as rtg
 
-    gantry = stage.GetPrimAtPath(rtg.GANTRY_PATH)
-    if gantry and any(op.GetOpName() in ("xformOp:transform:shipTransfer", "xformOp:transform:stsYardTask",
-                                        "xformOp:transform:iecsRtg")
-                      for op in UsdGeom.Xformable(gantry).GetOrderedXformOps()):
-        g, t, h = (_local_position(stage, path, time) for path in (rtg.GANTRY_PATH, rtg.TROLLEY_PATH, rtg.HOIST_PATH))
+    paths = tuple(path + axis.removeprefix(RTG_ROOT) for axis in (rtg.GANTRY_PATH, rtg.TROLLEY_PATH, rtg.HOIST_PATH))
+    gantry = stage.GetPrimAtPath(paths[0])
+    task_motion = gantry and any(
+        op.GetOpName() in ("xformOp:transform:shipTransfer", "xformOp:transform:stsYardTask", "xformOp:transform:iecsRtg")
+        for op in UsdGeom.Xformable(gantry).GetOrderedXformOps()
+    )
+    if path != RTG_ROOT or task_motion:
+        g, t, h = (_local_position(stage, axis, time) for axis in paths)
         if g is not None and t is not None and h is not None:
             return {"gantry": rtg.gantry_usd_to_actual(g[1]), "trolley": t[0], "hoist": h[2]}, "大车为工程坐标，小车与吊具为场景轴位移"
+        if path != RTG_ROOT:
+            return {}, "RTG 场景轴位置暂不可用"
 
     values = {}
     for axis, path, converter in (
@@ -152,36 +167,84 @@ def _sts_axes(stage, path, prim):
     return {axis: axes[axis] for axis in ("gantry", "trolley", "hoist")}
 
 
-def _device(stage, description, transforms):
+def _port_rtgs(stage):
+    from rtg_transfer_motion import YARD_OFFSETS, rtg_path
+    from yard_coordinate_mapping import RTG_LATERAL_ALIGNMENT_X_M, YARD_COLUMN_CENTERS_X
+
+    fleet = {rtg_path(number): number for number in YARD_OFFSETS if stage.GetPrimAtPath(rtg_path(number))}
+    if not any(path != RTG_ROOT for path in fleet):
+        return {}, {}
+    centers = tuple(reversed(YARD_COLUMN_CENTERS_X))
+    static_roots = {}
+    for name in STATIC_RTG_NAMES:
+        path = RTG_STATIC + name
+        x = _attr(stage.GetPrimAtPath(path), "rtg:yardColumnCenterX")
+        if x is not None:
+            number = min(YARD_OFFSETS, key=lambda n: abs(centers[n - 1] + RTG_LATERAL_ALIGNMENT_X_M - x))
+            if abs(centers[number - 1] + RTG_LATERAL_ALIGNMENT_X_M - x) < 1:
+                dynamic_path = rtg_path(number)
+                if dynamic_path in fleet and dynamic_path != RTG_ROOT:
+                    static_roots[path] = dynamic_path
+    return fleet, static_roots
+
+
+def _visible(prim, time):
+    from pxr import UsdGeom
+
+    return bool(prim and prim.IsActive() and UsdGeom.Imageable(prim).ComputeVisibility(time) != UsdGeom.Tokens.invisible)
+
+
+def _device(stage, description, transforms, fleet, static_roots):
     from pxr import UsdGeom
 
     path, kind, name = description
     prim = stage.GetPrimAtPath(path)
-    if not prim or not prim.IsActive() or UsdGeom.Imageable(prim).ComputeVisibility(transforms.GetTime()) == UsdGeom.Tokens.invisible:
+    time = transforms.GetTime()
+    visible = _visible(prim, time)
+    yard_number = fleet.get(path)
+    if not prim or not prim.IsActive() or (not visible and not yard_number):
         return None
     axes, basis = {}, ""
     anchor = prim
-    if kind == "sts":
+    if path.startswith(imported_sts.CRANE_ROOT + "/"):
+        axes, basis = imported_sts.positions(prim), "大车和小车相对 CAD 初始位置；吊具为底面高度，向上为正"
+    elif kind == "sts":
         anchor = stage.GetPrimAtPath(path + "/Gantry") or prim
         axes, basis = _sts_axes(stage, path, prim), "STS 本机轴位置"
-    elif path == RTG_ROOT:
+    elif path == RTG_ROOT or yard_number:
         from rtg_live_control import GANTRY_PATH
 
-        anchor = stage.GetPrimAtPath(GANTRY_PATH) or prim
-        axes, basis = _rtg_axes(stage, transforms.GetTime())
+        anchor = stage.GetPrimAtPath(path + GANTRY_PATH.removeprefix(RTG_ROOT)) or prim
+        if visible:
+            axes, basis = _rtg_axes(stage, time, path)
+        else:
+            basis = "待命 · 全港联动时显示作业模型"
+            for fallback, equipment in static_roots.items():
+                if equipment == path and _visible(parked := stage.GetPrimAtPath(fallback), time):
+                    anchor = parked
+                    visible = True
+                    break
     elif kind == "rtg":
         basis = "静态模型，无独立轴读数"
 
     position = transforms.GetLocalToWorldTransform(anchor).ExtractTranslation()
+    if path.startswith(CAD_PARK + "/"):
+        local_anchor = _attr(prim, "vehicle:mapAnchor")
+        if local_anchor is not None:
+            position = transforms.GetLocalToWorldTransform(prim).Transform(local_anchor)
     unit = UsdGeom.GetStageMetersPerUnit(stage)
     scene_x, scene_y = position[0] * unit, position[1] * unit
-    if kind == "rtg" and path != RTG_ROOT:
-        scene_x = _attr(prim, "rtg:yardColumnCenterX", scene_x)
-        scene_y = _attr(prim, "rtg:parkingCenterY", scene_y)
-    return {
+    if kind == "rtg" and str(anchor.GetPath()).startswith(RTG_STATIC):
+        scene_x = _attr(anchor, "rtg:yardColumnCenterX", scene_x)
+        scene_y = _attr(anchor, "rtg:parkingCenterY", scene_y)
+    device = {
         "id": path, "kind": kind, "name": name, "position": map_coordinates(scene_x, scene_y),
         "axes": axes, "axis_basis": basis,
     }
+    if yard_number:
+        device.update(name=f"RTG_{yard_number:02d} · {yard_number} 号场" + ("（主 RTG）" if path == RTG_ROOT else ""),
+                      yard=yard_number, view_path=str(anchor.GetPath()), visible=visible)
+    return device
 
 
 def device_for_hit(stage, path, time):
@@ -201,22 +264,32 @@ def device_for_hit(stage, path, time):
             number = int(match[1])
             group, slot = divmod(number - 1, 10)
             description = (f"{PARK}/Group{group + 1}_Bay{slot + 1:02d}", "truck", _truck_name(number))
-    return _device(stage, description, UsdGeom.XformCache(time)) if description else None
+    if not description:
+        return None
+    fleet, static_roots = _port_rtgs(stage) if description[1] == "rtg" else ({}, {})
+    if description[0] in static_roots:
+        if not _visible(stage.GetPrimAtPath(description[0]), time):
+            return None
+        description = _device_root(static_roots[description[0]])
+    return _device(stage, description, UsdGeom.XformCache(time), fleet, static_roots)
 
 
 def device_map_state(stage, time):
     from pxr import UsdGeom
 
     transforms = UsdGeom.XformCache(time)
-    paths = [RTG_ROOT, TASK_TRUCK, "/World/STSUnloadTask/Truck", *TRUCK_REPLACEMENTS]
-    for parent in ("/World/PortAndRTG", STS_ROOT, PARK, EXTERNAL):
+    fleet, static_roots = _port_rtgs(stage)
+    paths = list(fleet) or [RTG_ROOT]
+    paths.extend((TASK_TRUCK, "/World/STSUnloadTask/Truck", *TRUCK_REPLACEMENTS))
+    for parent in (PORT_ROOT, STS_ROOT, imported_sts.CRANE_ROOT, PARK, CAD_PARK, EXTERNAL):
         root = stage.GetPrimAtPath(parent)
         if root:
             paths.extend(str(child.GetPath()) for child in root.GetChildren()
-                         if parent != "/World/PortAndRTG" or str(child.GetPath()).startswith(RTG_STATIC))
+                         if parent != PORT_ROOT or (str(child.GetPath()).startswith(RTG_STATIC)
+                                                    and str(child.GetPath()) not in static_roots))
     devices = []
     for path in dict.fromkeys(paths):
         description = _device_root(path)
-        if description and (device := _device(stage, description, transforms)):
+        if description and (device := _device(stage, description, transforms, fleet, static_roots)):
             devices.append(device)
     return {"map": _map_layout(), "devices": devices}

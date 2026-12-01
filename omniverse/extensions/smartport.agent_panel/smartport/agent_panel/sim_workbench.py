@@ -1,22 +1,28 @@
-"""SIM axis and point-cloud controls for the main RTG and STS_01."""
+"""SIM axis and point-cloud controls."""
 
-from . import sim_pointcloud
+from . import imported_sts, sim_pointcloud
 from sts_lidar_mounts import CRANE_ID
 
 AXES = {"gantry_m": "大车", "trolley_m": "小车", "hoist_m": "吊具"}
 JOG_STEP_M = 0.5
-DEVICES = {"rtg": "主 RTG", "sts01": CRANE_ID}
+STS_DEVICES = {"sts01": CRANE_ID, "sts08": imported_sts.CRANE_ID}
+DEVICES = {"rtg": "主 RTG", **STS_DEVICES}
+
+
+def _motion_slot(equipment):
+    return {"sts01": "sim_sts_motion_id", "sts08": "sim_sts08_motion_id", "rtg": "sim_motion_id"}[equipment]
 
 
 def _status(runtime, equipment):
-    if equipment == "sts01":
-        status = runtime.equipment_status({"equipment": "sts", "crane_id": CRANE_ID})["sts"]
+    if equipment in STS_DEVICES:
+        crane = STS_DEVICES[equipment]
+        status = runtime.equipment_status({"equipment": "sts", "crane_id": crane})["sts"]
         if not status:
-            raise ValueError("STS_01 轴状态不可用。")
+            raise ValueError(f"{crane} 轴状态不可用。")
         sts = status[0]
-        positions = {axis: sts["positions"][axis[:-2]] for axis in AXES}
-        limits = {axis: sts["limits"][axis[:-2]] for axis in AXES}
-        moving = not sts["stopped"] and sts["positions"] != sts["targets"]
+        positions = {axis: sts["positions"][axis[:-2]] for axis in AXES if axis[:-2] in sts["positions"]}
+        limits = {axis: sts["limits"][axis[:-2]] for axis in positions}
+        moving = not sts["stopped"] and (sts["positions"] != sts["targets"] or sts.get("guide_flaps", {}).get("moving", False))
         return positions, limits, moving
     rtg = runtime.equipment_status({"equipment": "rtg"}, simulation=True)["rtg"]
     if "positions_m" not in rtg:
@@ -31,17 +37,18 @@ def _status(runtime, equipment):
 
 def state(runtime, equipment="rtg"):
     if equipment not in DEVICES:
-        raise ValueError("请选择主 RTG 或 STS_01。")
+        raise ValueError("请选择主 RTG、STS_01 或 STS_08。")
     positions, limits, moving = _status(runtime, equipment)
+    operation = runtime.operations.get(getattr(runtime, _motion_slot(equipment)))
     active_capture = runtime.operations.get(runtime.sim_capture_id)
     capture = active_capture if active_capture and active_capture.get("equipment") == equipment else None
-    operation_id = runtime.sim_sts_motion_id if equipment == "sts01" else runtime.sim_motion_id
     return {
         "equipment": equipment,
         "positions_m": positions,
         "limits": limits,
         "busy": moving,
-        "operation": runtime.operations.get(operation_id),
+        "operation": operation,
+        "guide_flaps": runtime.sts_guide_state() if equipment == "sts08" else None,
         "pointcloud": {
             "mounts": sim_pointcloud.mount_settings(equipment),
             "busy": bool(active_capture and active_capture["status"] == "running"),
@@ -53,30 +60,30 @@ def state(runtime, equipment="rtg"):
     }
 
 
-def _sts_motion(runtime):
-    operation = runtime.operations.get(runtime.sim_sts_motion_id)
+def _sts_motion(runtime, equipment):
+    operation = runtime.operations.get(getattr(runtime, _motion_slot(equipment)))
     if not operation or operation["status"] != "running":
         return None, None
-    controller = runtime.owned_sts.get(CRANE_ID)
+    controller = runtime.owned_sts.get(STS_DEVICES[equipment])
     if not controller or controller.closed or controller.stopped or controller.targets != operation["controller_targets"]:
         operation["status"] = "cancelled"
         return None, None
     return operation, controller
 
 
-def stop_sts_motion(runtime):
-    operation, controller = _sts_motion(runtime)
+def stop_sts_motion(runtime, equipment="sts01"):
+    operation, controller = _sts_motion(runtime, equipment)
     if operation is not None:
         controller.hold()
         operation["status"] = "cancelled"
 
 
-def update_sts_motion(runtime):
-    operation, controller = _sts_motion(runtime)
+def update_sts_motion(runtime, equipment="sts01"):
+    operation, controller = _sts_motion(runtime, equipment)
     if operation is None:
         return
     try:
-        runtime._guard_manual("sts", CRANE_ID)
+        runtime._guard_manual("sts", STS_DEVICES[equipment])
     except ValueError as error:
         controller.hold()
         operation.update(status="failed", error=str(error))
@@ -87,50 +94,96 @@ def update_sts_motion(runtime):
     if abs(position - target) <= 1e-6:
         operation.update(
             status="completed", progress=1.0,
-            positions_m={key: controller.state[key[:-2]] for key in AXES},
+            positions_m={key: controller.state[key[:-2]] for key in operation["target"]},
         )
     elif target != start:
         operation["progress"] = max(0.0, min(1.0, (position - start) / (target - start)))
 
 
+def _scan_view(runtime, equipment):
+    view = ({"target": "sts", "crane_id": CRANE_ID, "view": "under_sts_spreader"}
+            if equipment == "sts01" else
+            {"target": "sts", "crane_id": STS_DEVICES[equipment], "view": "angled"}
+            if equipment in STS_DEVICES else {"target": "trolley", "view": "under_trolley"})
+    runtime.set_view(dict(view, follow=True))
+
+
+def _start_capture(runtime, equipment, range_m):
+    if type(range_m) is not int or range_m not in sim_pointcloud.RANGES_M:
+        raise ValueError("采集范围请选择 20、40 或 60 米。")
+    if _status(runtime, equipment)[2]:
+        raise ValueError(f"请等待 {DEVICES[equipment]} 停稳后再采集点云。")
+    sts = equipment in STS_DEVICES
+    runtime._guard_manual("sts" if sts else "rtg", STS_DEVICES.get(equipment))
+    job = runtime.job("sim_pointcloud", sim_pointcloud.capture(runtime.stage, runtime.project_root, range_m, equipment))
+    identifier = job["operation_id"]
+    runtime.sim_capture_id = identifier
+    runtime.operations[identifier]["equipment"] = equipment
+
+
+def start_ship_scan(runtime, crane=CRANE_ID):
+    if crane == CRANE_ID:
+        from .ship_scan_demo import run
+        coroutine = run(runtime, runtime.stage)
+    else:
+        from .cad_ship_scan import run
+        coroutine = run(runtime, runtime.stage, crane)
+
+    job = runtime.job("ship_scan", coroutine)
+    runtime.ship_scan_id = job["operation_id"]
+    runtime.operations[runtime.ship_scan_id]["crane_id"] = crane
+
+
+def start_sts_motion(runtime, positions, axis, target, equipment="sts01"):
+    report = runtime.move_sts({"crane_id": STS_DEVICES[equipment], axis: target})
+    identifier = runtime.operation(
+        "sim_sts_motion", axis=axis, start=positions, target={**positions, axis: target},
+        progress=0.0, controller_targets=report["targets"],
+    )
+    setattr(runtime, _motion_slot(equipment), identifier)
+    return runtime.operations[identifier]
+
+
 def command(runtime, payload):
     equipment = payload.get("equipment", "rtg")
     if not isinstance(equipment, str) or equipment not in DEVICES:
-        raise ValueError("请选择主 RTG 或 STS_01。")
-    sts = equipment == "sts01"
+        raise ValueError("请选择主 RTG、STS_01 或 STS_08。")
+    sts = equipment in STS_DEVICES
     label = DEVICES[equipment]
     action = payload.get("action")
     if action == "focus":
-        view = {"target": "sts", "crane_id": CRANE_ID} if sts else {"target": "rtg"}
+        view = {"target": "sts", "crane_id": label} if sts else {"target": "rtg"}
         runtime.set_view(dict(view, view="angled", follow=True))
         return state(runtime, equipment)
     if action == "stop":
         if sts:
-            stop_sts_motion(runtime)
+            stop_sts_motion(runtime, equipment)
+            if equipment == "sts08":
+                runtime.stop_equipment({"equipment": "sts", "crane_id": label})
         elif runtime.motion and runtime.motion["id"] == runtime.sim_motion_id:
             runtime._cancel_motion()
         return state(runtime, equipment)
     if action == "scan_view":
-        view = ({"target": "sts", "crane_id": CRANE_ID, "view": "under_sts_spreader"}
-                if sts else {"target": "trolley", "view": "under_trolley"})
-        runtime.set_view(dict(view, follow=True))
+        _scan_view(runtime, equipment)
+        return state(runtime, equipment)
+    if equipment == "sts08" and action == "view_spreader_guides":
+        runtime.set_view({"target": "spreader", "device_path": imported_sts.CRANE_PATH + "/HongKongSpreader/spreader",
+                          "view": "angled", "azimuth_deg": 175, "elevation_deg": 15,
+                          "distance_m": 9, "field_of_view_deg": 55, "follow": True})
+        return state(runtime, equipment)
+    if equipment == "sts08" and action in {"lock_spreader", "unlock_spreader"}:
+        runtime.set_sts_spreader_lock(action == "lock_spreader")
         return state(runtime, equipment)
     if action == "capture_pointcloud":
-        range_m = payload.get("range_m")
-        if type(range_m) is not int or range_m not in sim_pointcloud.RANGES_M:
-            raise ValueError("采集范围请选择 20、40 或 60 米。")
-        if _status(runtime, equipment)[2]:
-            raise ValueError(f"请等待 {label} 停稳后再采集点云。")
-        runtime._guard_manual("sts" if sts else "rtg", CRANE_ID if sts else None)
-        job = runtime.job("sim_pointcloud", sim_pointcloud.capture(runtime.stage, runtime.project_root, range_m, equipment))
-        runtime.sim_capture_id = job["operation_id"]
-        runtime.operations[runtime.sim_capture_id]["equipment"] = equipment
+        _start_capture(runtime, equipment, payload.get("range_m"))
         return state(runtime, equipment)
 
     axis = payload.get("axis")
     if action not in ("move", "jog") or not isinstance(axis, str) or axis not in AXES:
         raise ValueError(f"请选择有效的 {label} 轴和调试动作。")
     positions, limits, moving = _status(runtime, equipment)
+    if axis not in limits:
+        raise ValueError(f"{label} 不支持{AXES[axis]}调试。")
     if moving:
         raise ValueError(f"{label} 已在运动，请等待结束或停止当前调试动作。")
     if action == "jog":
@@ -144,11 +197,7 @@ def command(runtime, payload):
     if type(target) not in (int, float) or not lower <= target <= upper:
         raise ValueError(f"{AXES[axis]}目标须在 {lower:.3f} 到 {upper:.3f} m 的限位内。")
     if sts:
-        report = runtime.move_sts({"crane_id": CRANE_ID, axis: target})
-        runtime.sim_sts_motion_id = runtime.operation(
-            "sim_sts_motion", axis=axis, start=positions, target={**positions, axis: target},
-            progress=0.0, controller_targets=report["targets"],
-        )
+        start_sts_motion(runtime, positions, axis, target, equipment)
     else:
         result = runtime.rtg_move({axis: target}, simulation=True)
         runtime.sim_motion_id = result["operation_id"]

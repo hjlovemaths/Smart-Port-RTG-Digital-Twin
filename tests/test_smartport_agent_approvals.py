@@ -6,6 +6,7 @@ import queue
 import threading
 import time
 from types import SimpleNamespace
+import urllib.request
 
 import pytest
 
@@ -54,7 +55,7 @@ def panel():
     cls.bases = []
     module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), cls], type_ignores=[])
     clock = SimpleNamespace(monotonic=time.monotonic)
-    scope = {"threading": threading, "time": clock, "json": json, "queue": queue,
+    scope = {"threading": threading, "time": clock, "json": json, "queue": queue, "urllib": urllib,
              "ui": SimpleNamespace(VStack=Widget, HStack=Widget, Label=Widget, Button=Widget, Pixel=lambda value: value),
              "_APPROVAL_TIMEOUT_SECONDS": .04}
     exec(compile(ast.fix_missing_locations(module), str(SOURCE), "exec"), scope)
@@ -79,6 +80,67 @@ def request(panel, duration=30):
     return {"kind": "approval", "name": "set_rtg_axis_positions", "arguments": {"hoist_m": 10},
             "decision": threading.Event(), "approved": False, "lock": threading.Lock(),
             "expires_at": panel.clock.monotonic() + duration}
+
+
+@pytest.mark.parametrize(("prompt", "crane"), [
+    ("用 STS_01 演示船型扫描", "STS_01"),
+    ("船扫演示", "STS_08"),
+    ("用 STS11 扫描当前贝位", "STS_11"),
+])
+def test_ship_scan_prompt_starts_demo_without_an_api_key(panel, monkeypatch, tmp_path, prompt, crane):
+    import asyncio
+
+    root = SOURCE.parents[5]
+    monkeypatch.syspath_prepend(str(root / "omniverse/scripts"))
+    monkeypatch.syspath_prepend(str(root / "omniverse/extensions/smartport.agent_panel"))
+    from smartport.agent_panel import agent_api, cad_ship_scan, ship_scan_demo
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+
+    class Model:
+        value = ""
+
+        def get_value_as_string(self):
+            return self.value
+
+        def set_value(self, value):
+            self.value = value
+
+    stage = object()
+    scope = panel._send_message.__globals__
+    monkeypatch.setitem(scope, "__package__", "smartport.agent_panel")
+    monkeypatch.setitem(scope, "agent_api", agent_api)
+    monkeypatch.setitem(scope, "omni", SimpleNamespace(usd=SimpleNamespace(
+        get_context=lambda: SimpleNamespace(get_stage=lambda: stage))))
+    panel._project_root = tmp_path
+    panel._input_model = Model()
+    panel._endpoint_model = panel._model_model = panel._key_model = Model()
+    panel._last_status = "Ready"
+    result = {"point_count": 123, "travel_m": 6}
+
+    async def demo(runtime, bound_stage):
+        assert runtime.project_root == tmp_path and bound_stage is stage
+        return result
+
+    async def cad_demo(runtime, bound_stage, crane_id):
+        assert crane_id == crane
+        return await demo(runtime, bound_stage)
+
+    monkeypatch.setattr(ship_scan_demo, "run", demo)
+    monkeypatch.setattr(cad_ship_scan, "run", cad_demo)
+
+    async def run():
+        assert AgentWebBridge.execute(panel, "send", {"text": prompt})["accepted"]
+        scan = AgentWebBridge.execute(panel, "state", {})["ship_scan"]
+        assert scan["status"] == "running" and panel._input_model.value == ""
+        assert scan["crane_id"] == crane
+        await panel._runtime.jobs[scan["operation_id"]]
+        panel._handle_ui_event(panel._ui_events.get_nowait())
+        state = AgentWebBridge.execute(panel, "state", {})
+        assert state["ship_scan"]["status"] == "completed"
+        assert state["ship_scan"]["result"] == result
+        assert "123" in state["chat"][-1]["text"]
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("button,approved", [("Confirm", True), ("Cancel", False)])

@@ -5,6 +5,7 @@ from rtg_live_control import RTGController,GANTRY_PATH,TROLLEY_PATH,HOIST_PATH
 from rtg_spreader_trim import SpreaderTrim,neutral_world_transform
 from rtg_driver_cargo import DriverCargo
 from rtg_transfer_motion import read_spreader_size_ft
+from spectator_stream import DRIVER_SIGNAL_PORTS
 
 CAMERA='/World/RTGDriverDemo/Camera'
 ROLL_OP='xformOp:transform:rtgDriverRoll'
@@ -35,7 +36,7 @@ class RTGDriver:
         try:
             if view is None:
                 from role_viewport import DriverViewport
-                self.private_view=DriverViewport(stage,CAMERA,'smartport_rtg_driver','SmartPortRTGDriverTexture',49240,48008)
+                self.private_view=DriverViewport(stage,CAMERA,'smartport_rtg_driver','SmartPortRTGDriverTexture',DRIVER_SIGNAL_PORTS['rtg_driver'],48008)
             self.camera_stage=self.private_view.stage
             with Usd.EditContext(self.camera_stage,self.camera_stage.GetSessionLayer()):
                 self.camera=UsdGeom.Camera.Define(self.camera_stage,CAMERA)

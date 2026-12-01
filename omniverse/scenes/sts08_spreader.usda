@@ -1,0 +1,60 @@
+#usda 1.0
+
+def "World"
+{
+    def "ImportedCranes"
+    {
+        def "STS_08"
+        {
+            custom double sts:hoistHome = 24.0121600341797
+            custom double sts:hoistMin = 1
+            custom double sts:hoistMax = 28
+            custom rel sts:trolleyParts = [
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__021_w4wfx2hnHczf1>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1001_d64ykr3wZQWsP3YYj0VXk1hmiBP>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1011_d64ykr3wZQWsP3YYj0VXk1hmiBP>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1021_d64ykr3cg5dgMWw3geQ5Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1031_d64ykr3cg5nx2rmKkqV05Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__10411021_nBR9Zsz6WIYa3y1ng0lg6Xv3Yd7hcg09qzCYmh0Zn86hf2xX3Vpb0voGnpu0Vdz3pxk0FYgw0ih8ZzZV0a1>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1051_d64ykr3YY9xZIarOog35Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1061_d64ykr3cg5dgMarOog35Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1071_d64ykr3YY9xZIarOog35Yp0bwt0cnY2VteEV0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1082_d64xhp3fg1aPygAssMVo6egT7Yx0hkNlVg0jYs2tZW0xtVHd0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__11131_r746tpX5xc4gFlt2Xs3qlc0pcRrg5ks3htY0xsZ4jex0liWHb0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__1_x1fhf1ygBht4hmDzWBzye0>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V101_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V102_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V103_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V104_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__60028051_eCyr07xYm9khm1vsD>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V105_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V106_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V107_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__01V108_c96EvVk6tmc0lW7hWq4>,
+                </World/ImportedCranes/STS_08/assembly/tn__aaa0ab9/tn__80030051_eCyr07xYm9khm1vsD>,
+                </World/ImportedCranes/STS_08/HongKongSpreader>,
+            ]
+
+            def Xform "HongKongSpreader" (
+                prepend references = @../assets/sts/hong_kong_spreader.usdc@</spreader>
+            )
+            {
+                custom string source:assembly = "吊具（香港）.SLDASM"
+                matrix4d xformOp:transform = ( (1.5015014853004243, 0, 0, 0), (0, 1.5015014853004245, -4.930380657631324e-32, 0), (0, 4.930380657631324e-32, 1.5015014853004245, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                def BasisCurves "SuspensionCables"
+                {
+                    int[] curveVertexCounts = [2, 2, 2, 2]
+                    point3f[] points = [(-420, 1109.84, -1700), (-420, 9359.31, -1700), (-420, 1109.84, 1700), (-420, 9745.61, 1700), (420, 1109.84, -1700), (420, 9359.31, -1700), (420, 1109.84, 1700), (420, 9745.61, 1700)]
+                    color3f[] primvars:displayColor = [(0.12, 0.13, 0.14)]
+                    uniform token type = "linear"
+                    float[] widths = [45] (
+                        interpolation = "constant"
+                    )
+                }
+            }
+        }
+    }
+}
+

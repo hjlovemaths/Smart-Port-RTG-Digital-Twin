@@ -771,6 +771,8 @@ class AgentWebBridge:
             preview = getattr(runtime, "camera_preview", None)
             report = getattr(runtime, "sts_statistics", None)
             analysis = getattr(runtime, "sts_analysis_report", None)
+            scan_id = getattr(runtime, "ship_scan_id", None)
+            yard_scan_id = getattr(runtime, "yard_scan_id", None)
             pending=getattr(panel,"_pending_approval",None)
             approval=None
             if pending and not pending['decision'].is_set():
@@ -785,6 +787,8 @@ class AgentWebBridge:
                     "live_camera": preview.state() if preview else None,
                     "sts_statistics": report["revision"] if report else None,
                     "sts_analysis": analysis["revision"] if analysis else None,
+                    "ship_scan": runtime.operations.get(scan_id) if scan_id else None,
+                    "yard_scan": runtime.operations.get(yard_scan_id) if yard_scan_id else None,
                     "dataset": runtime.dataset.name if getattr(runtime, "dataset", None) else None,
                     "draft": panel._input_model.get_value_as_string(),
                     "native_input_visible": getattr(getattr(overlay, "_input_card", None), "visible", None)}
@@ -797,14 +801,14 @@ class AgentWebBridge:
             if action == "send":
                 if not text.strip():
                     raise ValueError("请输入内容")
-                endpoint = panel._endpoint_model.get_value_as_string().strip()
-                agent_api.validate_endpoint(endpoint)
-                if not panel._key_model.get_value_as_string().strip() and not agent_api.is_loopback_endpoint(endpoint):
-                    raise ValueError("请先在 Settings 填写 API Key")
+                if not agent_api.is_ship_scan_prompt(text) and agent_api.yard_scan_bay(text) is None:
+                    endpoint = panel._endpoint_model.get_value_as_string().strip()
+                    agent_api.validate_endpoint(endpoint)
+                    if not panel._key_model.get_value_as_string().strip() and not agent_api.is_loopback_endpoint(endpoint):
+                        raise ValueError("请先在 Settings 填写 API Key")
             panel._input_model.set_value(text)
-            if action == "send":
-                panel._send_message()
-            return {"ok": True, "accepted": action == "send" and panel._busy}
+            accepted = action == "send" and panel._send_message()
+            return {"ok": True, "accepted": accepted}
         if action == "settings":
             endpoint, model = payload.get("endpoint"), payload.get("model")
             key = payload.get("api_key", "")

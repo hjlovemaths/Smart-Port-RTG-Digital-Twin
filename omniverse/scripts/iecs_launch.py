@@ -25,6 +25,7 @@ def launch(restart=False,stage=None,**runtime_options):
                         ('iecs_external_http','services'),('iecs_external','omniverse/scripts'),
                         ('iecs_scene_checks','omniverse/scripts'),
                         ('iecs_quay_clearance','omniverse/scripts'),
+                        ('rtg_transfer_motion','omniverse/scripts'),('iecs_port','omniverse/scripts'),
                         ('iecs_ship_pickup','omniverse/scripts'),('iecs_runtime','omniverse/scripts')):
         previous=sys.modules.get(name)
         spec=importlib.util.spec_from_file_location(name,PROJECT/folder/(name+'.py'))

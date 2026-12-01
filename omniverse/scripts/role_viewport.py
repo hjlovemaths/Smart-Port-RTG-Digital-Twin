@@ -2,8 +2,9 @@
 import ctypes,time,queue,threading,io
 from contextlib import contextmanager
 from pxr import Sdf,Usd,UsdUtils
+from spectator_stream import DRIVER_SIGNAL_PORTS
 
-DRIVER_SIGNAL_PORT=49230
+DRIVER_SIGNAL_PORT=DRIVER_SIGNAL_PORTS['driver']
 DRIVER_MEDIA_PORT=48006
 DRIVER_RESOLUTION=(1280,720)
 DRIVER_FPS=20

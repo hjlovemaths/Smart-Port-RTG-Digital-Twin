@@ -1,0 +1,28 @@
+#usda 1.0
+(
+    defaultPrim = "guidance_assembly"
+    metersPerUnit = 0.001
+    upAxis = "Y"
+)
+
+def Xform "guidance_assembly" (
+    prepend references = @./fangchenggang_guidance_displays.usdc@</guidance_assembly>
+)
+{
+    over "LD243" (
+        displayName = "LD243 · 轮组外侧"
+    )
+    {
+        # Reflect the complete display and bracket across the bogie center
+        # at assembly Z = 17500 mm. The mounting plate touches the outer face.
+        double3 xformOp:translate:outerFace = (0, 0, 35000)
+        float3 xformOp:scale:outerFace = (1, 1, -1)
+        uniform token[] xformOpOrder = ["xformOp:translate:outerFace", "xformOp:scale:outerFace", "xformOp:transform"]
+    }
+
+    over "LD307" (
+        displayName = "LD307 · 轮组内侧"
+    )
+    {
+    }
+}

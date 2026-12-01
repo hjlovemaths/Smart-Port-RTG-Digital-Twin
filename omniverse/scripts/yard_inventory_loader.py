@@ -22,6 +22,8 @@ from yard_coordinate_mapping import bay_scene_y_m, parse_bay_id
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_INVENTORY_PATH = PROJECT_ROOT / "omniverse" / "data" / "yard_inventory.live.json"
+PORT_DEMO_YARDS_ROOT = "/World/PortDemoYards"
+PRIMARY_DEMO_YARD_ROOT = PORT_DEMO_YARDS_ROOT + "/Yard_05"
 
 BAY_GAP_M = 0.20
 BAY_LENGTH_M = 2.475

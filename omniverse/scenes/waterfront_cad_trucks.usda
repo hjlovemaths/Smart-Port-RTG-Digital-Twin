@@ -1,0 +1,112 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "World"
+{
+    def Xform "WaterfrontCadTrucks"
+    {
+        custom int parking:vehicleCount = 6
+        custom string source:assembly = "集装箱大卡车.SLDASM"
+
+        def Xform "Truck_21" (
+            instanceable = true
+            prepend references = @../assets/truck_cad.usdc@</truck>
+        )
+        {
+            custom double2 vehicle:bodySize = (8.82590906272122, 1.449999981559814)
+            custom double2 vehicle:deckSize = (5.589999811490998, 1.449999981559814)
+            custom double3 vehicle:mapAnchor = (9298.859810313426, -881.1154410100772, 0)
+            custom string vehicle:number = "21"
+            float xformOp:rotateX = 90
+            float xformOp:rotateZ = 18.257563
+            float3 xformOp:scale = (0.00043, 0.0005080441, 0.00058)
+            double3 xformOp:translate = (134.20278426502242, 297.2473102729971, 1.1326455171156944)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:rotateX", "xformOp:scale"]
+        }
+
+        def Xform "Truck_22" (
+            instanceable = true
+            prepend references = @../assets/truck_cad.usdc@</truck>
+        )
+        {
+            custom double2 vehicle:bodySize = (8.82590906272122, 1.449999981559814)
+            custom double2 vehicle:deckSize = (5.589999811490998, 1.449999981559814)
+            custom double3 vehicle:mapAnchor = (9298.859810313426, -881.1154410100772, 0)
+            custom string vehicle:number = "22"
+            float xformOp:rotateX = 90
+            float xformOp:rotateZ = 18.257563
+            float3 xformOp:scale = (0.00043, 0.0005080441, 0.00058)
+            double3 xformOp:translate = (134.20278426502242, 304.2473102729971, 1.1326455171156944)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:rotateX", "xformOp:scale"]
+        }
+
+        def Xform "Truck_23" (
+            instanceable = true
+            prepend references = @../assets/truck_cad.usdc@</truck>
+        )
+        {
+            custom double2 vehicle:bodySize = (8.82590906272122, 1.449999981559814)
+            custom double2 vehicle:deckSize = (5.589999811490998, 1.449999981559814)
+            custom double3 vehicle:mapAnchor = (9298.859810313426, -881.1154410100772, 0)
+            custom string vehicle:number = "23"
+            float xformOp:rotateX = 90
+            float xformOp:rotateZ = 18.257563
+            float3 xformOp:scale = (0.00043, 0.0005080441, 0.00058)
+            double3 xformOp:translate = (134.20278426502242, 311.2473102729971, 1.1326455171156944)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:rotateX", "xformOp:scale"]
+        }
+
+        def Xform "Truck_24" (
+            instanceable = true
+            prepend references = @../assets/truck_cad.usdc@</truck>
+        )
+        {
+            custom double2 vehicle:bodySize = (8.82590906272122, 1.449999981559814)
+            custom double2 vehicle:deckSize = (5.589999811490998, 1.449999981559814)
+            custom double3 vehicle:mapAnchor = (9298.859810313426, -881.1154410100772, 0)
+            custom string vehicle:number = "24"
+            float xformOp:rotateX = 90
+            float xformOp:rotateZ = 18.257563
+            float3 xformOp:scale = (0.00043, 0.0005080441, 0.00058)
+            double3 xformOp:translate = (134.20278426502242, 318.2473102729971, 1.1326455171156944)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:rotateX", "xformOp:scale"]
+        }
+
+        def Xform "Truck_25" (
+            instanceable = true
+            prepend references = @../assets/truck_cad.usdc@</truck>
+        )
+        {
+            custom double2 vehicle:bodySize = (8.82590906272122, 1.449999981559814)
+            custom double2 vehicle:deckSize = (5.589999811490998, 1.449999981559814)
+            custom double3 vehicle:mapAnchor = (9298.859810313426, -881.1154410100772, 0)
+            custom string vehicle:number = "25"
+            float xformOp:rotateX = 90
+            float xformOp:rotateZ = 18.257563
+            float3 xformOp:scale = (0.00043, 0.0005080441, 0.00058)
+            double3 xformOp:translate = (134.20278426502242, 325.2473102729971, 1.1326455171156944)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:rotateX", "xformOp:scale"]
+        }
+
+        def Xform "Truck_26" (
+            instanceable = true
+            prepend references = @../assets/truck_cad.usdc@</truck>
+        )
+        {
+            custom double2 vehicle:bodySize = (8.82590906272122, 1.449999981559814)
+            custom double2 vehicle:deckSize = (5.589999811490998, 1.449999981559814)
+            custom double3 vehicle:mapAnchor = (9298.859810313426, -881.1154410100772, 0)
+            custom string vehicle:number = "26"
+            float xformOp:rotateX = 90
+            float xformOp:rotateZ = 18.257563
+            float3 xformOp:scale = (0.00043, 0.0005080441, 0.00058)
+            double3 xformOp:translate = (134.20278426502242, 332.2473102729971, 1.1326455171156944)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:rotateX", "xformOp:scale"]
+        }
+    }
+}
+

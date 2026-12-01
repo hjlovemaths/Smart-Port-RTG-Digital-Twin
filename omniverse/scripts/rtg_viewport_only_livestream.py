@@ -113,6 +113,27 @@ def _clear_viewport_selection() -> None:
         pass
 
 
+def _set_presentation_guides(settings, viewport, read_only: bool) -> None:
+    saved = getattr(builtins, "_rtg_stream_guides_before", {})
+    if read_only:
+        values = {"/app/transform/operation": "select"}
+        if viewport is not None:
+            for guide in ("boundingBox", "grid", "axis"):
+                values[f"/persistent/app/viewport/{viewport.id}/guide/{guide}/visible"] = False
+        for key, value in values.items():
+            if key not in saved:
+                saved[key] = settings.get(key)
+            settings.set(key, value)
+        builtins._rtg_stream_guides_before = saved
+    else:
+        for key, value in saved.items():
+            if value is None:
+                settings.destroy_item(key)
+            else:
+                settings.set(key, value)
+        saved.clear()
+
+
 def _set_viewport_read_only(enabled: bool = True) -> None:
     """Prevent editing while retaining camera navigation and click inspection."""
 
@@ -133,6 +154,14 @@ def _set_viewport_read_only(enabled: bool = True) -> None:
     settings.set("/exts/omni.kit.viewport.window/startup/cameraManipulator/enabled", True)
     settings.set("/exts/omni.kit.viewport.window/startup/selectionManipulator/enabled", True)
 
+    try:
+        from omni.kit.viewport.utility import get_active_viewport
+    except ImportError:
+        viewport = None
+    else:
+        viewport = get_active_viewport()
+    _set_presentation_guides(settings, viewport, read_only)
+
     # Keep picking enabled for device/container information, but hide Kit's
     # orange/yellow USD-selection contour in the streamed viewport.
     outline_key = "/app/viewport/outline/enabled"
@@ -150,9 +179,6 @@ def _set_viewport_read_only(enabled: bool = True) -> None:
         settings.set(outline_key, outline_visible)
         try:
             from omni.kit.actions.core import get_action_registry
-            from omni.kit.viewport.utility import get_active_viewport
-
-            viewport = get_active_viewport()
             if viewport is not None:
                 get_action_registry().execute_action(
                     "omni.kit.viewport.actions", "toggle_selection_hilight_visibility",

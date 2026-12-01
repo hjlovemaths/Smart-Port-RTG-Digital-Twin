@@ -93,7 +93,7 @@ def route(start,end,source=None,target=None,*,quay_cross=None):
         if distance(points[-1],p)>1e-6: points.append(p)
     if source and source['kind']=='yard':
         lower,_=BLOCKS[source['block']]
-        add(-3.75,lower-1.85); add(116.15,lower-1.85)
+        add(source['stop'][0],lower-1.85); add(116.15,lower-1.85)
     elif source and source['kind']=='quay':
         choices=quay_crossings(start,end,source,None)
         if not choices:raise ValueError('No legal quay exit in current travel direction')
@@ -104,7 +104,7 @@ def route(start,end,source=None,target=None,*,quay_cross=None):
         approach=upper+1.85
         collector=119.85 if approach>=points[-1][1] else 116.15
         add(collector,points[-1][1]); add(collector,approach)
-        add(-3.75,approach); add(end[0],end[1])
+        add(target['stop'][0],approach); add(end[0],end[1])
     elif target and target['kind']=='quay':
         choices=quay_crossings(points[-1],end,None,target)
         if not choices:raise ValueError('No suitable upstream quay crossing')
@@ -134,6 +134,33 @@ def rounded_path(points,radius=3.):
     result.append(points[-1]);return result
 
 
+def waterfront_route(vehicle, start, end, source, target, crossing=None):
+    """Join the collector from an angled bay and reverse the same approach on return."""
+    spur = vehicle['parking_exit']
+    collector = spur[-1]
+    north_x, south_x = collector[0], 116.15
+    z = collector[2]
+    if target:
+        entry_y = ((crossing if crossing is not None else quay_crossings(collector,end,None,target)[0])
+                   if target['kind']=='quay' else BLOCKS[target['block']][1]) + CROSS_LANE_OFFSET
+        feeder = []
+        if entry_y < collector[1]:
+            turn_y = next(y for y in QUAY_CROSSINGS if y > collector[1] + 5)
+            feeder = [[north_x,turn_y,z], [south_x,turn_y,z]]
+        departure = feeder[-1] if feeder else collector
+        road = route(departure,end,target=target,quay_cross=crossing)
+        return spur + feeder + road[1:], None
+    exit_y = ((crossing if crossing is not None else quay_crossings(start,collector,source,None)[0])
+              if source['kind']=='quay' else BLOCKS[source['block']][0]) - CROSS_LANE_OFFSET
+    if exit_y > collector[1] - 5:
+        turn_y = max(y for y in QUAY_CROSSINGS if y < collector[1] - 5)
+        road = route(start,[south_x,turn_y,z],source=source,quay_cross=crossing)
+        road += [[north_x,turn_y,z],collector]
+    else:
+        road = route(start,collector,source=source,quay_cross=crossing)
+    return road + list(reversed(spur[:-1])), len(road)
+
+
 def road_cells(path):
     """Reserve 5 m cells around each leg to leave room for the truck envelope."""
     cells=set()
@@ -149,7 +176,10 @@ def road_cells(path):
 
 def work_lane(location):
     if location is None:return None
-    if location['kind']=='yard':return 'yard:'+location['block']
+    if location['kind']=='yard':
+        yard_number=location.get('yard')
+        return f"yard:{yard_number:02d}:{location['block']}" if yard_number else 'yard:'+location['block']
+    if location['kind']=='quay' and 'lane' in location:return f"quay:{location['lane']}"
     if location['kind']=='gate_entry':return 'gate'
     if location['kind'] in ('quay','gate'):return location['kind']
     return None
@@ -166,6 +196,7 @@ class IECS:
         self.road_claims={};self.planned_roads={};self.work_lanes={}
         self.vehicles={}; self.orders={}; self.containers={}; self.reserved={}; self.equipment={}
         self.sequence=0
+        self.max_active_trucks=MAX_ACTIVE_TRUCKS
         self.transfer_adapter=None
         self.motion_guard=None
         self.quay_clearance=None
@@ -194,21 +225,27 @@ class IECS:
                         (json.dumps(self.snapshot(),ensure_ascii=False),))
         self.db.commit()
 
-    def submit(self,flow,request_id=None,*,container_id=None,vehicle_id=None):
+    def submit(self,flow,request_id=None,*,container_id=None,vehicle_id=None,source=None,target=None,size_ft=40):
         if flow not in FLOWS: raise ValueError('未知流程')
+        if vehicle_id and (flow in ('gate_in','gate_out') or vehicle_id not in self.vehicles
+                           or not vehicle_id.startswith('ITT-')):
+            raise ValueError('请为场内运输指定已登记的集卡')
         if request_id:
             existing=next((o for o in self.orders.values() if o.get('request_id')==request_id),None)
             if existing:return existing['id']
         self.sequence+=1; n=self.sequence
-        source=quay(n) if flow=='unload' else gate(n) if flow=='gate_in' else yard('2C',2+((n-1)%40)*2)
-        target=yard('3C',2+((n-1)%40)*2) if flow in ('unload','gate_in','transfer') else quay(n) if flow=='load' else gate(n,outbound=True)
+        if source is None:
+            source=quay(n) if flow=='unload' else gate(n) if flow=='gate_in' else yard('2C',2+((n-1)%40)*2)
+        if target is None:
+            target=yard('3C',2+((n-1)%40)*2) if flow in ('unload','gate_in','transfer') else quay(n) if flow=='load' else gate(n,outbound=True)
         if source['id'] in self.reserved or target['id'] in self.reserved:
             raise ValueError('源箱位或目标箱位已被预约')
         if any(c['location']==target['id'] for c in self.containers.values()):
             raise ValueError('目标箱位已占用')
         # Demonstration stock is explicit and isolated from production inventory.
         box=container_id or f'IECS-DEMO-{n:04d}'; oid=f'IECS-{n:05d}'
-        self.containers[box]={'id':box,'size_ft':40,'location':source['id'],
+        if box in self.containers:raise ValueError('箱号已在本轮仿真中')
+        self.containers[box]={'id':box,'size_ft':size_ft,'location':source['id'],
             'position':source['point'][:],'heading':0.,'owner':None,'version':0}
         self.orders[oid]={'id':oid,'request_id':request_id,'flow':flow,'name':FLOWS[flow],
             'status':'queued','vehicle':None,'container':box,'source':source,'target':target,
@@ -233,18 +270,23 @@ class IECS:
         elif action=='reset':
             for v in self.vehicles.values():
                 if v['id'].startswith('ITT'):
-                    v.update(position=v['home'][:],heading=-90.,status='idle',order=None,load=None)
+                    v.update(position=v['home'][:],heading=v.get('home_heading',-90.),status='idle',order=None,load=None)
             self.vehicles={k:v for k,v in self.vehicles.items() if k.startswith('ITT')}
             self.orders.clear();self.containers.clear();self.reserved.clear();self.equipment.clear()
             self.road_claims.clear();self.planned_roads.clear();self.work_lanes.clear()
             self.open_waits.clear()
             self.paused=False;self.time=0.;self.sequence=0
+            self.max_active_trucks=MAX_ACTIVE_TRUCKS
         else:raise ValueError('未知控制')
         self.event(action,value=value);self.checkpoint()
 
     def assign(self,o,started_at=None):
-        if sum(task['status']=='running' for task in self.orders.values())>=MAX_ACTIVE_TRUCKS:
+        if sum(task['status']=='running' for task in self.orders.values())>=self.max_active_trucks:
             o['wait_reason']='等待可用车辆名额';return
+        group=o.get('dispatch_group')
+        if group and any(task['status']=='running' and task.get('dispatch_group')==group
+                         for task in self.orders.values()):
+            o['wait_reason']='等待泊位交接通道放行';return
         if o['flow'] in ('gate_in','gate_out'):
             vid=f'EXT-{o["id"][-5:]}'
             home=list(GATE_ENTRY_STOP)
@@ -255,6 +297,8 @@ class IECS:
             idle=[v for v in self.vehicles.values() if v['status']=='idle' and v['id'].startswith('ITT')]
             if o.get('requested_vehicle'):
                 idle=[v for v in idle if v['id']==o['requested_vehicle']]
+            else:
+                idle=[v for v in idle if not v.get('parking_exit')]
             if not idle:o['wait_reason']='等待空闲集卡';return
             v=min(idle,key=lambda v:(distance(v['position'],o['source']['stop']),v['id']))
             v['status']='working'
@@ -285,7 +329,8 @@ class IECS:
         required={lane} if lane else set()
         # Reserve both work lanes before sending an order that could otherwise
         # hold its source lane while another truck waits to leave the target.
-        if o['step']==0 and o['flow'] in ('unload','transfer') and not o.get('requested_vehicle'):
+        if o['step']==0 and o['flow'] in ('unload','transfer') and (
+                not o.get('requested_vehicle') or v.get('parking_exit')):
             required.add(work_lane(o['target']))
         if target and target['kind']=='gate_entry' and o['flow']=='gate_out':
             required.add(work_lane(o['source']))
@@ -293,19 +338,25 @@ class IECS:
             if self.work_lanes.get(needed) not in (None,oid):
                 o['wait_reason']='等待作业车道 '+needed;return False
         if not o['path']:
+            def plan_path(crossing=None):
+                if v.get('parking_exit') and o['step'] in (0,4):
+                    return waterfront_route(v,v['position'],end,source,target,crossing)
+                return route(v['position'],end,source,target,quay_cross=crossing),None
+
             if self.quay_clearance and any(loc and loc['kind']=='quay' for loc in (source,target)):
                 obstacle=None
                 for crossing in quay_crossings(v['position'],end,source,target):
-                    path=route(v['position'],end,source,target,quay_cross=crossing)
+                    path,reverse_from=plan_path(crossing)
                     obstacle=self.quay_clearance(path,self.containers[v['load']] if v['load'] else None)
                     if not obstacle:
                         o['path']=path
+                        o['reverse_from']=reverse_from
                         break
                 if not o['path']:
                     o['wait_reason']='岸桥通道受阻，等待可用引桥'+(f'（{obstacle}）' if obstacle else '')
                     return False
             else:
-                o['path']=route(v['position'],end,source,target)
+                o['path'],o['reverse_from']=plan_path()
             o['path_index']=1
             self.planned_roads[oid]=road_cells(o['path'])
         if oid not in self.road_claims:
@@ -315,21 +366,25 @@ class IECS:
             self.road_claims[oid]=cells
             self.work_lanes.update((needed,oid) for needed in required)
         o['wait_reason']=''
-        remaining=dt*8
-        while remaining>0 and o['path_index']<len(o['path']):
+        remaining_time=dt
+        while remaining_time>0 and o['path_index']<len(o['path']):
             dest=o['path'][o['path_index']];length=distance(v['position'],dest)
             if length<1e-8:o['path_index']+=1;continue
             delta=[dest[i]-v['position'][i] for i in range(3)]
+            reversing=o.get('reverse_from') is not None and o['path_index']>=o['reverse_from']
+            speed=2. if reversing else 8.
+            remaining=remaining_time*speed
             amount=min(remaining,length,.25) if self.motion_guard else min(remaining,length)
             proposed=[v['position'][i]+delta[i]*amount/length for i in range(3)]
             heading=math.degrees(math.atan2(delta[0],-delta[1]))
+            if reversing:heading=(heading+360)%360-180
             conflict=self.motion_guard(v,proposed,heading) if self.motion_guard else None
             if conflict:
                 o['wait_reason']='Collision wait: '+str(conflict)
                 break
             v['position']=proposed
             v['heading']=heading
-            remaining-=amount
+            remaining_time-=amount/speed
             if amount>=length-1e-8:o['path_index']+=1
         if v['load']:
             c=self.containers[v['load']];c['position']=truck_load_point(v,c);c['heading']=v['heading']
@@ -337,12 +392,12 @@ class IECS:
             self.road_claims.pop(oid,None);self.planned_roads.pop(oid,None)
             if o['flow']=='gate_out' and o['step']<4:required.add('gate')
             self.work_lanes={name:owner for name,owner in self.work_lanes.items() if owner!=oid or name in required}
-            o['path']=[];return True
+            o['path']=[];o.pop('reverse_from',None);return True
         return False
 
     def _transfer(self,o,v,pick,dt):
         location=o['source'] if pick else o['target']
-        eq='STS_01' if location['kind']=='quay' else 'RTG'
+        eq=location.get('equipment') or ('STS_01' if location['kind']=='quay' else 'RTG')
         if self.equipment.get(eq) not in (None,o['id']):
             o['wait_reason']='等待 '+eq;return False
         self.equipment[eq]=o['id'];o['wait_reason']='';c=self.containers[o['container']]
@@ -434,7 +489,7 @@ class IECS:
                     if o['flow']=='gate_out':
                         v['load']=None
                         self.containers[o['container']].update(owner=None,version=2)
-                    if v['id'].startswith('ITT'):v['heading']=-90.
+                    if v['id'].startswith('ITT'):v['heading']=v.get('home_heading',-90.)
                     self.reserved.pop(o['source']['id'],None);self.reserved.pop(o['target']['id'],None)
                     if o['target']['kind']=='gate':self.containers[o['container']]['location']='EXIT/'+o['container']
                     self.work_lanes={name:owner for name,owner in self.work_lanes.items() if owner!=o['id']}
@@ -466,7 +521,7 @@ class IECS:
     def snapshot(self):
         return copy.deepcopy({'name':'IECS','simulation_time':self.time,'paused':self.paused,
             'speed':self.speed,'road_owner':self.road_owner,'road_owners':list(self.road_claims),
-            'work_lanes':self.work_lanes,'max_active_trucks':MAX_ACTIVE_TRUCKS,'vehicles':list(self.vehicles.values()),
+            'work_lanes':self.work_lanes,'max_active_trucks':self.max_active_trucks,'vehicles':list(self.vehicles.values()),
             'orders':list(self.orders.values()),'containers':list(self.containers.values()),
             'reservations':self.reserved,'equipment':self.equipment,'events':list(self.events),
             'mode':'kinematic_demo','traffic_policy':'route_conflict_reservation'})

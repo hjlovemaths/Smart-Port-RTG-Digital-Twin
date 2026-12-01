@@ -36,13 +36,15 @@ class ComposedVesselTests(unittest.TestCase):
         cls.Usd,cls.UsdGeom=Usd,UsdGeom
         cls.stage=Usd.Stage.Open(str(ROOT/'omniverse/scenes/smart_port.usda'))
 
-    def test_only_first_three_small_ships_are_replaced(self):
+    def test_three_full_vessels_replace_the_older_berth_models(self):
+        from build_port_expansion import REPLACED_FEEDERS
+
         self.assertTrue(self.stage.GetPrimAtPath(layout.SHIP).IsActive())
-        for path in layout.REPLACED:
+        for suffix in ('_BERTH_02', '_BERTH_03'):
+            self.assertTrue(self.stage.GetPrimAtPath(layout.SHIP + suffix).IsActive())
+        for path in (*layout.REPLACED, *REPLACED_FEEDERS):
             self.assertFalse(self.stage.GetPrimAtPath(path).IsActive(),path)
-        for name in ('SMART_PORT_LOCAL_SHIP_4c40_shoreline_west_IMPORTED',
-                     'SMART_PORT_REMOTE_CARGO_SHIP_01','SMART_PORT_REMOTE_CARGO_SHIP_02'):
-            self.assertTrue(self.stage.GetPrimAtPath('/World/PortAndRTG/'+name).IsActive())
+        self.assertTrue(self.stage.GetPrimAtPath('/World/PortAndRTG/SMART_PORT_REMOTE_CARGO_SHIP_02').IsActive())
 
     def test_hull_matches_reference_aspect_and_keeps_the_quay_edge(self):
         cache=self.UsdGeom.BBoxCache(self.Usd.TimeCode.Default(),['default','render'])
@@ -101,13 +103,14 @@ class ComposedVesselTests(unittest.TestCase):
 
     def test_compact_hatches_and_bridge_align_with_reserved_bays(self):
         cache=self.UsdGeom.BBoxCache(self.Usd.TimeCode.Default(),['default','render'])
+        offset=self.stage.GetPrimAtPath(layout.SHIP).GetAttribute('xformOp:translate').Get()[1]
         for first in range(1,60,4):
             p=self.stage.GetPrimAtPath(layout.SHIP+f'/Hatches/Hatch_{first:02d}_{first+2:02d}/Cover1')
             box=cache.ComputeWorldBound(p).ComputeAlignedBox()
-            self.assertAlmostEqual(box.GetMidpoint()[1],(layout.structure_bay_y(first)+layout.structure_bay_y(first+2))/2,places=5)
+            self.assertAlmostEqual(box.GetMidpoint()[1],offset+(layout.structure_bay_y(first)+layout.structure_bay_y(first+2))/2,places=5)
             self.assertAlmostEqual(box.GetSize()[1],12.5*2.675/6.3,places=5)
         stern=cache.ComputeWorldBound(self.stage.GetPrimAtPath(layout.SHIP+'/Hatches/Stern62Cover')).ComputeAlignedBox()
-        self.assertAlmostEqual(stern.GetMidpoint()[1],layout.structure_bay_y(62))
+        self.assertAlmostEqual(stern.GetMidpoint()[1],offset+layout.structure_bay_y(62))
         self.assertGreaterEqual(stern.GetSize()[1],5.272)
         self.assertTrue(self.stage.GetPrimAtPath(layout.SHIP+'/Deck/AfterCargoDeck'))
 
@@ -115,6 +118,7 @@ class ComposedVesselTests(unittest.TestCase):
         baseline=self.Usd.Stage.Open(str(ROOT/'omniverse/scenes/smart_port.usda'))
         baseline.MuteLayer(layout.STRUCTURE_LAYER.as_posix())
         cache=self.UsdGeom.BBoxCache(self.Usd.TimeCode.Default(),['default','render'])
+        offset=self.stage.GetPrimAtPath(layout.SHIP).GetAttribute('xformOp:translate').Get()[1]
         hull=cache.ComputeWorldBound(self.stage.GetPrimAtPath(layout.SHIP+'/Hull')).ComputeAlignedBox()
         previous=None
         for name,bay in layout.STRUCTURE_STS_BAYS.items():
@@ -122,7 +126,7 @@ class ComposedVesselTests(unittest.TestCase):
             old=baseline.GetPrimAtPath(p.GetPath())
             a=p.GetAttribute('xformOp:translate').Get();b=old.GetAttribute('xformOp:translate').Get()
             self.assertEqual((a[0],a[2]),(b[0],b[2]))
-            self.assertAlmostEqual(a[1],layout.structure_bay_y(bay))
+            self.assertAlmostEqual(a[1],offset+layout.structure_bay_y(bay))
             self.assertAlmostEqual(p.GetAttribute('sts:homeY').Get(),a[1])
             self.assertGreater(a[1],hull.GetMin()[1]);self.assertLess(a[1],hull.GetMax()[1])
             box=cache.ComputeWorldBound(p).ComputeAlignedBox()
@@ -189,6 +193,8 @@ class ComposedVesselTests(unittest.TestCase):
         from sts_double20_roundtrip_task import Double20RoundTripTask
         for crane,task_type in (('STS_01',UnloadTask),('STS_03',Double20RoundTripTask)):
             s=self.Usd.Stage.Open(str(ROOT/'omniverse/scenes/smart_port.usda'))
+            # The hard-coded legacy demos use the pre-6.6 crane and berth poses.
+            s.MuteLayer((layout.STRUCTURE_LAYER.parent/'third_berth.usdc').as_posix())
             s.MuteLayer(layout.STRUCTURE_LAYER.as_posix())
             controller=STSController(s,crane)
             try:

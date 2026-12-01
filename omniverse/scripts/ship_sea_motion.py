@@ -72,7 +72,7 @@ class SeaMotion:
                     self.water_world=[self.water_matrix.Transform(Gf.Vec3d(p)) for p in self.mesh.GetPointsAttr().Get()]
                 sea_z=self.water_world[0][2] if self.water_world else -4.9478
                 from large_vessel_layout import SHIP as large_ship
-                for path in (large_ship, *SHIPS):
+                for path in (large_ship, large_ship + '_BERTH_02', large_ship + '_BERTH_03', *SHIPS):
                     prim=stage.GetPrimAtPath(path)
                     if not prim or not prim.IsActive():
                         continue

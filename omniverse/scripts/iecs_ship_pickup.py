@@ -1,4 +1,4 @@
-"""Real ship-box pickup by the existing STS_01 axes and spreader."""
+"""Ship-box pickup by the selected quay crane and spreader."""
 import builtins
 from pxr import Gf,Usd,UsdGeom
 from sts_control import STSController
@@ -6,12 +6,13 @@ from sts_unload_task import UnloadTask,SHIP,BOX,bounds,translate
 
 
 class ShipPickup(UnloadTask):
-    def __init__(self,stage,layer,box_path=BOX,defer_pick=False,size_ft=40,defer_sts=False):
+    def __init__(self,stage,layer,box_path=BOX,defer_pick=False,size_ft=40,defer_sts=False,*,animate_source=True):
         self.stage=stage;self.layer=layer;self.box_path=box_path
         self.c=None;self.owns_controller=not defer_sts;self.size_ft=size_ft
         self.closed=False;self.phase='Ready';self.held_sea=None
         self.attached=False;self.finished=False;self.configured=False
         self.allow_place=None
+        self.animate_source=animate_source
         box=bounds(stage,box_path)
         self.source=box.GetMidpoint();self.height=box.GetSize()[2]
         # heading is absolute (long side along Y at zero), not an extra
@@ -24,13 +25,14 @@ class ShipPickup(UnloadTask):
             sea=getattr(builtins,'_smart_port_sea_motion',None)
             if sea and not sea.closed and sea.stage==stage:
                 sea.hold(SHIP);self.held_sea=sea
-        with Usd.EditContext(stage,layer):
-            stage.OverridePrim(SHIP).SetInstanceable(False)
-            xf=UsdGeom.Xformable(stage.GetPrimAtPath(box_path))
-            self.box_op=xf.AddTransformOp(UsdGeom.XformOp.PrecisionDouble,'iecsShipPickup')
-            xf.SetXformOpOrder([self.box_op]+[op for op in xf.GetOrderedXformOps() if op!=self.box_op])
-            self.box_op.Set(Gf.Matrix4d(1))
-            self.parent_inv=UsdGeom.XformCache().GetLocalToWorldTransform(stage.GetPrimAtPath(box_path).GetParent()).GetInverse()
+        if animate_source:
+            with Usd.EditContext(stage,layer):
+                stage.OverridePrim(SHIP).SetInstanceable(False)
+                xf=UsdGeom.Xformable(stage.GetPrimAtPath(box_path))
+                self.box_op=xf.AddTransformOp(UsdGeom.XformOp.PrecisionDouble,'iecsShipPickup')
+                xf.SetXformOpOrder([self.box_op]+[op for op in xf.GetOrderedXformOps() if op!=self.box_op])
+                self.box_op.Set(Gf.Matrix4d(1))
+                self.parent_inv=UsdGeom.XformCache().GetLocalToWorldTransform(stage.GetPrimAtPath(box_path).GetParent()).GetInverse()
         if self.c:self.c.hold()
 
     def bind_sts(self,controller,prepare_pick=False):
@@ -48,6 +50,16 @@ class ShipPickup(UnloadTask):
         self.phase='Raise clear';self.c.command(hoist=self.pick_high['hoist'])
         self.configured=True
 
+    def contact(self):
+        if hasattr(self.c, 'cargo_contact'):
+            return self.c.cargo_contact()
+        return super().contact()
+
+    def pose(self, point):
+        if hasattr(self.c, 'cargo_pose'):
+            return self.c.cargo_pose(point)
+        return super().pose(point)
+
     def configure_loading(self,truck_center,ship_center):
         self.loading=True
         self.pick=Gf.Vec3d(truck_center[0],truck_center[1],.685+self.height)
@@ -60,6 +72,7 @@ class ShipPickup(UnloadTask):
         self.configured=True
 
     def set_box_world(self,center,heading=0.):
+        if not self.animate_source:return
         # All motion opinions must be authored in the same stronger session layer.
         with Usd.EditContext(self.stage,self.layer):
             super().set_box_world(center,heading-self.source_heading)
@@ -75,7 +88,13 @@ class ShipPickup(UnloadTask):
             if self.phase=='Raise clear':self.go('Align with loaded truck' if getattr(self,'loading',False) else 'Align with ship box',self.pick_high)
             elif self.phase in ('Align with ship box','Align with loaded truck'):self.go('Lower to box',self.pick_pose)
             elif self.phase=='Lower to box':
-                self.attached=True;self.move_box();self.go('Locked - lift box',self.pick_high)
+                self.attached=True;self.move_box()
+                if set_lock:=getattr(self.c,'set_spreader_lock',None):
+                    set_lock(True)
+                    self.phase='Raising corner guides'
+                else:self.go('Locked - lift box',self.pick_high)
+            elif self.phase=='Raising corner guides':
+                if not self.c.guides_moving:self.go('Locked - lift box',self.pick_high)
             elif self.phase=='Locked - lift box':self.go('Transfer to ship' if getattr(self,'loading',False) else 'Transfer to truck',self.place_high)
             elif self.phase in ('Transfer to truck','Transfer to ship'):
                 if self.allow_place is not None and not self.allow_place():
@@ -86,7 +105,13 @@ class ShipPickup(UnloadTask):
                 if not self.allow_place():return False
                 self.go('Lower onto trailer',self.place_pose)
             elif self.phase in ('Lower onto trailer','Lower onto ship'):
-                self.move_box();self.attached=False;self.go('Unlocked - raise spreader',self.place_high)
+                self.move_box();self.attached=False
+                if set_lock:=getattr(self.c,'set_spreader_lock',None):
+                    set_lock(False)
+                    self.phase='Lowering corner guides'
+                else:self.go('Unlocked - raise spreader',self.place_high)
+            elif self.phase=='Lowering corner guides':
+                if not self.c.guides_moving:self.go('Unlocked - raise spreader',self.place_high)
             elif self.phase=='Unlocked - raise spreader':self.finished=True;return True
         return self.finished
 

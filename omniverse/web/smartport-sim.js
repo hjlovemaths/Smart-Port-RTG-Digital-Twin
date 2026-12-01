@@ -2,7 +2,7 @@ import {pointcloudPreview} from './smartport-pointcloud-preview.js?v=2';
 
 if (location.pathname === '/sim') {
   const axes = {gantry_m: '大车', trolley_m: '小车', hoist_m: '吊具'};
-  const devices = {rtg: '主 RTG', sts01: 'STS_01'};
+  const devices = {rtg: '主 RTG', sts01: 'STS_01', sts08: 'STS_08'};
   const labels = {running: '运行中', completed: '动作结束', cancelled: '已停止', failed: '运行失败'};
   const metres = value => Number.isFinite(value) ? `${value.toFixed(3)} m` : '—';
   const panel = document.createElement('aside');
@@ -13,12 +13,21 @@ if (location.pathname === '/sim') {
     <div class="sim-toolbar sim-devices" role="group" aria-label="调试设备">
       <button type="button" data-equipment="rtg" aria-pressed="true">主 RTG</button>
       <button type="button" data-equipment="sts01" aria-pressed="false">STS_01</button>
+      <button type="button" data-equipment="sts08" aria-pressed="false">STS_08</button>
     </div>
     <p class="sim-toolbar">
       <button type="button" data-action="focus">聚焦主 RTG</button>
       <button type="button" data-action="stop" disabled>停止调试动作</button>
     </p>
     <p class="sim-notice" role="status"></p>
+    <section aria-labelledby="sim-guide-title" hidden>
+      <div class="sim-axis-header"><h2 id="sim-guide-title">四角导板</h2><output class="sim-guide-angle"></output></div>
+      <div class="sim-toolbar">
+        <button type="button" data-action="view_spreader_guides">查看吊具</button>
+        <button type="button" data-action="lock_spreader" disabled>闭锁</button>
+        <button type="button" data-action="unlock_spreader" disabled>开锁</button>
+      </div>
+    </section>
     <section aria-labelledby="sim-pointcloud-title">
       <h2 id="sim-pointcloud-title">点云采集</h2>
       <div class="sim-toolbar sim-capture-controls">
@@ -72,6 +81,11 @@ if (location.pathname === '/sim') {
   const progress = panel.querySelector('progress');
   const stop = panel.querySelector('[data-action="stop"]');
   const focus = panel.querySelector('[data-action="focus"]');
+  const guideSection = panel.querySelector('[aria-labelledby="sim-guide-title"]');
+  const guideAngle = guideSection.querySelector('output');
+  const lockSpreader = guideSection.querySelector('[data-action="lock_spreader"]');
+  const unlockSpreader = guideSection.querySelector('[data-action="unlock_spreader"]');
+  const pointcloudSection = panel.querySelector('[aria-labelledby="sim-pointcloud-title"]');
   const scan = panel.querySelector('[data-action="capture_pointcloud"]');
   const scanView = panel.querySelector('[data-action="scan_view"]');
   const scanRange = panel.querySelector('#sim-scan-range');
@@ -83,6 +97,8 @@ if (location.pathname === '/sim') {
   const preview = pointcloudPreview(panel.querySelector('.sim-pointcloud-preview'));
   const deviceButtons = [...panel.querySelectorAll('[data-equipment]')];
   const mountNames = {
+    trolley_front_left: '小车平台前左角', trolley_rear_left: '小车平台后左角',
+    trolley_front_right: '小车平台前右角', trolley_rear_right: '小车平台后右角',
     yard: '箱区俯扫', perimeter: '周边斜扫',
     yard_column: '箱区侧内扫', lane_column: '车道侧内扫',
     yard_column_cross: '箱区侧交叉扫', lane_column_cross: '车道侧交叉扫',
@@ -117,11 +133,22 @@ if (location.pathname === '/sim') {
     }
     focus.textContent = `聚焦 ${devices[equipment]}`;
     focus.disabled = !state || sending;
+    guideSection.hidden = equipment !== 'sts08';
+    const guides = state?.guide_flaps;
+    if (guides) {
+      const {angle_deg: angle, target_deg: target, moving, iecs_owned: iecsOwned} = guides;
+      const pose = moving ? (target > angle ? '上翻中' : '下放中') :
+        angle === 90 ? '已上翻' : angle === 0 ? '已下放' : '已停止';
+      guideAngle.textContent = `${pose} · ${Math.round(angle)}°`;
+    }
+    lockSpreader.disabled = blocked || !guides || guides.iecs_owned || guides.angle_deg === 90;
+    unlockSpreader.disabled = blocked || !guides || guides.iecs_owned || guides.angle_deg === 0;
+    pointcloudSection.hidden = false;
     scan.disabled = blocked || !capture || capture.busy;
     scanRange.disabled = scan.disabled;
-    scanView.textContent = equipment === 'sts01' ? '查看船箱区' : '查看箱区';
+    scanView.textContent = equipment === 'rtg' ? '查看箱区' : '查看船箱区';
     scanView.disabled = !state || sending;
-    stop.disabled = sending || operation?.status !== 'running';
+    stop.disabled = sending || (operation?.status !== 'running' && !(equipment === 'sts08' && state?.busy));
     if (capture) {
       const statuses = {idle: '等待采集', running: '正在采集并导出点云…', completed: '采集完成', failed: '采集失败', cancelled: '采集已取消'};
       const text = statuses[capture.status] + (capture.error ? ' · ' + capture.error : '');
@@ -134,7 +161,14 @@ if (location.pathname === '/sim') {
         mountSummary.textContent = `共 ${capture.mounts.length} 路 · ${groups.join(' · ')}`;
         for (const mount of capture.mounts) {
           const item = document.createElement('li');
-          item.textContent = `${mountNames[mount.id]} · ${mountFrames[mount.group]}坐标 (${mount.offset_m.join(', ')}) m · 偏航 ${mount.yaw_deg}° · 下倾 ${mount.pitch_down_deg}°`;
+          item.textContent = mount.offset_m
+            ? `${mountNames[mount.id]} · ${mountFrames[mount.group]}坐标 (${mount.offset_m.join(', ')}) m · 偏航 ${mount.yaw_deg}° · 下倾 ${mount.pitch_down_deg}°`
+            : (mount.model || mount.id);
+          if (mount.roi_equivalent_lines) item.textContent += ` · ${mount.model}（ROI 等效 ${mount.roi_equivalent_lines} 线）`;
+          if (mount.horizontal_fov_deg && mount.vertical_fov_deg) {
+            const angles = limits => limits.map(angle => `${angle > 0 ? '+' : ''}${angle}°`).join(' 至 ');
+            item.textContent += ` · 沿小车横移轴 ${angles(mount.horizontal_fov_deg)} · 沿大车行走轴 ${angles(mount.vertical_fov_deg)}`;
+          }
           const count = document.createElement('span');
           mountReturns.set(mount.id, count);
           item.append(count);
@@ -157,7 +191,8 @@ if (location.pathname === '/sim') {
           const coverage = result.mode === 'ship'
             ? `船上箱区 ${counts.containers.toLocaleString('zh-CN')} · 甲板与船体 ${counts.surroundings.toLocaleString('zh-CN')}\n箱顶回波 ${result.ship_faces.top} · 箱侧回波 ${result.ship_faces.side}`
             : `RTG ${counts.rtg.toLocaleString('zh-CN')} · 箱体 ${counts.containers.toLocaleString('zh-CN')} · 周边 ${counts.surroundings.toLocaleString('zh-CN')}\n箱端面回波 +Y ${ends.positive_y} / −Y ${ends.negative_y}`;
-          scanResult.textContent = `${result.point_count.toLocaleString('zh-CN')} 点 · ${result.range_m} m · 世界坐标（米）\n${coverage}`;
+          const bay = result.bay_id ? `${result.bay_id} 贝 · ${result.horizontal_fov_deg}° × ${result.vertical_fov_deg}° · ` : '';
+          scanResult.textContent = `${bay}${result.point_count.toLocaleString('zh-CN')} 点 · ${result.range_m} m · 世界坐标（米）\n${coverage}`;
           for (const [extension, url] of Object.entries(result.files)) {
             const link = document.createElement('a');
             link.href = url;
@@ -171,14 +206,15 @@ if (location.pathname === '/sim') {
     }
     for (const row of rows) {
       const axis = row.dataset.axis;
+      row.hidden = false;
       const position = state?.positions_m[axis];
       const limits = state?.limits[axis];
       row.querySelector('output').textContent = metres(position);
-      const limitLabel = equipment === 'sts01' ? '限位' : '软限位';
+      const limitLabel = equipment === 'rtg' ? '软限位' : '限位';
       row.querySelector('.sim-limits').textContent = limits ? `${limitLabel} ${metres(limits[0])} ～ ${metres(limits[1])}` : `${limitLabel} —`;
       const input = row.querySelector('input');
-      input.disabled = blocked;
-      row.querySelector('[data-action="move"]').disabled = blocked;
+      input.disabled = blocked || !limits;
+      row.querySelector('[data-action="move"]').disabled = input.disabled;
       if (limits) [input.min, input.max] = limits;
       for (const button of row.querySelectorAll('[data-action="jog"]')) {
         const target = position + Number(button.dataset.direction) * 0.5;

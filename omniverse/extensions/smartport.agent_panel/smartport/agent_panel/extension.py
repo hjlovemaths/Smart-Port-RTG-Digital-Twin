@@ -43,6 +43,7 @@ For requests to list or rank the longest tasks, open a generated analysis table 
 Name the source and actual Beijing-time shift dates from the analysis result. For an efficiency comparison across mixed task types, explain the mix or compare the same task type. Report the valid sample count, distinguish unavailable values from zero seconds, and avoid attributing causes from durations alone. Use the recorded task row as the unit. If the requested dates fall outside the replay, state which dates are available.
 For a specific IECS order (e.g. 聚焦第4条任务), use set_viewport_view target=iecs_order with order_index=4 or the exact order_id. This tracks the selected order. Use the returned order_id, focus_label and vehicle_visible in your answer. Do not substitute the current task or source bay for a requested IECS order.
 For IECS 单票复盘, historical handoffs or wait reasons and duration, use get_iecs_order_review. If the user gives a list row instead of an ID, first resolve it from get_current_tasks. In the administrative view summarize results in chat. Only claim causes supported by recorded events and identify scheduler seconds as simulated time.
+For a whole-port IECS simulation, use control_iecs(action=start) if it is stopped, then action=port_batch to queue the eight demonstration orders. For one simulated order with a specified yard or STS, use action=submit, port=true and the requested source_yard, target_yard, crane, lane or size_ft. If the user names a numbered truck, pass truck_number on this submit for unload, load or transfer. Trucks 21–26 use this whole-port workflow even when the user does not say 全港. Orders queue before completing. Use status to check progress.
 STS hoist values increase UPWARD. Read the selected crane's positions.hoist and limits.hoist from get_equipment_status. The lower limit (e.g. 0.30) is the LOWEST position, so it can still rise. Translate 抬升/上升/升高 to hoist_direction=raise, and 下降/下放/降低 to hoist_direction=lower. “抬升到10米” means hoist_m=10, direction=raise. “下降到5米” means hoist_m=5, direction=lower. “下降5米” means hoist_distance_m=5, direction=lower. Keep the user's direction: if the absolute target is on the other side of the actual coordinate, explain the mismatch instead of silently reversing the direction. If only “抬升” or “下降” is given, report the current coordinate and ask for the target or travel distance if that direction has available travel. In follow-ups use the crane from the ongoing request.
 For a complete ship deck -> STS -> truck from parking -> yard RTG stacking DEMONSTRATION, use preview_ship_to_yard_transfer then start_ship_to_yard_transfer with the returned plan_id after approval. Read control_ship_to_yard_transfer status once after starting, then report started/current phase if still running; the task continues asynchronously. Do not busy-poll within the tool-round limit or claim completion before status=completed. Interpret port-side first row as outermost even row when facing the bow; use source_side=port,row_from_side=1, and TOP tier selection is automatic. Describe it as a structural-slot visual demo, not real cargo dispatch. Do not substitute the old fixed-box unload demo or stop at moving the STS alone. Compact source models should not require normalization.
 For twin-20 ship unloading, use preview_ship_to_yard_transfer(double20=true). The user must specify BOTH destination bays and rows; ask for missing destinations, never choose them. source_bay denotes the first odd bay; the second is the next odd bay, with the same row and top elevation. STS lifts both together onto one truck; RTG uses its 20ft spreader to pick and place them ONE AT A TIME into the two user-specified supported stacks. This is reversible visual motion, not inventory/PLC dispatch. Cinema follows each individual RTG pickup and landing. Do not invoke the obsolete fixed STS_03 round-trip demo.
@@ -278,21 +279,39 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         self._render_chat()
         self._set_status("Chat cleared")
 
-    def _send_message(self) -> None:
+    def _send_message(self) -> bool:
         if self._busy:
             self._set_status("Please wait for the current response")
-            return
-        if self._input_field is None:
-            return
-        prompt = self._input_field.model.get_value_as_string().strip()
+            return False
+        prompt = self._input_model.get_value_as_string().strip()
         if not prompt:
-            return
+            return False
+        yard_bay = agent_api.yard_scan_bay(prompt)
+        if yard_bay is not None:
+            self._input_model.set_value("")
+            self._append_chat("You", prompt)
+            if not yard_bay:
+                self._append_chat("Agent", "请指定贝位，例如：用 RTG 去 3C/002 演示堆场集装箱扫描。")
+            else:
+                try:
+                    self._start_yard_scan(yard_bay)
+                except Exception as exc:
+                    self._append_chat("Agent Error", str(exc))
+            return True
+        if ship_crane := agent_api.ship_scan_crane(prompt):
+            self._input_model.set_value("")
+            self._append_chat("You", prompt)
+            try:
+                self._start_ship_scan(ship_crane)
+            except Exception as exc:
+                self._append_chat("Agent Error", str(exc))
+            return True
         endpoint = self._endpoint_model.get_value_as_string().strip()
         model = self._model_model.get_value_as_string().strip()
         api_key = self._key_model.get_value_as_string().strip()
         if not api_key and not agent_api.is_loopback_endpoint(endpoint):
             self._set_status("Enter an API key or set DEEPSEEK_API_KEY before starting Kit")
-            return
+            return False
         try:
             agent_api.validate_endpoint(endpoint)
             agent_api.build_request_payload(
@@ -301,14 +320,14 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
             )
         except Exception as exc:
             self._set_status(f"Configuration error: {exc}")
-            return
+            return False
 
         self._settings.set(f"{_SETTING_ROOT}/endpoint", endpoint)
         self._settings.set(f"{_SETTING_ROOT}/model", model)
         self._history.append({"role": "user", "content": prompt})
         self._chat_lines.append(("You", prompt))
         self._render_chat()
-        self._input_field.model.set_value("")
+        self._input_model.set_value("")
         self._busy = True
         self._set_status("Connecting to Agent API...")
         history = list(self._history)
@@ -332,6 +351,37 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
             daemon=True,
         )
         worker.start()
+        return True
+
+    def _start_ship_scan(self, crane: str) -> None:
+        from .scene_runtime import SceneRuntime
+        from .sim_workbench import start_ship_scan
+
+        stage = omni.usd.get_context().get_stage()
+        if stage is None:
+            raise ValueError("港区场景尚未打开。")
+        if self._runtime is None:
+            self._runtime = SceneRuntime(self._project_root, self._ui_events.put)
+        self._runtime.bind(stage)
+        start_ship_scan(self._runtime, crane)
+        self._append_chat("Agent", f"正在启动 {crane} 船型扫描演示。")
+
+    def _start_yard_scan(self, bay_id) -> None:
+        from .scene_runtime import SceneRuntime
+        from .yard_scan_demo import run
+        from yard_coordinate_mapping import bay_id_position_m
+
+        bay_id_position_m(bay_id)
+        stage = omni.usd.get_context().get_stage()
+        if stage is None:
+            raise ValueError("港区场景尚未打开。")
+        if self._runtime is None:
+            self._runtime = SceneRuntime(self._project_root, self._ui_events.put)
+        self._runtime.bind(stage)
+        job = self._runtime.job("yard_scan", run(self._runtime, stage, bay_id))
+        self._runtime.yard_scan_id = job["operation_id"]
+        self._runtime.operations[job["operation_id"]]["bay_id"] = bay_id
+        self._append_chat("Agent", f"正在启动主 RTG 对 {bay_id} 的堆场集装箱扫描。")
 
     def _run_agent_turn(
         self,
@@ -662,6 +712,30 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         kind = event.get("kind")
         if kind == "status":
             self._set_status(str(event.get("text", "")))
+        elif kind == "tool_result" and event.get("name") == "yard_scan":
+            operation = event["result"]
+            if operation["operation_id"] != getattr(self._runtime, "yard_scan_id", None):
+                return
+            if operation["status"] == "completed":
+                self._append_chat("Agent", f"{operation['bay_id']} 扫描完成，贝扫高度图已更新。")
+            elif operation["status"] == "failed":
+                self._append_chat("Agent Error", f"堆场扫描失败：{operation['error']}")
+            elif operation["status"] == "cancelled":
+                self._append_chat("Agent", "堆场扫描已取消。")
+        elif kind == "tool_result" and event.get("name") == "ship_scan":
+            operation = event["result"]
+            if operation["operation_id"] != getattr(self._runtime, "ship_scan_id", None):
+                return
+            crane = operation.get("crane_id", "STS_01")
+            if operation["status"] == "completed":
+                count = operation["result"]["point_count"]
+                travel = operation["result"]["travel_m"]
+                bay = f" {operation['bay_id']} 贝" if operation.get("bay_id") else ""
+                self._append_chat("Agent", f"{crane}{bay}船型扫描完成，小车移动 {travel:.1f} 米，共采集 {count:,} 个仿真点。")
+            elif operation["status"] == "failed":
+                self._append_chat("Agent Error", f"{crane} 船型扫描失败：{operation['error']}")
+            elif operation["status"] == "cancelled":
+                self._append_chat("Agent", f"{crane} 船型扫描已取消。")
         elif kind in ("tool_start", "tool_result"):
             # Keep tool details in the model history, out of the conversation UI.
             return

@@ -101,7 +101,17 @@ class Runtime:
         self.ship_box=next(iter(self.ship_slots),None)
         self.ship_home=list(bounds(stage,self.ship_box).GetMidpoint()) if self.ship_box else None
         self.visual_rtg=None;self.shared_sts=None;self.held_sea=None
+        self.port_rtgs={};self.port_sts={};self.port_active=False
+        self.port_held_ships=set()
+        self.port_available=bool(stage.GetPrimAtPath('/World/PortDemoYards/Yard_08') and
+                                 stage.GetPrimAtPath('/World/PortAndRTG/RTG_08') and
+                                 stage.GetPrimAtPath('/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP/DispatchCargo'))
         self.snapshot_lock=threading.Lock();self.cached={};self.models={};self.last_ui=0
+        self.last_publish=0
+        self.vehicle_visuals={}
+        self.cargo_visuals={}
+        self.handling_visuals={}
+        self.last_marker_refresh=0
         self.layer=Sdf.Layer.CreateAnonymous('iecs_demo.usda')
         self.rtg_layer=Sdf.Layer.CreateAnonymous('iecs_rtg_motion.usda')
         missing=[f'/World/ParkedYardTrucks/Group{g}_Bay{b:02d}' for g in (1,2) for b in range(1,11)
@@ -110,6 +120,7 @@ class Runtime:
         (PROJECT/'outputs/iecs').mkdir(parents=True,exist_ok=True)
         database='external.sqlite3' if external_config else 'iecs.sqlite3'
         self.engine=IECS(db_path or PROJECT/'outputs/iecs'/database)
+        self.waterfront_poses={}
         self.engine.transfer_adapter=self.real_ship_transfer
         from iecs_collision import swept_conflict
         from iecs_quay_clearance import quay_route_obstacle
@@ -118,6 +129,8 @@ class Runtime:
         self.stage.GetSessionLayer().subLayerPaths.insert(0,self.layer.identifier)
         self.server=None;self.subscription=None;self.window=None
         try:
+            if not external_config:
+                self.register_waterfront_trucks()
             if external_config:
                 from iecs_external import ExternalDispatch
                 self.external=ExternalDispatch(self,external_config,external_guard)
@@ -143,8 +156,31 @@ class Runtime:
             self.cached['scene_checks']=self.scene_report
             self.cached['size_ft']=self.size_ft
             self.cached['ship_demo_available']=self.ship_box is not None
+            self.cached['port_available']=self.port_available and not self.external
+            if self.cached['port_available']:
+                from iecs_port import CRANES, VESSELS, crane_prim
+                self.cached['port_vessels']=[
+                    {'id':key,'name':f'{index} 号泊位货船','path':path,'cranes':[
+                        crane for crane in CRANES if (prim:=crane_prim(self.stage,crane))
+                        and prim.GetAttribute('sts:servingVessel').Get()==path]}
+                    for index,(key,path) in enumerate(VESSELS.items(),1)
+                    if self.stage.GetPrimAtPath(path)
+                ]
+            if self.port_active:
+                from iecs_port import CRANES, YARD_OFFSETS, rtg_id
+                self.cached['port_equipment']={
+                    name:self.engine.equipment.get(name)
+                    for name in (*CRANES, *(rtg_id(number) for number in YARD_OFFSETS))
+                }
             if self.external:
                 self.cached.update(mode='external',external=self.external.snapshot())
+            self.last_publish=time.monotonic()
+
+    def clear_scene_layer(self):
+        self.layer.Clear()
+        self.vehicle_visuals.clear()
+        self.cargo_visuals.clear()
+        self.handling_visuals.clear()
 
     @property
     def mixed_pending(self):
@@ -173,6 +209,19 @@ class Runtime:
         from large_vessel_layout import SHIP
         if self.held_sea and not self.held_sea.closed:self.held_sea.release(SHIP)
         self.held_sea=None
+        sea=getattr(builtins,'_smart_port_sea_motion',None)
+        if sea and not sea.closed and sea.stage==self.stage:
+            for path in self.port_held_ships:sea.release(path)
+        self.port_held_ships.clear()
+
+    def hold_port_ships(self):
+        sea=getattr(builtins,'_smart_port_sea_motion',None)
+        if not sea or sea.closed or sea.stage!=self.stage:return
+        from iecs_port import VESSELS
+        for path in VESSELS.values():
+            if path in sea.ships and path not in sea.held:
+                sea.hold(path)
+                self.port_held_ships.add(path)
 
     def recent_history(self, before=None):
         clause='WHERE id<?' if before is not None else ''
@@ -225,14 +274,16 @@ class Runtime:
             with ui.VStack(spacing=8):
                 ui.Label('IECS  |  Automated Standard Workflows',height=30)
                 ui.Label('20 Internal Trucks | External Trucks | Slot Reservations | Road Mutex',height=24)
-                ui.Label('Ship / Yard: real containers + STS_01 + aligned primary RTG.',height=24)
+                ui.Label('Port Simulation: 8 RTGs, 7 quay cranes' if self.port_available
+                         else 'Ship / Yard: STS_01 and primary RTG',height=24)
                 with ui.HStack(height=32,spacing=4):
                     for flow in ('unload','load','gate_in'):
-                        ui.Button(FLOW_LABELS[flow],clicked_fn=lambda f=flow:self.enqueue('submit',flow=f))
+                        ui.Button(FLOW_LABELS[flow],clicked_fn=lambda f=flow:self.enqueue('submit',flow=f,port=self.port_available))
                 with ui.HStack(height=32,spacing=4):
                     for flow in ('gate_out','transfer'):
-                        ui.Button(FLOW_LABELS[flow],clicked_fn=lambda f=flow:self.enqueue('submit',flow=f))
-                    ui.Button('Mixed Workload (5 Orders)',clicked_fn=lambda:self.enqueue('mixed'))
+                        ui.Button(FLOW_LABELS[flow],clicked_fn=lambda f=flow:self.enqueue('submit',flow=f,port=self.port_available))
+                    ui.Button('Port Workload (8 Orders)' if self.port_available else 'Mixed Workload (5 Orders)',
+                              clicked_fn=lambda:self.enqueue('port_batch' if self.port_available else 'mixed'))
                 with ui.HStack(height=32,spacing=4):
                     ui.Button('Pause',clicked_fn=lambda:self.enqueue('pause'))
                     ui.Button('Resume',clicked_fn=lambda:self.enqueue('resume'))
@@ -259,10 +310,54 @@ class Runtime:
             viewport.frame_viewport_selection(viewport.get_active_viewport())
         except Exception as e:self.last_error=str(e)
 
+    def register_waterfront_trucks(self):
+        from iecs_core import rounded_path
+        from iecs_geometry import GROUND_Z
+
+        cache=self.UsdGeom.XformCache()
+        for number in range(21,27):
+            identity=f'ITT-{number:03d}'
+            prim=self.stage.GetPrimAtPath(self.vehicle_path(identity))
+            if not prim or not prim.HasAttribute('vehicle:deckSize'):
+                continue
+            base=cache.GetLocalToWorldTransform(prim)
+            anchor=base.Transform(prim.GetAttribute('vehicle:mapAnchor').Get())
+            forward=base.TransformDir(self.Gf.Vec3d(-1,0,0))
+            heading=math.degrees(math.atan2(forward[0],-forward[1]))
+            home=[anchor[0],anchor[1],GROUND_Z]
+            north_x=119.85
+            merge_y=home[1]+(north_x-home[0])*forward[1]/forward[0]
+            spur=rounded_path([home,[north_x,merge_y,GROUND_Z],[north_x,merge_y+8,GROUND_Z]],radius=5.)
+            self.engine.vehicles[identity]=dict(
+                id=identity,number=str(number),home=home,position=home[:],heading=heading,home_heading=heading,
+                status='idle',order=None,load=None,parking_exit=spur,deck_z=anchor[2],
+                deck_size=list(prim.GetAttribute('vehicle:deckSize').Get()),
+                body_size=list(prim.GetAttribute('vehicle:bodySize').Get()),
+            )
+            self.waterfront_poses[identity]=base
+
     def vehicle_path(self,vid):
         if vid.startswith('ITT'):
-            n=int(vid[-3:]);return f'/World/ParkedYardTrucks/Group{1 if n<=10 else 2}_Bay{(n-1)%10+1:02d}'
+            n=int(vid[-3:])
+            if 21<=n<=26:return f'/World/WaterfrontCadTrucks/Truck_{n:02d}'
+            return f'/World/ParkedYardTrucks/Group{1 if n<=10 else 2}_Bay{(n-1)%10+1:02d}'
         return '/World/IECS/ExternalTrucks/'+vid.replace('-','_')
+
+    def pose_waterfront_truck(self, path, vehicle):
+        Gf=self.Gf
+        xf=self.UsdGeom.Xformable(self.stage.GetPrimAtPath(path))
+        op=xf.GetOrderedXformOps()
+        if len(op)!=1 or op[0].GetOpName()!='xformOp:transform:iecsTruck':
+            op=[xf.AddTransformOp(opSuffix='iecsTruck')]
+            xf.SetXformOpOrder(op)
+        base=self.waterfront_poses[vehicle['id']]
+        if vehicle['position']==vehicle['home'] and vehicle['heading']==vehicle['home_heading']:
+            op[0].Set(base)
+            return
+        delta=Gf.Matrix4d(1).SetTranslate(-Gf.Vec3d(*vehicle['home']))
+        delta*=Gf.Matrix4d(1).SetRotate(Gf.Rotation(Gf.Vec3d(0,0,1),vehicle['heading']-vehicle['home_heading']))
+        delta*=Gf.Matrix4d(1).SetTranslate(Gf.Vec3d(*vehicle['position']))
+        op[0].Set(base*delta)
 
     def pose(self,path,position,heading=0,scale=None):
         xf=self.UsdGeom.Xformable(self.stage.GetPrimAtPath(path))
@@ -316,9 +411,14 @@ class Runtime:
             lens=self.UsdGeom.Mesh.Get(self.stage,path+'/Lens')
             lens.CreateDisplayColorAttr().Set([color])
 
-    def apply_scene(self):
+    def apply_scene(self, *, incremental=False):
         from pxr import Sdf
         from iecs_collision import swept_conflict
+        if not incremental:
+            # Explicit refreshes also repair scene edits made outside our tick.
+            self.vehicle_visuals.clear()
+            self.cargo_visuals.clear()
+            self.handling_visuals.clear()
         vehicles=self.engine.vehicles.values()
         waiting=next((v for v in vehicles if v['status']=='waiting_gate'),None)
         # The simulator has one shared entry pose. Show the lead empty truck
@@ -326,41 +426,61 @@ class Runtime:
         waiting_visible=waiting and not waiting['load'] and not swept_conflict(
             waiting,waiting['position'],waiting['heading'],vehicles)
         now=time.monotonic()
+        refresh_lights=now-self.last_marker_refresh>=.1
+        if refresh_lights:self.last_marker_refresh=now
         with self.Usd.EditContext(self.stage,self.layer):
             for v in vehicles:
-                path=self.vehicle_path(v['id'])
-                if v['id'].startswith('EXT') and not self.stage.GetPrimAtPath(path):
-                    prim=self.UsdGeom.Xform.Define(self.stage,path).GetPrim()
-                    prim.GetReferences().AddReference(str(PROJECT/'omniverse/assets/resource/truck/RTG_Model_Lane_Truck.usdc'),'/root')
-                    self.stage.OverridePrim(path+'/env_light').SetActive(False)
-                    truck_markings.add_roof_digits(self.stage,path+'/RoofNumber',v['number'])
-                base=v['position'][:];base[2]-=.14
-                self.pose(path,base,v['heading'],(1,1.22,1))
+                identity=v['id']
                 hidden=v['status']=='departed' or (
                     v['status']=='waiting_gate' and not (waiting_visible and v is waiting))
-                self.UsdGeom.Imageable(self.stage.GetPrimAtPath(path)).CreateVisibilityAttr().Set(
-                    'invisible' if hidden else 'inherited')
-                if not self.external:self.update_truck_marker(v,hidden,now)
-                if v['id'].startswith('ITT'):
-                    label=f'/World/ParkedTruckNumbers/Truck{int(v["number"]):02d}'
-                    if self.stage.GetPrimAtPath(label):self.pose(label,base,v['heading'],(1,1.22,1))
+                order=self.engine.orders.get(v['order'])
+                light=(v['order'],bool(order and (self.engine.paused or order['wait_reason'] or
+                                                  v['status']=='waiting_gate')))
+                pose=(tuple(v['position']),v['heading'],hidden)
+                previous=self.vehicle_visuals.get(identity)
+                pose_changed=previous is None or pose!=previous[0]
+                if identity in self.waterfront_poses:
+                    if pose_changed:self.pose_waterfront_truck(self.vehicle_path(identity),v)
+                    self.vehicle_visuals[identity]=(pose,light)
+                    continue
+                if pose_changed:
+                    path=self.vehicle_path(identity)
+                    if identity.startswith('EXT') and not self.stage.GetPrimAtPath(path):
+                        prim=self.UsdGeom.Xform.Define(self.stage,path).GetPrim()
+                        prim.GetReferences().AddReference(str(PROJECT/'omniverse/assets/resource/truck/RTG_Model_Lane_Truck.usdc'),'/root')
+                        self.stage.OverridePrim(path+'/env_light').SetActive(False)
+                        truck_markings.add_roof_digits(self.stage,path+'/RoofNumber',v['number'])
+                    base=v['position'][:];base[2]-=.14
+                    self.pose(path,base,v['heading'],(1,1.22,1))
+                    self.UsdGeom.Imageable(self.stage.GetPrimAtPath(path)).CreateVisibilityAttr().Set(
+                        'invisible' if hidden else 'inherited')
+                    if identity.startswith('ITT'):
+                        label=f'/World/ParkedTruckNumbers/Truck{int(v["number"]):02d}'
+                        if self.stage.GetPrimAtPath(label):self.pose(label,base,v['heading'],(1,1.22,1))
+                if not self.external and (pose_changed or light!=previous[1] or (order and refresh_lights)):
+                    self.update_truck_marker(v,hidden,now)
+                if pose_changed or previous[1]!=light:self.vehicle_visuals[identity]=(pose,light)
+            cargo_orders={o['container']:o for o in self.engine.orders.values()}
             for c in self.engine.containers.values():
-                if c['id'] in self.ship_bindings:
-                    pickup=self.ship_bindings[c['id']]
-                    self.UsdGeom.Imageable(self.stage.GetPrimAtPath(pickup.box_path)).CreateVisibilityAttr().Set(
-                        'invisible')
-                    # Yard inventory separates the logical box and its textured
-                    # sibling. Hide both while the unified visual follows cargo.
-                    sibling=self.stage.GetPrimAtPath(pickup.box_path+'_ImportedModel')
-                    if sibling:self.UsdGeom.Imageable(sibling).CreateVisibilityAttr().Set('invisible')
-                    source=self.stage.GetPrimAtPath(pickup.box_path)
-                    for detail in source.GetParent().GetChildren():
-                        if detail.GetName().startswith(source.GetName()+'_'):
-                            self.UsdGeom.Imageable(detail).CreateVisibilityAttr().Set('invisible')
+                pickup=self.ship_bindings.get(c['id'])
+                o=cargo_orders.get(c['id'])
+                move_source=bool(pickup and (o['flow']=='load' or o['step']>=2))
+                signature=(pickup,tuple(c['position']),c['heading'],c['location'],c['owner'],
+                           c['version'],bool(c.get('waiting_gate')),move_source)
+                previous=self.cargo_visuals.get(c['id'])
+                if signature==previous:continue
+                if pickup:
+                    if previous is None or pickup is not previous[0]:
+                        # Hide the source and its textured details once per binding.
+                        source=self.stage.GetPrimAtPath(pickup.box_path)
+                        self.UsdGeom.Imageable(source).MakeInvisible()
+                        for detail in source.GetParent().GetChildren():
+                            if detail.GetName().startswith(source.GetName()+'_'):
+                                self.UsdGeom.Imageable(detail).MakeInvisible()
                     self.apply_container_visual(c,pickup)
-                    o=next(o for o in self.engine.orders.values() if o['container']==c['id'])
-                    if o['flow']=='load' or o['step']>=2:
+                    if move_source:
                         pickup.set_box_world(self.Gf.Vec3d(*c['position']),c['heading'])
+                    self.cargo_visuals[c['id']]=signature
                     continue
                 path='/World/IECS/Containers/'+c['id'].replace('-','_')
                 if not self.stage.GetPrimAtPath(path):
@@ -372,15 +492,22 @@ class Runtime:
                     'invisible' if c['location'].startswith('EXIT/') else 'inherited')
                 prim=self.stage.GetPrimAtPath(path)
                 prim.CreateAttribute('iecs:location',Sdf.ValueTypeNames.String).Set(c['location'])
+                self.cargo_visuals[c['id']]=signature
             for o in self.engine.orders.values():
+                c=self.engine.containers[o['container']]
+                visible=c['location'].startswith('SPREADER/') and not o.get('source_prim')
+                signature=(tuple(c['position']),c['heading']) if visible else None
+                if o['id'] in self.handling_visuals and self.handling_visuals[o['id']]==signature:continue
                 path='/World/IECS/Handling/'+o['id'].replace('-','_')
                 if not self.stage.GetPrimAtPath(path):
                     marker=self.UsdGeom.Cube.Define(self.stage,path);marker.CreateSizeAttr(1)
                     marker.CreateDisplayColorAttr([self.Gf.Vec3f(.95,.8,.08)])
-                c=self.engine.containers[o['container']];point=c['position'][:];point[2]+=.55
-                self.pose(path,point,c['heading'],(1.1,5.25,.12))
+                if visible:
+                    point=c['position'][:];point[2]+=.55
+                    self.pose(path,point,c['heading'],(1.1,5.25,.12))
                 self.UsdGeom.Imageable(self.stage.GetPrimAtPath(path)).CreateVisibilityAttr().Set(
-                    'inherited' if c['location'].startswith('SPREADER/') and not o.get('source_prim') else 'invisible')
+                    'inherited' if visible else 'invisible')
+                self.handling_visuals[o['id']]=signature
 
     def apply_container_visual(self,c,pickup):
         path='/World/IECS/CargoVisuals/'+c['id'].replace('-','_')
@@ -446,6 +573,8 @@ class Runtime:
         self.engine.event('ship_demo_box_bound',order=oid,source=path,size_ft=self.size_ft)
 
     def occupied_yard_bounds(self,exclude=None):
+        from yard_inventory_loader import PRIMARY_DEMO_YARD_ROOT
+
         cache=self.UsdGeom.BBoxCache(self.Usd.TimeCode.Default(),['default','render'])
         occupied=[]
         # Source meshes are hidden during transport. Include authoritative
@@ -455,8 +584,9 @@ class Runtime:
             size=c.get('visual_size',CONTAINER_40_SIZE)
             center=self.Gf.Vec3d(*c['position']);half=self.Gf.Vec3d(*(v/2 for v in size))
             occupied.append(self.Gf.Range3d(center-half,center+half))
+        yard_roots = ('/World/LiveContainers/', PRIMARY_DEMO_YARD_ROOT + '/')
         for p in self.stage.Traverse():
-            if str(p.GetPath()).startswith('/World/LiveContainers/') and p.GetName().endswith('_Container'):
+            if str(p.GetPath()).startswith(yard_roots) and p.GetName().endswith('_Container'):
                 if self.UsdGeom.Imageable(p).ComputeVisibility()!='invisible':
                     box=cache.ComputeWorldBound(p).ComputeAlignedRange()
                     if not box.IsEmpty():occupied.append(box)
@@ -530,30 +660,34 @@ class Runtime:
         self.pickups[oid]=pickup;self.ship_bindings[c['id']]=pickup
         self.engine.event('real_yard_box_bound',order=oid,source=str(p.GetPath()))
 
-    def prepare_ground_order(self,oid):
+    def bind_incoming(self,o,c,size):
         from iecs_ship_pickup import ShipPickup
+        root='/World/IECS/IncomingCargo/'+o['id'].replace('-','_')
+        path=root+'/Container'
+        with self.Usd.EditContext(self.stage,self.layer):
+            wrapper=self.UsdGeom.Xform.Define(self.stage,root)
+            prim=self.UsdGeom.Xform.Define(self.stage,path).GetPrim()
+            asset=PROJECT/'omniverse/assets/resource/container/Yard_Container_20ft.usda'
+            prim.GetReferences().AddReference(str(asset),'/Yard20Container')
+            measured=self.UsdGeom.BBoxCache(self.Usd.TimeCode.Default(),['default','render']).ComputeWorldBound(prim).ComputeAlignedBox().GetSize()
+            if min(measured)<=0:raise ValueError('Incoming cargo has invalid geometry bounds')
+            desired=(CONTAINER_40_SIZE[0],2.475,CONTAINER_40_SIZE[2]) if size==20 else CONTAINER_40_SIZE
+            wrapper.AddScaleOp().Set(self.Gf.Vec3f(*(desired[i]/measured[i] for i in range(3))))
+        pickup=ShipPickup(self.stage,self.layer,path,defer_pick=True,size_ft=size,defer_sts=True,
+                          animate_source=not o.get('port'))
+        carry_height=YARD_TRUCK_RAIL_Z+pickup.height/2
+        c.update(carry_height=carry_height,position=[*o['source']['stop'][:2],carry_height],size_ft=size,waiting_gate=True)
+        pickup.set_box_world(self.Gf.Vec3d(*c['position']))
+        o['source_prim']=path
+        self.pickups[o['id']]=pickup
+        self.ship_bindings[c['id']]=pickup
+
+    def prepare_ground_order(self,oid):
         o=self.engine.orders[oid];c=self.engine.containers[o['container']]
         if o['flow'] in ('gate_in','transfer') and self.size_ft==20:
             c['load_forward_m']=FRONT_20FT_LOAD_FORWARD
         if o['flow']=='gate_in':
-            root='/World/IECS/IncomingCargo/'+o['id'].replace('-','_')
-            path=root+'/Container'
-            with self.Usd.EditContext(self.stage,self.layer):
-                wrapper=self.UsdGeom.Xform.Define(self.stage,root)
-                prim=self.UsdGeom.Xform.Define(self.stage,path).GetPrim()
-                asset=PROJECT/'omniverse/assets/resource/container/Yard_Container_20ft.usda'
-                prim.GetReferences().AddReference(str(asset),'/Yard20Container')
-                # Match the measured yard size in the current demo scene.
-                size=self.UsdGeom.BBoxCache(self.Usd.TimeCode.Default(),['default','render']).ComputeWorldBound(prim).ComputeAlignedBox().GetSize()
-                if min(size)<=0:raise ValueError('Incoming cargo has invalid geometry bounds')
-                desired=(CONTAINER_40_SIZE[0],2.475,CONTAINER_40_SIZE[2]) if self.size_ft==20 else CONTAINER_40_SIZE
-                wrapper.AddScaleOp().Set(self.Gf.Vec3f(*(desired[i]/size[i] for i in range(3))))
-            pickup=ShipPickup(self.stage,self.layer,path,defer_pick=True,size_ft=self.size_ft,defer_sts=True)
-            carry_height=YARD_TRUCK_RAIL_Z+pickup.height/2
-            c.update(carry_height=carry_height,position=[*o['source']['stop'][:2],carry_height],size_ft=self.size_ft,waiting_gate=True)
-            pickup.set_box_world(self.Gf.Vec3d(*c['position']))
-            o['source_prim']=path
-            self.pickups[oid]=pickup;self.ship_bindings[c['id']]=pickup
+            self.bind_incoming(o,c,self.size_ft)
         else:
             # Reuse the accessible real-yard stock selector. No box is spawned.
             self.prepare_load_order(oid,yard_only=True)
@@ -578,18 +712,22 @@ class Runtime:
         key=(o['id'],pick)
         if key not in self.yard_drops:
             target={'point':truck_load_point(v,c)} if pick else o['target']
-            self.yard_drops[key]=self.create_yard_drop(pickup,v,c,target)
+            location=o['source'] if pick else o['target']
+            self.yard_drops[key]=self.create_yard_drop(pickup,v,c,target,location)
         rig=self.yard_drops[key];done=rig.step(dt)
         if rig.attached:
-            c.update(position=list(rig.contact()-self.Gf.Vec3d(0,0,pickup.height/2)),location='SPREADER/RTG',owner='RTG',heading=0.)
+            eq=(o['source'] if pick else o['target']).get('equipment','RTG')
+            c.update(position=list(rig.contact()-self.Gf.Vec3d(0,0,pickup.height/2)),location='SPREADER/'+eq,owner=eq,heading=0.)
         elif rig.phase=='RTG unlock and raise' or done:
             c.update(position=rig.target-self.Gf.Vec3d(0,0,pickup.height/2),heading=0.)
             c['position']=list(c['position'])
         o['step_name']=rig.phase;return done
 
     def real_ship_transfer(self,o,v,pick,dt):
-        if o['flow'] in ('gate_in','gate_out','transfer'):
+        location=o['source'] if pick else o['target']
+        if o['flow'] in ('gate_in','gate_out','transfer') or (o.get('port') and location['kind']=='yard'):
             return self.ground_transfer(o,v,pick,dt)
+        crane=location.get('equipment','STS_01')
         pickup=self.pickups[o['id']]
         if o['flow']=='load':
             c=self.engine.containers[o['container']]
@@ -604,14 +742,15 @@ class Runtime:
                     c.update(position=[v['position'][0],v['position'][1],c['carry_height']],heading=v['heading'])
                 o['step_name']=rig.phase;return done
             if not pickup.configured:
-                pickup.bind_sts(self.sts_motion())
-                if self.size_ft==20:
+                pickup.bind_sts(self.sts_motion(crane,port=o.get('port')))
+                if self.size_ft==20 and not o.get('port'):
                     with self.Usd.EditContext(self.stage,self.layer):
                         self.UsdGeom.Imageable(self.stage.GetPrimAtPath(o['ship_slot'])).MakeInvisible()
-                pickup.configure_loading(v['position'],o['target']['point'])
+                truck_center=truck_load_point(v,c) if o.get('port') else v['position']
+                pickup.configure_loading(truck_center,o['target']['point'])
             done=pickup.step(dt)
             if pickup.attached:
-                c.update(position=list(pickup.contact()-self.Gf.Vec3d(0,0,pickup.height/2)),location='SPREADER/STS_01',owner='STS_01',heading=0.)
+                c.update(position=list(pickup.contact()-self.Gf.Vec3d(0,0,pickup.height/2)),location='SPREADER/'+crane,owner=crane,heading=0.)
             elif pickup.phase=='Unlocked - raise spreader' or done:
                 c.update(position=o['target']['point'][:],heading=0.)
             o['step_name']=pickup.phase;return done
@@ -628,28 +767,51 @@ class Runtime:
             return finished
         c=self.engine.containers[o['container']]
         if not pickup.configured:
-            pickup.bind_sts(self.sts_motion(),prepare_pick=True)
+            pickup.bind_sts(self.sts_motion(crane,port=o.get('port')),prepare_pick=True)
             pickup.configure(truck_load_point(v,c),c['carry_height']-pickup.height/2)
         finished=pickup.step(dt)
         if pickup.attached:
             c.update(position=list(pickup.contact()-self.Gf.Vec3d(0,0,pickup.height/2)),
-                     location='SPREADER/STS_01',owner='STS_01')
+                     location='SPREADER/'+crane,owner=crane)
         elif finished or pickup.phase=='Unlocked - raise spreader':
             c.update(position=truck_load_point(v,c),location=v['id'],owner=v['id'],heading=v['heading'])
         o['step_name']=pickup.phase
         return finished
 
-    def sts_motion(self):
+    def sts_motion(self,crane='STS_01',*,port=False):
+        if port:
+            if crane not in self.port_sts:
+                from iecs_port import LEGACY_CRANES, set_port_motion_limits
+                if crane in LEGACY_CRANES:
+                    from sts_control import STSController
+                    motion=STSController(self.stage,crane)
+                    set_port_motion_limits(motion)
+                else:
+                    from smartport.agent_panel.imported_sts import Controller
+                    motion=Controller(self.stage,crane,port=True)
+                self.port_sts[crane]=motion
+            return self.port_sts[crane]
         if self.shared_sts is None:
             from sts_control import STSController
             self.shared_sts=STSController(self.stage,'STS_01')
         return self.shared_sts
 
-    def create_yard_drop(self,pickup,vehicle,cargo,target):
+    def create_yard_drop(self,pickup,vehicle,cargo,target,location=None):
         YardDrop=pickup.load_sibling('iecs_yard_drop').YardDrop
         layers=self.stage.GetSessionLayer().subLayerPaths
         if self.rtg_layer.identifier not in layers:
             layers.insert(0,self.rtg_layer.identifier)
+        number=location.get('yard') if location else None
+        if number:
+            from iecs_port import YARD_OFFSETS, rtg_path
+            from rtg_transfer_motion import VisualRTG
+            if number not in self.port_rtgs:
+                with self.Usd.EditContext(self.stage,self.rtg_layer):
+                    self.port_rtgs[number]=VisualRTG(self.stage,cargo['size_ft'],
+                                                    root=rtg_path(number),x_offset=YARD_OFFSETS[number])
+            motion=self.port_rtgs[number]
+            motion.target_size_ft=cargo['size_ft']
+            return YardDrop(self.stage,self.rtg_layer,pickup,vehicle,cargo,target,motion=motion)
         if self.size_ft==20 and self.visual_rtg is None:
             from rtg_transfer_motion import VisualRTG
             with self.Usd.EditContext(self.stage,self.rtg_layer):
@@ -662,6 +824,8 @@ class Runtime:
         if self.visual_rtg:
             self.visual_rtg.close()
             self.visual_rtg=None
+        for motion in self.port_rtgs.values():motion.close()
+        self.port_rtgs.clear()
         layers=self.stage.GetSessionLayer().subLayerPaths
         if self.rtg_layer.identifier in layers:
             layers.remove(self.rtg_layer.identifier)
@@ -669,13 +833,34 @@ class Runtime:
         if self.shared_sts:
             self.shared_sts.close()
             self.shared_sts=None
+        for motion in self.port_sts.values():motion.close()
+        self.port_sts.clear()
 
     def process(self,cmd):
         action=cmd.get('action')
         if self.external and action not in ('pause','resume','speed','check_scene','inventory_preview'):
             raise ValueError('当前由真实 IECS 派单，请通过联调工作台操作')
         if action=='submit':
-            self.submit_order(cmd.get('flow'),cmd.get('request_id'))
+            truck_number=cmd.get('truck_number')
+            vehicle_id=f'ITT-{truck_number:03d}' if truck_number is not None else None
+            if vehicle_id and (vehicle_id not in self.engine.vehicles or cmd.get('flow') not in ('unload','load','transfer')):
+                raise ValueError('请为卸船入场、堆场装船或场内转栈指定已登记的集卡')
+            if cmd.get('port') or vehicle_id in self.waterfront_poses:
+                self.submit_port_order(cmd.get('flow'),cmd.get('request_id'),
+                                       vehicle_id=vehicle_id,
+                                       **{key:cmd[key] for key in ('source_yard','target_yard','crane','lane','size_ft','vessel') if key in cmd})
+            else:
+                if self.port_active:raise ValueError('请先复位本轮全港仿真')
+                self.submit_order(cmd.get('flow'),cmd.get('request_id'),vehicle_id=vehicle_id)
+        elif action=='port_batch':
+            if self.engine.orders:raise ValueError('请先复位当前仿真再发布全港联动任务')
+            try:
+                for number in range(1,8):
+                    self.submit_port_order('unload',target_yard=number,crane=f'STS_{number:02d}',lane=1+(number-1)%5)
+                self.submit_port_order('transfer',source_yard=8,target_yard=1)
+            except Exception:
+                self.process({'action':'reset'})
+                raise
         elif action=='mixed':
             if self.engine.orders:raise ValueError('Reset Demo before Mixed Workload.')
             try:
@@ -693,8 +878,9 @@ class Runtime:
             self.yard_drops.clear()
             self.release_crane_motion()
             self.release_ship()
+            self.port_active=False
             # Clear only our anonymous opinions. Source inventory is untouched.
-            self.layer.Clear();self.models.clear()
+            self.clear_scene_layer();self.models.clear()
         elif action=='check_scene':
             self.check_scene()
         elif action=='inventory_preview':
@@ -706,7 +892,102 @@ class Runtime:
         else:self.engine.control(action,cmd.get('value'))
         self.last_error=''
 
+    def submit_port_order(self,flow,request_id=None,*,source_yard=None,target_yard=None,
+                          crane=None,lane=None,size_ft=20,vehicle_id=None,vessel=None):
+        if self.external or not self.port_available:
+            raise ValueError('当前场景未加载八场港区仿真')
+        if not self.port_active and self.engine.orders:
+            raise ValueError('请先复位当前仿真再切换全港调度')
+        if request_id:
+            existing=next((o for o in self.engine.orders.values() if o['request_id']==request_id),None)
+            if existing:return existing['id']
+        from iecs_port import CRANES, LEGACY_CRANES, VESSELS, PortPlanner, YARD_OFFSETS, crane_prim, install_fleet
+        from iecs_ship_pickup import ShipPickup
+
+        if flow not in FLOWS or size_ft not in (20,40) or (lane is not None and lane not in range(1,6)):
+            raise ValueError('无效的全港仿真流程、箱型或岸边车道')
+        if vehicle_id and (vehicle_id not in self.engine.vehicles or flow in ('gate_in','gate_out')):
+            raise ValueError('请为场内运输指定已登记的集卡')
+        vehicle=self.engine.vehicles.get(vehicle_id)
+        planner=PortPlanner(self.stage,self.engine,vehicle)
+        default_yard=self.engine.sequence%len(YARD_OFFSETS)+1
+        source_yard=default_yard if source_yard is None else source_yard
+        target_yard=(source_yard%len(YARD_OFFSETS)+1 if flow=='transfer' else default_yard) if target_yard is None else target_yard
+        if source_yard not in YARD_OFFSETS or target_yard not in YARD_OFFSETS or (crane and crane not in CRANES):
+            raise ValueError('场号须为 1–8，岸桥须为 STS_01–STS_11')
+        if vessel and (vessel not in VESSELS or flow not in ('load','unload')):
+            raise ValueError('货船选项用于卸船入场或堆场装船')
+        candidates=(crane,) if crane else (LEGACY_CRANES[self.engine.sequence%len(LEGACY_CRANES)],)
+        if vessel:
+            candidates=tuple(name for name in ((crane,) if crane else CRANES)
+                             if (prim:=crane_prim(self.stage,name)) and
+                             prim.GetAttribute('sts:servingVessel').Get()==VESSELS[vessel])
+            if not candidates:raise ValueError('所选岸桥不服务该货船')
+        first=not self.port_active
+        try:
+            if first:
+                self.hold_port_ships()
+                install_fleet(self.stage,self.layer)
+            for candidate in candidates:
+                try:
+                    source,target,path,length=planner.order(flow,source_yard,target_yard,candidate,lane,size_ft)
+                except ValueError as error:
+                    last_error=error
+                else:
+                    break
+            else:
+                raise last_error
+        except Exception:
+            if first:
+                self.release_ship()
+                self.clear_scene_layer()
+                self.apply_scene()
+            raise
+        oid=self.engine.submit(flow,request_id,source=source,target=target,size_ft=size_ft,vehicle_id=vehicle_id)
+        order=self.engine.orders[oid]
+        cargo=self.engine.containers[order['container']]
+        order['port']=True
+        if any(location.get('vessel')==VESSELS['berth_03'] for location in (source,target)):
+            order['dispatch_group']='berth_03'
+        try:
+            if size_ft==20:cargo['load_forward_m']=planner.load_forward(size_ft,length)
+            if path:
+                pickup=ShipPickup(self.stage,self.layer,path,defer_pick=True,size_ft=size_ft,defer_sts=True,
+                                  animate_source=False)
+                self.pickups[oid]=pickup
+                self.ship_bindings[cargo['id']]=pickup
+                deck_z=vehicle['deck_z'] if planner.vehicle else (TRAILER_DECK_Z if flow=='load' else YARD_TRUCK_RAIL_Z)
+                cargo['carry_height']=deck_z+pickup.height/2
+                order['source_prim']=path
+            else:
+                self.bind_incoming(order,cargo,size_ft)
+            self.apply_scene()
+        except Exception as exc:
+            self.discard_order(oid,exc)
+            if first:
+                self.clear_scene_layer()
+                self.apply_scene()
+            raise
+        self.port_active=True
+        self.engine.max_active_trucks=len(YARD_OFFSETS)
+        self.engine.event('order_prepared',order=oid,source=source['id'],target=target['id'])
+        self.engine.checkpoint()
+        return oid
+
+    def discard_order(self,oid,error):
+        order=self.engine.orders.pop(oid)
+        self.engine.containers.pop(order['container'],None)
+        pickup=self.pickups.pop(oid,None)
+        if pickup:pickup.close()
+        self.ship_bindings.pop(order['container'],None)
+        for key in [key for key,owner in self.engine.reserved.items() if owner==oid]:
+            self.engine.reserved.pop(key)
+        if not self.engine.orders:self.release_ship()
+        self.engine.event('order_rejected',order=oid,error=str(error))
+        self.engine.checkpoint()
+
     def submit_order(self,flow,request_id=None,*,source_path=None,container_id=None,vehicle_id=None):
+        if self.port_active:raise ValueError('请先复位本轮全港仿真')
         if request_id:
             existing=next((o for o in self.engine.orders.values() if o.get('request_id')==request_id),None)
             if existing:return existing['id']
@@ -721,15 +1002,7 @@ class Runtime:
             self.engine.checkpoint()
             return oid
         except Exception as exc:
-            o=self.engine.orders.pop(oid)
-            self.engine.containers.pop(o['container'],None)
-            pickup=self.pickups.pop(oid,None)
-            if pickup:pickup.close()
-            self.ship_bindings.pop(o['container'],None)
-            for key in [k for k,v in self.engine.reserved.items() if v==oid]:self.engine.reserved.pop(key)
-            if not self.engine.orders:self.release_ship()
-            self.engine.event('order_rejected', order=oid, error=str(exc))
-            self.engine.checkpoint()
+            self.discard_order(oid,exc)
             raise
 
     def check_scene(self):
@@ -738,6 +1011,13 @@ class Runtime:
         return self.scene_report
 
     def inventory_preview(self):
+        if self.port_active:
+            moves=[]
+            for order in self.engine.orders.values():
+                if order['status']!='completed':continue
+                locations={key:order[key] for key in ('source','target') if order[key]['kind']=='yard'}
+                if locations:moves.append({'order':order['id'],'container':order['container'],**locations})
+            return {'mode':'port_simulation','production_write':False,'yard_moves':moves}
         from iecs_inventory import project_inventory
         return project_inventory(PROJECT/'omniverse/data/yard_inventory.live.json',
                                  list(self.engine.orders.values()),list(self.engine.containers.values()))
@@ -748,13 +1028,15 @@ class Runtime:
             import omni.usd
             if omni.usd.get_context().get_stage()!=self.stage:
                 self.close();return
+            processed=False
             for _ in range(100):
                 try:cmd=self.commands.get_nowait()
                 except queue.Empty:break
+                processed=True
                 try:self.process(cmd)
                 except Exception as e:
                     self.last_error=str(e);self.engine.event('command_rejected',error=str(e),command=cmd)
-            self.advance(float(event.payload.get('dt',1/60)))
+            self.advance(float(event.payload.get('dt',1/60)),publish_now=processed)
             if self.window and time.monotonic()-self.last_ui>.25:
                 self.check_scene();self.publish()
                 self.last_ui=time.monotonic();self.render_ui()
@@ -763,12 +1045,12 @@ class Runtime:
             self.last_error=str(e);self.engine.paused=True;self.publish()
             if self.window:self.render_ui()
 
-    def advance(self,dt):
+    def advance(self,dt,*,publish_now=True):
         if self.external:self.external.poll()
         self.engine.tick(dt)
         if not self.external and all(order['status']=='completed' for order in self.engine.orders.values()):
             self.release_crane_motion()
-        self.apply_scene()
+        self.apply_scene(incremental=not self.external)
         if self.external:self.external.observe()
         if self.order_evidence:
             try:
@@ -777,7 +1059,8 @@ class Runtime:
                 print(f'[IECS evidence] Recording stopped: {exc}',flush=True)
                 self.order_evidence.close()
                 self.order_evidence=None
-        self.publish()
+        if publish_now or self.external or time.monotonic()-self.last_publish>=.1:
+            self.publish()
 
     def render_ui(self):
         s=self.cached;orders=s['orders']

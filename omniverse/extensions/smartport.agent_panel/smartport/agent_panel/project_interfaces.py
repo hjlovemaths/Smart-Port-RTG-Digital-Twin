@@ -6,6 +6,7 @@ import builtins
 import importlib
 from pathlib import Path
 
+from . import imported_sts
 from .scene_runtime import current_sts_panel, current_tasks, existing_module, iecs_runtime, simulation_status, sts_controllers
 
 
@@ -143,11 +144,25 @@ def _iecs(owner, args, *, web=False):
         if web:owner.set_view({"target":"task","view":"angled","follow":True,"distance_m":24})
         else:runtime.focus()
     else:
-        if action in {"submit", "mixed"}:
+        if action in {"submit", "mixed", "port_batch"}:
             require_idle(owner,allow_iecs=True)
-            owner._guard_manual("sts", "STS_01", allow_iecs=True)
+            if action == "port_batch" or args.get("port") or args.get("truck_number", 0) >= 21:
+                if action == "port_batch" or args.get("flow") in {"unload", "load"}:
+                    cranes=(args["crane"],) if "crane" in args else tuple(f"STS_{i:02d}" for i in range(1,12))
+                    for crane in cranes:owner._guard_manual("sts",crane,allow_iecs=True)
+            else:
+                owner._guard_manual("sts", "STS_01", allow_iecs=True)
         command = {"action": action}
-        if "flow" in args: command["flow"] = args["flow"]
+        for key in ("flow","port","source_yard","target_yard","crane","lane","size_ft","truck_number","vessel"):
+            if key in args:command[key] = args[key]
+        if action == "submit":
+            selected = args.get("crane")
+            cad_cranes = (selected,) if selected in imported_sts.CRANES else ()
+            if not selected and args.get("vessel") == "berth_03":
+                cad_cranes = imported_sts.CRANES
+            for crane in cad_cranes:
+                if controller := owner.owned_sts.pop(crane, None):
+                    controller.close()
         if action == "speed": command["value"] = args["speed"]
         runtime.process(command)
         runtime.apply_scene()

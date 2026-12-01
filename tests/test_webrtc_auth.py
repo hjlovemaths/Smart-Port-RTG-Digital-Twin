@@ -72,7 +72,7 @@ async def test_iecs_account_enters_workbench_with_only_iecs_controls(server):
   assert (await c.post('/api/iecs/inspect-at',json={'x':.5,'y':.5})).status_code==200
   assert (await c.post('/api/iecs/device-view',json={'id':'/World/STSControls/STS_01'})).status_code==200
   assert (await c.post('/api/iecs/inspect-at',json={'x':.5,'y':.5},headers={'origin':'http://other'})).status_code==403
-  assert (await c.get('/api/stream-config')).json()['streams'][0]['port'] in (49200,49210,49220)
+  assert (await c.get('/api/stream-config')).json()['streams'][0]['port'] in (49020,49030,49040)
   for path in ('/api/smartport-agent/send','/api/smartport-agent/settings','/api/smartport-agent/navigate','/api/rtg-driver/input','/auth/rtg-driver-account'):
    assert (await c.post(path,json={})).status_code==403
 
@@ -121,10 +121,10 @@ async def test_csrf_expiry_and_throttle(server):
 def test_three_viewer_sessions_have_distinct_streams_and_expiry(server):
  initialize(server)
  sessions=[server.accounts.session(server.accounts.login('viewer','ViewerTestPassword!',str(i))) for i in range(4)]
- assert [server.accounts.spectator_port(s) for s in sessions[:3]]==[49200,49210,49220]
+ assert [server.accounts.spectator_port(s) for s in sessions[:3]]==[49020,49030,49040]
  with pytest.raises(ValueError,match='均已占用'):server.accounts.spectator_port(sessions[3])
  sessions[0]['lease_until']=0
- assert server.accounts.spectator_port(sessions[3])==49200
+ assert server.accounts.spectator_port(sessions[3])==49020
 
 
 @pytest.mark.asyncio
@@ -145,7 +145,7 @@ async def test_admin_creates_driver_account_login_routes_and_driver_cannot_admin
   assert (await c.get('/driver')).status_code==200
   assert (await c.get('/auth/me')).json()['role']=='driver'
   stream=(await c.get('/api/stream-config')).json()['streams']
-  assert len(stream)==1 and stream[0]['type']=='spectator' and stream[0]['port']==49230
+  assert len(stream)==1 and stream[0]['type']=='spectator' and stream[0]['port']==49050
   assert all(s['port']!=49100 for s in stream)
   assert (await c.post('/api/truck-driver/input',json={'throttle':1})).status_code==200
   for path in ('/api/smartport-agent/state','/api/smartport-agent/view','/api/speech/transcribe','/auth/driver-account'):
@@ -168,10 +168,10 @@ def test_driver_password_rotation_revokes_old_session_and_preserves_other_roles(
 
 
 def test_stream_allocation_skips_unavailable_servers(tmp_path):
- accounts=Accounts(tmp_path/'accounts.json',available_ports=lambda:(49210,49220))
+ accounts=Accounts(tmp_path/'accounts.json',available_ports=lambda:(49030,49040))
  accounts.initialize('admin','AdminTestPassword!','viewer','ViewerTestPassword!')
  session=accounts.session(accounts.login('viewer','ViewerTestPassword!','x'))
- assert accounts.spectator_port(session)==49210
+ assert accounts.spectator_port(session)==49030
 
 
 @pytest.mark.asyncio
@@ -188,8 +188,8 @@ async def test_simultaneous_roles_keep_distinct_entrypoints_and_streams(server):
   assert (await admin.get('/driver')).headers['location']=='/'
   assert (await driver.get('/')).headers['location']=='/driver'
   assert (await viewer.get('/driver')).headers['location']=='/?spectator=1'
-  assert (await driver.get('/api/stream-config')).json()['streams'][0]['port']==49230
-  assert (await viewer.get('/api/stream-config')).json()['streams'][0]['port'] in (49200,49210,49220)
+  assert (await driver.get('/api/stream-config')).json()['streams'][0]['port']==49050
+  assert (await viewer.get('/api/stream-config')).json()['streams'][0]['port'] in (49020,49030,49040)
   assert (await admin.get('/api/stream-config')).text=='protected'
   for client in (viewer,driver):
    assert (await client.post('/api/session/initial-view')).status_code==403
@@ -212,8 +212,8 @@ async def test_rtg_account_controls_only_rtg_and_does_not_revoke_truck(server):
   assert (await rtg.get('/')).headers['location']=='/rtg-driver'
   assert (await rtg.get('/driver')).headers['location']=='/rtg-driver'
   assert (await rtg.get('/rtg-driver')).status_code==200
-  assert (await rtg.get('/api/stream-config')).json()['streams'][0]['port']==49240
-  assert (await truck.get('/api/stream-config')).json()['streams'][0]['port']==49230
+  assert (await rtg.get('/api/stream-config')).json()['streams'][0]['port']==49060
+  assert (await truck.get('/api/stream-config')).json()['streams'][0]['port']==49050
   assert (await admin.get('/rtg-driver')).headers['location']=='/'
   for actor in (admin,truck):assert (await actor.post('/api/rtg-driver/input',json={})).status_code==403
   for path in ('/api/truck-driver/input','/api/smartport-agent/navigate','/api/session/initial-view','/auth/driver-account'):
@@ -247,8 +247,8 @@ async def test_sts_account_is_separate_from_truck_rtg_and_admin(server):
   assert (await admin.post('/auth/sts-driver-account',data={'username':'STS01','password':'STSTestPassword!'})).status_code==200
   assert (await sts.post('/auth/login',data={'username':'STS01','password':'STSTestPassword!'})).headers['location']=='/sts-driver'
   assert (await sts.get('/auth/me')).json()['role']=='sts_driver'
-  assert (await sts.get('/api/stream-config')).json()['streams'][0]['port']==49250
-  assert (await rtg.get('/api/stream-config')).json()['streams'][0]['port']==49240
+  assert (await sts.get('/api/stream-config')).json()['streams'][0]['port']==49070
+  assert (await rtg.get('/api/stream-config')).json()['streams'][0]['port']==49060
   assert (await sts.post('/api/sts-driver/input',json={})).status_code==200
   assert (await sts.post('/api/rtg-driver/input',json={})).status_code==403
   assert (await sts.post('/api/truck-driver/input',json={})).status_code==403

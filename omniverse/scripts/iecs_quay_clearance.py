@@ -14,23 +14,28 @@ def quay_route_obstacle(stage, points, cargo=None):
         truck_top = max(truck_top,cargo['carry_height']+height/2+.1)
     cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render'])
     obstacles = []
+    parts = []
     cranes = stage.GetPrimAtPath('/World/STSControls')
-    if not cranes:
-        return None
-    for crane in cranes.GetChildren():
+    for crane in cranes.GetChildren() if cranes else ():
         support = stage.GetPrimAtPath(str(crane.GetPath())+'/Gantry/RunningGear')
         for side in support.GetChildren() if support else ():
             for part in side.GetChildren():
-                if not (part.GetName().startswith('Foot_') or part.GetName()=='ConnectingBeam'):
-                    continue
-                if UsdGeom.Imageable(part).ComputeVisibility()=='invisible':
-                    continue
-                bounds = cache.ComputeWorldBound(part).ComputeAlignedRange()
-                if bounds.IsEmpty() or bounds.GetMin()[2]>truck_top:
-                    continue
-                x1,y1,_ = bounds.GetMin()
-                x2,y2,_ = bounds.GetMax()
-                obstacles.append((crane.GetName(),x1,y1,x2,y2,[(x1,y1),(x2,y1),(x2,y2),(x1,y2)]))
+                if part.GetName().startswith('Foot_') or part.GetName()=='ConnectingBeam':
+                    parts.append((crane.GetName(), part))
+    imported = stage.GetPrimAtPath('/World/ImportedCranes')
+    for crane in imported.GetChildren() if imported else ():
+        supports = crane.GetRelationship('sts:groundSupports')
+        if supports:
+            parts.extend((crane.GetName(), stage.GetPrimAtPath(path)) for path in supports.GetTargets())
+    for name, part in parts:
+        if not part or UsdGeom.Imageable(part).ComputeVisibility()=='invisible':
+            continue
+        bounds = cache.ComputeWorldBound(part).ComputeAlignedRange()
+        if bounds.IsEmpty() or bounds.GetMin()[2]>truck_top:
+            continue
+        x1,y1,_ = bounds.GetMin()
+        x2,y2,_ = bounds.GetMax()
+        obstacles.append((name,x1,y1,x2,y2,[(x1,y1),(x2,y1),(x2,y2),(x1,y2)]))
     length,width = 8.2,1.8
     radius = math.hypot(length,width)/2
     for start, end in zip(points,points[1:]):
