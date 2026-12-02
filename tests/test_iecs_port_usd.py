@@ -94,6 +94,46 @@ class PortDispatchTests(unittest.TestCase):
         self.assertEqual({order["flow"] for order in self.engine.orders.values()},
                          {"transfer", "load", "gate_in", "gate_out"})
 
+    def test_full_port_plan_uses_all_equipment_and_the_fourth_vessel(self):
+        from iecs_port import FULL_CRANES, PORT_YARD_OFFSETS, VESSELS, rtg_id, rtg_path
+        from pxr import Usd, UsdGeom
+        from rtg_transfer_motion import GANTRY_PATH, PRIMARY_ROOT
+
+        cache = UsdGeom.XformCache(Usd.TimeCode(self.stage.GetStartTimeCode()))
+        gantry_name = GANTRY_PATH.removeprefix(PRIMARY_ROOT)
+        positions = [
+            cache.GetLocalToWorldTransform(
+                self.stage.GetPrimAtPath(rtg_path(number) + gantry_name)
+            ).ExtractTranslation()[1]
+            for number in range(6, 25)
+        ]
+        self.assertEqual(len({round(y, 3) for y in positions}), 19)
+        self.assertTrue(all(0 < y < 496.30 for y in positions))
+        ship = UsdGeom.Imageable.Get(self.stage, VESSELS["berth_04"])
+        self.assertEqual(ship.ComputeVisibility(), UsdGeom.Tokens.inherited)
+        bounds = UsdGeom.BBoxCache(cache.GetTime(), ["default", "render"])
+        berth = bounds.ComputeWorldBound(ship.GetPrim()).ComputeAlignedRange()
+        previous = bounds.ComputeWorldBound(self.stage.GetPrimAtPath(VESSELS["berth_02"])).ComputeAlignedRange()
+        feeder = self.stage.GetPrimAtPath("/World/PortAndRTG/SMART_PORT_REMOTE_CARGO_SHIP_02")
+        feeder_bounds = bounds.ComputeWorldBound(feeder).ComputeAlignedRange()
+        self.assertGreater(berth.GetMin()[1] - previous.GetMax()[1], 5)
+        self.assertGreater(berth.GetMin()[0] - feeder_bounds.GetMax()[0], 20)
+
+        status = self.command("port_full")
+        self.assertTrue(status["full_port_available"])
+        orders = list(self.engine.orders.values())
+        self.assertEqual(len(orders), 26)
+        self.assertEqual({o["requested_vehicle"] for o in orders},
+                         {f"ITT-{number:03d}" for number in range(1, 27)})
+        self.assertEqual({o["source"]["equipment"] for o in orders if o["flow"] == "unload"},
+                         set(FULL_CRANES))
+        self.assertEqual({p["equipment"] for o in orders for p in (o["source"], o["target"])
+                          if p["kind"] == "yard"}, {rtg_id(n) for n in PORT_YARD_OFFSETS})
+        self.assertEqual({o["source"]["equipment"] for o in orders
+                          if o["source"].get("vessel") == VESSELS["berth_04"]},
+                         {"STS_13", "STS_14", "STS_15", "STS_16"})
+        self.assertEqual(self.engine.max_active_trucks, 1)
+
     def test_selected_waterfront_trucks_carry_both_box_sizes_and_return(self):
         from pxr import UsdGeom
 

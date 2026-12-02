@@ -47,6 +47,8 @@
     metersPerUnit = 1
     startTimeCode = 1
     subLayers = [
+        @./quay_crane_extension.usda@,
+        @./yard_extension.usdc@,
         @./third_berth.usdc@,
         @./sts08_spreader.usda@,
         @./waterfront_cad_trucks.usda@,
@@ -370,7 +372,7 @@ def Xform "World"
         {
             float xformOp:rotateZ = -105
             float3 xformOp:scale = (1, 1, 1)
-            double3 xformOp:translate = (-275, 465, -7.5)
+            double3 xformOp:translate = (-314, 465, -7.5)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
         }
 

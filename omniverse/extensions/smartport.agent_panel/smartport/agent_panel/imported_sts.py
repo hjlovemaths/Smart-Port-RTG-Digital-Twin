@@ -3,7 +3,7 @@
 CRANE_ID = "STS_08"
 CRANE_ROOT = "/World/ImportedCranes"
 CRANE_PATH = CRANE_ROOT + "/" + CRANE_ID
-CRANES = tuple(f"STS_{number:02d}" for number in range(8, 12))
+CRANES = tuple(f"STS_{number:02d}" for number in (*range(8, 12), *range(13, 17)))
 SPEEDS_M_PER_S = {"gantry": 1.2, "trolley": 2.0, "hoist": 1.0}
 GUIDE_UP_DEG = 90.0
 GUIDE_TRAVEL_S = 0.65

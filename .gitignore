@@ -12,3 +12,6 @@ services/logs/
 blender/converted/
 omniverse/config/cameras/*.local.json
 omniverse/data/sts_efficiency_report.local.json
+
+# Local SolidWorks source models
+doc/solidworks/

@@ -66,7 +66,7 @@ def test_eight_rtgs_keep_map_ids_when_the_linked_fleet_becomes_visible():
 
     def fleet():
         devices = device_map_state(stage, time)["devices"]
-        return {device["id"]: device for device in devices if device["kind"] == "rtg"}
+        return {device["id"]: device for device in devices if device["id"] in expected}
 
     parked = fleet()
     assert list(parked) == expected
@@ -109,6 +109,74 @@ def test_eight_rtgs_keep_map_ids_when_the_linked_fleet_becomes_visible():
         assert "distance_m" not in idle_view
 
 
+def test_extended_yards_form_a_continuous_row_and_keep_unique_stock():
+    pytest.importorskip("pxr")
+    from pxr import Usd, UsdGeom, UsdShade
+    from build_yard_extension import ORIGINAL_PAVEMENT
+    from yard_coordinate_mapping import YARD_COLUMN_CENTERS_X, YARD_COLUMN_SPACING_X_M
+    from yard_extension_layout import DECK_END_X, EXTENSION_ROOT, EXTENSION_YARDS, PARKING_SHIFT_X
+    from yard_extension_layout import PUBLIC_AREA_ROOT, PUBLIC_AREA_X_RANGE, PUBLIC_AREA_Y_RANGE
+    from yard_inventory_loader import PORT_DEMO_YARDS_ROOT
+    from rtg_transfer_motion import rtg_path
+
+    stage = Usd.Stage.Open(str(ROOT / "omniverse/scenes/smart_port.usda"))
+    time = Usd.TimeCode.Default()
+    snapshot = device_map_state(stage, time)
+    devices = {device["yard"]: device for device in snapshot["devices"] if device["kind"] == "rtg"}
+    assert set(devices) == set(range(1, 25))
+    centers = [max(YARD_COLUMN_CENTERS_X), *EXTENSION_YARDS.values()]
+    assert all(right - left == YARD_COLUMN_SPACING_X_M for left, right in zip(centers, centers[1:]))
+    assert snapshot["map"]["control_center"] == map_coordinates(138 + PARKING_SHIFT_X, 470)
+    original = stage.GetPrimAtPath(ORIGINAL_PAVEMENT)
+    extension = stage.GetPrimAtPath("/World/PortYardExtension/Pavement")
+    original_material = UsdShade.MaterialBindingAPI(original).ComputeBoundMaterial()[0]
+    extension_material = UsdShade.MaterialBindingAPI(extension).ComputeBoundMaterial()[0]
+    assert original_material and extension_material
+    assert original_material.GetPath() == extension_material.GetPath()
+    old_extent = UsdGeom.Mesh(original).GetExtentAttr().Get()
+    new_extent = UsdGeom.Mesh(extension).GetExtentAttr().Get()
+    assert old_extent[1][0] == new_extent[0][0]
+    assert old_extent[1][2] == new_extent[0][2]
+    ids = set()
+    cache = UsdGeom.BBoxCache(time, ["default", "render"])
+    public_area = stage.GetPrimAtPath(PUBLIC_AREA_ROOT)
+    public_bounds = cache.ComputeWorldBound(public_area).ComputeAlignedRange()
+    lo, hi = public_bounds.GetMin(), public_bounds.GetMax()
+    assert PUBLIC_AREA_X_RANGE[0] <= lo[0] < hi[0] <= PUBLIC_AREA_X_RANGE[1]
+    assert PUBLIC_AREA_Y_RANGE[0] <= lo[1] < hi[1] <= PUBLIC_AREA_Y_RANGE[1]
+    assert not stage.GetPrimAtPath(f"{EXTENSION_ROOT}/TruckParking")
+    assert not stage.GetPrimAtPath(f"{EXTENSION_ROOT}/PublicParkingLines")
+    assert any(region["kind"] == "public" for region in snapshot["map"]["regions"])
+    assert not stage.GetPrimAtPath(f"{EXTENSION_ROOT}/WhiteTrafficLines")
+    arrows = UsdGeom.Mesh.Get(stage, f"{EXTENSION_ROOT}/YardWorkLaneArrows")
+    assert max(point[1] for point in arrows.GetPointsAttr().Get()) < lo[1]
+    markings = stage.GetPrimAtPath(f"{EXTENSION_ROOT}/BayMarkings")
+    assert markings.GetChild("SMART_PORT_RTG_TIRE_TRACK_YELLOW_SOLID")
+    assert markings.GetChild("SMART_PORT_CLEAN_BAY_MARKINGS")
+    assert markings.GetChild("SMART_PORT_CLEAN_BAY_NUMBER_DIGITS")
+    forecourt = stage.GetPrimAtPath("/World/PortServiceAreas/ControlCenter")
+    assert cache.ComputeWorldBound(forecourt).ComputeAlignedRange().GetMin()[0] > hi[0]
+    for yard, x in EXTENSION_YARDS.items():
+        crane = stage.GetPrimAtPath(rtg_path(yard))
+        device = devices[yard]
+        assert crane.IsInstance() and device["visible"]
+        assert device_for_hit(stage, device["view_path"], time) == device
+        assert max(YARD_COLUMN_CENTERS_X) < x < DECK_END_X
+        assert snapshot["map"]["bounds"]["sw"]["latitude"] < device["position"]["latitude"]
+        root = stage.GetPrimAtPath(f"{PORT_DEMO_YARDS_ROOT}/Yard_{yard:02d}")
+        assert cache.ComputeWorldBound(root).ComputeAlignedRange().GetMax()[1] < lo[1] - 4.
+        inventory = [prim.GetAttribute("live:containerId").Get() for prim in Usd.PrimRange(root)
+                     if prim.HasAttribute("live:containerId")]
+        assert inventory and len(set(inventory)) == len(inventory) and not ids.intersection(inventory)
+        ids.update(inventory)
+
+    trucks = [device for device in snapshot["devices"] if device["kind"] == "truck"]
+    assert {device["name"] for device in trucks} == {f"{number:02d} 号集卡" for number in range(1, 27)}
+    assert len(trucks) == 26
+    for device in trucks:
+        assert device_for_hit(stage, device["id"], time) == device
+
+
 def test_waterfront_trucks_are_empty_and_appear_on_map_as_21_to_26():
     pytest.importorskip("pxr")
     from pxr import Usd, UsdGeom
@@ -128,7 +196,8 @@ def test_waterfront_trucks_are_empty_and_appear_on_map_as_21_to_26():
             assert box and UsdGeom.Imageable(box).ComputeVisibility() == UsdGeom.Tokens.invisible
         device = devices[path]
         assert device["name"] == f"{number} 号集卡"
-        expected = map_coordinates(138, 298.5 + (number - 21) * 7)
+        from yard_extension_layout import PARKING_SHIFT_X
+        expected = map_coordinates(138 + PARKING_SHIFT_X, 298.5 + (number - 21) * 7)
         assert device["position"]["longitude"] == pytest.approx(expected["longitude"], abs=1e-9)
         assert device["position"]["latitude"] == pytest.approx(expected["latitude"], abs=1e-9)
         assert device_for_hit(stage, path + "/truck/tn__aaa0ab9", time) == device
@@ -185,7 +254,7 @@ def test_imported_sts_gantry_and_trolley_update_the_scene_and_map():
 
     def crane_marker():
         cranes = [device for device in device_map_state(stage, time)["devices"] if device["kind"] == "sts"]
-        assert len(cranes) == 11
+        assert len(cranes) == 16
         return next(device for device in cranes if device["id"] == crane_path)
 
     initial = crane_marker()

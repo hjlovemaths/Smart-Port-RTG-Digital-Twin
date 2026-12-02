@@ -159,6 +159,46 @@ def render_map(yards):
     plt.close(fig)
 
 
+def author_demo_box(stage, path, feet, paint, center):
+    from pxr import Gf, UsdGeom
+
+    xform = UsdGeom.Xform.Define(stage, path)
+    prim = xform.GetPrim()
+    prim.GetReferences().AddInternalReference(f"{SHIP}/YardContainerPrototypes/C{feet}_{paint}")
+    prim.SetInstanceable(True)
+    xform.AddTranslateOp().Set(Gf.Vec3d(*center))
+    return prim
+
+
+def author_yard_inventory(stage, yards, primary_center):
+    from pxr import Gf, Sdf, UsdGeom
+    from ship_yard_container_models import PAINTS
+
+    for yard in yards:
+        if not yard["demoBlocks"]:
+            continue
+        number = yard["number"]
+        path = f"{PORT_DEMO_YARDS_ROOT}/Yard_{number:02d}"
+        root = UsdGeom.Xform.Define(stage, path)
+        root.AddTranslateOp().Set(Gf.Vec3d(yard["centerX"] - primary_center, 0, 0))
+        root.GetPrim().CreateAttribute("yard:number", Sdf.ValueTypeNames.Int, custom=True).Set(number)
+        for stack in iter_stacks(yard["inventory"]):
+            if stack.block not in yard["demoBlocks"]:
+                continue
+            for slot in stack.slots:
+                prim = author_demo_box(stage, f"{path}/{slot.prim_suffix}", slot.container_size_ft,
+                                       PAINTS[slot.container.color_index % len(PAINTS)],
+                                       (slot.center_x, slot.center_y, slot.center_z))
+                for name, kind, value in (
+                    ("bayId", Sdf.ValueTypeNames.String, slot.bay_id),
+                    ("row", Sdf.ValueTypeNames.Int, slot.row),
+                    ("tier", Sdf.ValueTypeNames.Int, slot.tier),
+                    ("containerId", Sdf.ValueTypeNames.String, slot.container.container_id),
+                    ("containerNo", Sdf.ValueTypeNames.String, slot.container.container_no),
+                ):
+                    prim.CreateAttribute(f"live:{name}", kind, custom=True).Set(value)
+
+
 def build_scene(yards, vessel):
     from pxr import Gf, Sdf, Usd, UsdGeom
     from build_ship_structure import support_height
@@ -173,40 +213,10 @@ def build_scene(yards, vessel):
     stage.GetSessionLayer().subLayerPaths.insert(0, layer.identifier)
     stage.SetEditTarget(layer)
     author_port_rtgs(stage)
-    primary = yards[4]["centerX"]
+    author_yard_inventory(stage, yards, yards[4]["centerX"])
 
     def tag(prim, name, datatype, value):
         prim.CreateAttribute(name, datatype, custom=True).Set(value)
-
-    def box(path, feet, paint, center):
-        xform = UsdGeom.Xform.Define(stage, path)
-        prototype = f"{SHIP}/YardContainerPrototypes/C{feet}_{paint}"
-        prim = xform.GetPrim()
-        prim.GetReferences().AddInternalReference(prototype)
-        prim.SetInstanceable(True)
-        xform.AddTranslateOp().Set(Gf.Vec3d(*center))
-        return prim
-
-    for yard in yards:
-        number = yard["number"]
-        if not yard["demoBlocks"]:
-            continue
-        path = f"{PORT_DEMO_YARDS_ROOT}/Yard_{number:02d}"
-        yard_root = UsdGeom.Xform.Define(stage, path)
-        yard_root.AddTranslateOp().Set(Gf.Vec3d(yard["centerX"] - primary, 0, 0))
-        tag(yard_root.GetPrim(), "yard:number", Sdf.ValueTypeNames.Int, number)
-        for stack in iter_stacks(yard["inventory"]):
-            if stack.block not in yard["demoBlocks"]:
-                continue
-            for slot in stack.slots:
-                prim = box(f"{path}/{slot.prim_suffix}", slot.container_size_ft,
-                           PAINTS[slot.container.color_index % len(PAINTS)],
-                           (slot.center_x, slot.center_y, slot.center_z))
-                tag(prim, "live:bayId", Sdf.ValueTypeNames.String, slot.bay_id)
-                tag(prim, "live:row", Sdf.ValueTypeNames.Int, slot.row)
-                tag(prim, "live:tier", Sdf.ValueTypeNames.Int, slot.tier)
-                tag(prim, "live:containerId", Sdf.ValueTypeNames.String, slot.container.container_id)
-                tag(prim, "live:containerNo", Sdf.ValueTypeNames.String, slot.container.container_no)
 
     ship = UsdGeom.Xform.Define(stage, SECOND_SHIP)
     ship.GetPrim().GetReferences().AddInternalReference(SHIP)
@@ -245,8 +255,8 @@ def build_scene(yards, vessel):
                 z = STRUCTURE_DECK_Z - .07 - (level + .5) * TIER_PITCH
             location = f"{bay:02d}{row:02d}{tier:02d}"
             for folder in (SHIP + "/DispatchCargo", SECOND_SHIP + "/DemoCargo"):
-                prim = box(f"{folder}/Bay{bay:02d}_{zone}/L{location}", 20,
-                           PAINTS[crc32(location.encode()) % len(PAINTS)], (row_x(row), y, z))
+                prim = author_demo_box(stage, f"{folder}/Bay{bay:02d}_{zone}/L{location}", 20,
+                                       PAINTS[crc32(location.encode()) % len(PAINTS)], (row_x(row), y, z))
                 tag(prim, "ship:location", Sdf.ValueTypeNames.String, location)
                 tag(prim, "ship:representation", Sdf.ValueTypeNames.String, "simulated_occupied")
                 tag(prim, "ship:sizeFt", Sdf.ValueTypeNames.Int, 20)

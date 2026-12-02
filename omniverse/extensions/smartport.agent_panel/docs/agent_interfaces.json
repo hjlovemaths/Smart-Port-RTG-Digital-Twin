@@ -1019,7 +1019,7 @@
       "type": "function",
       "function": {
         "name": "control_iecs",
-        "description": "Schedule simulated unload/load/gate-in/gate-out/yard transfer. Use submit with truck_number to dispatch a specific numbered truck for unload, load or transfer. Waterfront trucks 21–26 use port-wide scheduling and accept one 20ft or 40ft demo box. For port-wide work use submit with port=true, optionally selecting source_yard, target_yard, vessel, crane and lane. For the new middle vessel, use vessel=berth_03 with size_ft=20 and optionally crane=STS_08 through STS_11. port_batch runs the eight baseline orders. Uses reversible demo layers.",
+        "description": "Schedule simulated unload/load/gate-in/gate-out/yard transfer. port_full queues 26 orders covering 24 yards and RTGs, 16 quay cranes and all 26 internal trucks. port_batch queues the eight baseline orders. Use submit with port=true and optional source_yard, target_yard, vessel, crane, lane, and truck_number for single orders. Uses reversible demo layers.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1031,6 +1031,7 @@
                 "submit",
                 "mixed",
                 "port_batch",
+                "port_full",
                 "pause",
                 "resume",
                 "reset",
@@ -1066,12 +1067,12 @@
             "source_yard": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 8
+              "maximum": 24
             },
             "target_yard": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 8
+              "maximum": 24
             },
             "crane": {
               "type": "string",
@@ -1086,7 +1087,12 @@
                 "STS_08",
                 "STS_09",
                 "STS_10",
-                "STS_11"
+                "STS_11",
+                "STS_12",
+                "STS_13",
+                "STS_14",
+                "STS_15",
+                "STS_16"
               ]
             },
             "lane": {
@@ -1099,7 +1105,8 @@
               "enum": [
                 "berth_01",
                 "berth_02",
-                "berth_03"
+                "berth_03",
+                "berth_04"
               ]
             },
             "size_ft": {

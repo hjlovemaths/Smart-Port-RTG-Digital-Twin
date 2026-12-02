@@ -41,6 +41,7 @@ export function createSceneInspector(api) {
   const dots = new Map();
   let state = null, activeId = null, picking = null, polling = false, timer = null, lastPanel = '';
   let pendingView = null, switching = false, viewError = '', mapError = '';
+  let layoutSignature = '';
 
   function updateStatus() {
     status.textContent = viewError || mapError;
@@ -138,7 +139,11 @@ export function createSceneInspector(api) {
 
   function render(snapshot) {
     const {map:layout,devices} = snapshot;
-    if(!state) {
+    const nextLayout = JSON.stringify(layout);
+    if(nextLayout !== layoutSignature) {
+      layoutSignature = nextLayout;
+      canvas.querySelectorAll('.map-region,.map-landmark').forEach(element => element.remove());
+      canvas.style.aspectRatio = layout.aspect_ratio || '';
       map.querySelector('.map-datum').textContent = layout.name;
       for(const region of layout.regions) {
         const {x:left,y:bottom} = plot(region.sw,layout.bounds);

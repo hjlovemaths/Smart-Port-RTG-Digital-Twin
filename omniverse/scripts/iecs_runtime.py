@@ -102,6 +102,10 @@ class Runtime:
         self.ship_home=list(bounds(stage,self.ship_box).GetMidpoint()) if self.ship_box else None
         self.visual_rtg=None;self.shared_sts=None;self.held_sea=None
         self.port_rtgs={};self.port_sts={};self.port_active=False
+        from iecs_port import FULL_CRANES, PORT_YARD_OFFSETS, VESSELS, crane_prim, rtg_path
+        self.full_port_available=bool(stage.GetPrimAtPath(VESSELS['berth_04'])
+            and all(stage.GetPrimAtPath(rtg_path(yard)) for yard in PORT_YARD_OFFSETS)
+            and all(crane_prim(stage, name) for name in FULL_CRANES))
         self.port_held_ships=set()
         self.port_available=bool(stage.GetPrimAtPath('/World/PortDemoYards/Yard_08') and
                                  stage.GetPrimAtPath('/World/PortAndRTG/RTG_08') and
@@ -119,7 +123,10 @@ class Runtime:
         if missing:raise ValueError('请先加载 parked_yard_trucks.usda：'+missing[0])
         (PROJECT/'outputs/iecs').mkdir(parents=True,exist_ok=True)
         database='external.sqlite3' if external_config else 'iecs.sqlite3'
-        self.engine=IECS(db_path or PROJECT/'outputs/iecs'/database)
+        from yard_extension_layout import EXTENSION_ROOT
+        expansion=stage.GetPrimAtPath(EXTENSION_ROOT)
+        shift=expansion.GetAttribute('yard:parkingShiftX').Get() if expansion else 0.
+        self.engine=IECS(db_path or PROJECT/'outputs/iecs'/database,parking_shift=shift or 0.)
         self.waterfront_poses={}
         self.engine.transfer_adapter=self.real_ship_transfer
         from iecs_collision import swept_conflict
@@ -157,20 +164,21 @@ class Runtime:
             self.cached['size_ft']=self.size_ft
             self.cached['ship_demo_available']=self.ship_box is not None
             self.cached['port_available']=self.port_available and not self.external
+            self.cached['full_port_available']=self.full_port_available and not self.external and len(self.engine.vehicles)>=26
             if self.cached['port_available']:
-                from iecs_port import CRANES, VESSELS, crane_prim
+                from iecs_port import FULL_CRANES, VESSELS, crane_prim
                 self.cached['port_vessels']=[
                     {'id':key,'name':f'{index} 号泊位货船','path':path,'cranes':[
-                        crane for crane in CRANES if (prim:=crane_prim(self.stage,crane))
+                        crane for crane in FULL_CRANES if (prim:=crane_prim(self.stage,crane))
                         and prim.GetAttribute('sts:servingVessel').Get()==path]}
                     for index,(key,path) in enumerate(VESSELS.items(),1)
                     if self.stage.GetPrimAtPath(path)
                 ]
             if self.port_active:
-                from iecs_port import CRANES, YARD_OFFSETS, rtg_id
+                from iecs_port import FULL_CRANES, PORT_YARD_OFFSETS, rtg_id
                 self.cached['port_equipment']={
                     name:self.engine.equipment.get(name)
-                    for name in (*CRANES, *(rtg_id(number) for number in YARD_OFFSETS))
+                    for name in (*FULL_CRANES, *(rtg_id(number) for number in PORT_YARD_OFFSETS))
                 }
             if self.external:
                 self.cached.update(mode='external',external=self.external.snapshot())
@@ -282,8 +290,9 @@ class Runtime:
                 with ui.HStack(height=32,spacing=4):
                     for flow in ('gate_out','transfer'):
                         ui.Button(FLOW_LABELS[flow],clicked_fn=lambda f=flow:self.enqueue('submit',flow=f,port=self.port_available))
-                    ui.Button('Port Workload (8 Orders)' if self.port_available else 'Mixed Workload (5 Orders)',
-                              clicked_fn=lambda:self.enqueue('port_batch' if self.port_available else 'mixed'))
+                    action = 'port_full' if self.full_port_available else 'port_batch' if self.port_available else 'mixed'
+                    ui.Button('Full Port (26 Orders)' if self.full_port_available else 'Port Workload' if self.port_available else 'Mixed Workload',
+                              clicked_fn=lambda:self.enqueue(action))
                 with ui.HStack(height=32,spacing=4):
                     ui.Button('Pause',clicked_fn=lambda:self.enqueue('pause'))
                     ui.Button('Resume',clicked_fn=lambda:self.enqueue('resume'))
@@ -325,7 +334,7 @@ class Runtime:
             forward=base.TransformDir(self.Gf.Vec3d(-1,0,0))
             heading=math.degrees(math.atan2(forward[0],-forward[1]))
             home=[anchor[0],anchor[1],GROUND_Z]
-            north_x=119.85
+            north_x=119.85+self.engine.parking_shift
             merge_y=home[1]+(north_x-home[0])*forward[1]/forward[0]
             spur=rounded_path([home,[north_x,merge_y,GROUND_Z],[north_x,merge_y+8,GROUND_Z]],radius=5.)
             self.engine.vehicles[identity]=dict(
@@ -692,10 +701,9 @@ class Runtime:
             # Reuse the accessible real-yard stock selector. No box is spawned.
             self.prepare_load_order(oid,yard_only=True)
         if o['flow']=='gate_out':
-            from iecs_core import gate
             c['carry_height']=YARD_TRUCK_RAIL_Z+self.pickups[oid].height/2
             self.engine.reserved.pop(o['target']['id'],None)
-            o['target']=gate(self.engine.sequence,outbound=True)
+            o['target']=self.engine.gate_location(self.engine.sequence,outbound=True)
             self.engine.reserved[o['target']['id']]=oid
         else:
             self.select_free_yard_slot(o,self.pickups[oid].height)
@@ -782,7 +790,7 @@ class Runtime:
         if port:
             if crane not in self.port_sts:
                 from iecs_port import LEGACY_CRANES, set_port_motion_limits
-                if crane in LEGACY_CRANES:
+                if crane in (*LEGACY_CRANES, 'STS_12'):
                     from sts_control import STSController
                     motion=STSController(self.stage,crane)
                     set_port_motion_limits(motion)
@@ -803,12 +811,17 @@ class Runtime:
             layers.insert(0,self.rtg_layer.identifier)
         number=location.get('yard') if location else None
         if number:
-            from iecs_port import YARD_OFFSETS, rtg_path
+            from iecs_port import PORT_YARD_OFFSETS, rtg_path
             from rtg_transfer_motion import VisualRTG
             if number not in self.port_rtgs:
+                root=rtg_path(number)
+                prim=self.stage.GetPrimAtPath(root)
+                if prim.IsInstance():
+                    with self.Usd.EditContext(self.stage,self.layer):
+                        prim.SetInstanceable(False)
                 with self.Usd.EditContext(self.stage,self.rtg_layer):
                     self.port_rtgs[number]=VisualRTG(self.stage,cargo['size_ft'],
-                                                    root=rtg_path(number),x_offset=YARD_OFFSETS[number])
+                                                    root=root,x_offset=PORT_YARD_OFFSETS[number])
             motion=self.port_rtgs[number]
             motion.target_size_ft=cargo['size_ft']
             return YardDrop(self.stage,self.rtg_layer,pickup,vehicle,cargo,target,motion=motion)
@@ -852,6 +865,8 @@ class Runtime:
             else:
                 if self.port_active:raise ValueError('请先复位本轮全港仿真')
                 self.submit_order(cmd.get('flow'),cmd.get('request_id'),vehicle_id=vehicle_id)
+        elif action=='port_full':
+            self.submit_full_port()
         elif action=='port_batch':
             if self.engine.orders:raise ValueError('请先复位当前仿真再发布全港联动任务')
             try:
@@ -892,6 +907,33 @@ class Runtime:
         else:self.engine.control(action,cmd.get('value'))
         self.last_error=''
 
+    def submit_full_port(self):
+        from iecs_port import FULL_CRANES
+        vehicles = [f'ITT-{number:03d}' for number in range(1, 27)]
+        if not self.full_port_available or any(vehicle not in self.engine.vehicles for vehicle in vehicles):
+            raise ValueError('全港演示需要 24 片堆场、16 台岸桥和 26 台集卡')
+        if self.engine.orders:
+            raise ValueError('请先复位当前仿真再发布全港联动任务')
+        try:
+            for number, crane in enumerate(FULL_CRANES, 1):
+                # Lane 1 runs too close to the last crane's support at the end turn.
+                lane = 2 if crane == 'STS_16' else 1 + (number - 1) % 5
+                self.submit_port_order('unload', target_yard=number, crane=crane,
+                                       vehicle_id=vehicles[number-1], lane=lane)
+            for index, source in enumerate((*range(17, 25), 17, 18), 16):
+                self.submit_port_order('transfer', source_yard=source, target_yard=index-15,
+                                       vehicle_id=vehicles[index])
+            # A blocked vehicle can hold the road reservation that would let
+            # the truck in front of it return. Finish each full-port cycle
+            # before releasing another truck into the shared road network.
+            self.engine.max_active_trucks = 1
+            self.engine.checkpoint()
+            self.publish()
+        except Exception:
+            self.process({'action':'reset'})
+            self.apply_scene()
+            raise
+
     def submit_port_order(self,flow,request_id=None,*,source_yard=None,target_yard=None,
                           crane=None,lane=None,size_ft=20,vehicle_id=None,vessel=None):
         if self.external or not self.port_available:
@@ -901,7 +943,7 @@ class Runtime:
         if request_id:
             existing=next((o for o in self.engine.orders.values() if o['request_id']==request_id),None)
             if existing:return existing['id']
-        from iecs_port import CRANES, LEGACY_CRANES, VESSELS, PortPlanner, YARD_OFFSETS, crane_prim, install_fleet
+        from iecs_port import CRANES, FULL_CRANES, LEGACY_CRANES, VESSELS, PortPlanner, YARD_OFFSETS, PORT_YARD_OFFSETS, crane_prim, install_fleet
         from iecs_ship_pickup import ShipPickup
 
         if flow not in FLOWS or size_ft not in (20,40) or (lane is not None and lane not in range(1,6)):
@@ -913,13 +955,15 @@ class Runtime:
         default_yard=self.engine.sequence%len(YARD_OFFSETS)+1
         source_yard=default_yard if source_yard is None else source_yard
         target_yard=(source_yard%len(YARD_OFFSETS)+1 if flow=='transfer' else default_yard) if target_yard is None else target_yard
-        if source_yard not in YARD_OFFSETS or target_yard not in YARD_OFFSETS or (crane and crane not in CRANES):
-            raise ValueError('场号须为 1–8，岸桥须为 STS_01–STS_11')
+        yards = PORT_YARD_OFFSETS if self.full_port_available else YARD_OFFSETS
+        cranes = FULL_CRANES if self.full_port_available else CRANES
+        if source_yard not in yards or target_yard not in yards or (crane and crane not in cranes):
+            raise ValueError('所选场号或岸桥未配置在当前港区场景中')
         if vessel and (vessel not in VESSELS or flow not in ('load','unload')):
             raise ValueError('货船选项用于卸船入场或堆场装船')
         candidates=(crane,) if crane else (LEGACY_CRANES[self.engine.sequence%len(LEGACY_CRANES)],)
         if vessel:
-            candidates=tuple(name for name in ((crane,) if crane else CRANES)
+            candidates=tuple(name for name in ((crane,) if crane else cranes)
                              if (prim:=crane_prim(self.stage,name)) and
                              prim.GetAttribute('sts:servingVessel').Get()==VESSELS[vessel])
             if not candidates:raise ValueError('所选岸桥不服务该货船')
@@ -949,6 +993,8 @@ class Runtime:
         order['port']=True
         if any(location.get('vessel')==VESSELS['berth_03'] for location in (source,target)):
             order['dispatch_group']='berth_03'
+        if any(location.get('vessel')==VESSELS['berth_04'] for location in (source,target)):
+            order['dispatch_group']='berth_04'
         try:
             if size_ft==20:cargo['load_forward_m']=planner.load_forward(size_ft,length)
             if path:
@@ -968,8 +1014,9 @@ class Runtime:
                 self.clear_scene_layer()
                 self.apply_scene()
             raise
+        if first:
+            self.engine.max_active_trucks=len(YARD_OFFSETS)
         self.port_active=True
-        self.engine.max_active_trucks=len(YARD_OFFSETS)
         self.engine.event('order_prepared',order=oid,source=source['id'],target=target['id'])
         self.engine.checkpoint()
         return oid

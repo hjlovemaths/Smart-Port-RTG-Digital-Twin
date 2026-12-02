@@ -28,6 +28,8 @@ from iecs_geometry import TRUCK_LANE_X,YARD_ROW_ONE_X,GATE_ENTRY_STOP,GATE_ENTRY
 MAX_ACTIVE_TRUCKS=5
 QUAY_CROSSINGS=(-5.375,126.05,256.30,386.55)
 CROSS_LANE_OFFSET=1.85
+QUAY_END_TURN_Y=503.5
+QUAY_RETURN_X=-206.2
 
 FLOWS = {'unload': '卸船入场', 'load': '堆场装船', 'gate_in': '外车进场落箱',
          'gate_out': '外车提箱出场', 'transfer': '场内转栈'}
@@ -54,8 +56,13 @@ def quay(index=0):
             'point':[-246,y,1.1], 'stop':[-231.15,y,.085]}
 
 
-def gate(index=0,*,outbound=False):
+def shift_x(point, offset):
+    return [point[0]+offset,*point[1:]]
+
+
+def gate(index=0,*,outbound=False,parking_shift=0.):
     stop=GATE_EXIT_STOP if outbound else GATE_ENTRY_STOP
+    stop=shift_x(stop,parking_shift)
     return {'id':f'GATE/{index:03d}','kind':'gate',
             'point':[*stop[:2],.57], 'stop':list(stop)}
 
@@ -63,7 +70,9 @@ def gate(index=0,*,outbound=False):
 def quay_crossings(start,end,source,target):
     if target and target['kind']=='quay':
         # Enter upstream of the lift, with room to straighten out before stopping.
-        upstream=(y for y in QUAY_CROSSINGS if y+CROSS_LANE_OFFSET>end[1]+6.)
+        upstream=[y for y in QUAY_CROSSINGS if y+CROSS_LANE_OFFSET>end[1]+6.]
+        if not upstream and target.get('terminal_turn') and QUAY_END_TURN_Y>end[1]+6.:
+            upstream=[QUAY_CROSSINGS[-1]]
         return sorted(upstream,key=lambda y:(round(abs(y-start[1])+abs(y-end[1]),3),abs(y-start[1]),y))
     if source and source['kind']=='quay':
         # All five work lanes under the STS run toward decreasing scene Y.
@@ -71,7 +80,7 @@ def quay_crossings(start,end,source,target):
     return []
 
 
-def route(start,end,source=None,target=None,*,quay_cross=None):
+def route(start,end,source=None,target=None,*,quay_cross=None,parking_shift=0.):
     """Work lanes always decrease Y. Reach an upper entrance before the stop."""
     if target and target['kind'] in ('gate_entry','exit'):
         direction=-1 if target['kind']=='gate_entry' else 1
@@ -88,32 +97,36 @@ def route(start,end,source=None,target=None,*,quay_cross=None):
         # The scheduler still reserves the road before executing this segment.
         return [list(start),list(end)]
     points=[list(start)]
+    north_x,south_x=119.85+parking_shift,116.15+parking_shift
     def add(x,y):
         p=[x,y,.085]
         if distance(points[-1],p)>1e-6: points.append(p)
     if source and source['kind']=='yard':
         lower,_=BLOCKS[source['block']]
-        add(source['stop'][0],lower-1.85); add(116.15,lower-1.85)
+        add(source['stop'][0],lower-1.85); add(south_x,lower-1.85)
     elif source and source['kind']=='quay':
         choices=quay_crossings(start,end,source,None)
         if not choices:raise ValueError('No legal quay exit in current travel direction')
         crossing=quay_cross if quay_cross is not None else choices[0]
-        add(start[0],crossing-CROSS_LANE_OFFSET);add(119.85,crossing-CROSS_LANE_OFFSET)
+        add(start[0],crossing-CROSS_LANE_OFFSET);add(north_x,crossing-CROSS_LANE_OFFSET)
     if target and target['kind']=='yard':
         _,upper=BLOCKS[target['block']]
         approach=upper+1.85
-        collector=119.85 if approach>=points[-1][1] else 116.15
+        collector=north_x if approach>=points[-1][1] else south_x
         add(collector,points[-1][1]); add(collector,approach)
         add(target['stop'][0],approach); add(end[0],end[1])
     elif target and target['kind']=='quay':
         choices=quay_crossings(points[-1],end,None,target)
         if not choices:raise ValueError('No suitable upstream quay crossing')
         junction=(quay_cross if quay_cross is not None else choices[0])+CROSS_LANE_OFFSET
-        collector=119.85 if junction>=points[-1][1] else 116.15
+        collector=north_x if junction>=points[-1][1] else south_x
         add(collector,points[-1][1]); add(collector,junction)
+        if target.get('terminal_turn') and junction <= end[1]+6.:
+            add(QUAY_RETURN_X,junction); add(QUAY_RETURN_X,QUAY_END_TURN_Y)
+            junction=QUAY_END_TURN_Y
         add(end[0],junction); add(end[0],end[1])
     else:
-        collector=119.85 if end[1]>=points[-1][1] else 116.15
+        collector=north_x if end[1]>=points[-1][1] else south_x
         add(collector,points[-1][1]); add(collector,end[1]); add(end[0],end[1])
     return rounded_path(points)
 
@@ -134,11 +147,11 @@ def rounded_path(points,radius=3.):
     result.append(points[-1]);return result
 
 
-def waterfront_route(vehicle, start, end, source, target, crossing=None):
+def waterfront_route(vehicle, start, end, source, target, crossing=None, *, parking_shift=0.):
     """Join the collector from an angled bay and reverse the same approach on return."""
     spur = vehicle['parking_exit']
     collector = spur[-1]
-    north_x, south_x = collector[0], 116.15
+    north_x, south_x = collector[0], 116.15+parking_shift
     z = collector[2]
     if target:
         entry_y = ((crossing if crossing is not None else quay_crossings(collector,end,None,target)[0])
@@ -148,16 +161,16 @@ def waterfront_route(vehicle, start, end, source, target, crossing=None):
             turn_y = next(y for y in QUAY_CROSSINGS if y > collector[1] + 5)
             feeder = [[north_x,turn_y,z], [south_x,turn_y,z]]
         departure = feeder[-1] if feeder else collector
-        road = route(departure,end,target=target,quay_cross=crossing)
+        road = route(departure,end,target=target,quay_cross=crossing,parking_shift=parking_shift)
         return spur + feeder + road[1:], None
     exit_y = ((crossing if crossing is not None else quay_crossings(start,collector,source,None)[0])
               if source['kind']=='quay' else BLOCKS[source['block']][0]) - CROSS_LANE_OFFSET
     if exit_y > collector[1] - 5:
         turn_y = max(y for y in QUAY_CROSSINGS if y < collector[1] - 5)
-        road = route(start,[south_x,turn_y,z],source=source,quay_cross=crossing)
+        road = route(start,[south_x,turn_y,z],source=source,quay_cross=crossing,parking_shift=parking_shift)
         road += [[north_x,turn_y,z],collector]
     else:
-        road = route(start,collector,source=source,quay_cross=crossing)
+        road = route(start,collector,source=source,quay_cross=crossing,parking_shift=parking_shift)
     return road + list(reversed(spur[:-1])), len(road)
 
 
@@ -186,7 +199,8 @@ def work_lane(location):
 
 
 class IECS:
-    def __init__(self,db=':memory:'):
+    def __init__(self,db=':memory:',*,parking_shift=0.):
+        self.parking_shift=parking_shift
         self.db=sqlite3.connect(str(db))
         self.db.execute('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time REAL, kind TEXT, payload TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT)')
@@ -202,7 +216,7 @@ class IECS:
         self.quay_clearance=None
         self.step_gate=None
         for i in range(1,21):
-            home=[138.639, (65 if i<=10 else 160)+((i-1)%10)*5.4+2.2,.085]
+            home=[138.639+parking_shift, (65 if i<=10 else 160)+((i-1)%10)*5.4+2.2,.085]
             self.vehicles[f'ITT-{i:03d}']={'id':f'ITT-{i:03d}','number':f'{i:02d}',
                'home':home,'position':home[:],'heading':-90.,'status':'idle','order':None,'load':None}
         self.event('session_started')
@@ -211,6 +225,9 @@ class IECS:
     @property
     def road_owner(self):
         return next(iter(self.road_claims),None)
+
+    def gate_location(self,index=0,*,outbound=False):
+        return gate(index,outbound=outbound,parking_shift=self.parking_shift)
 
     def event(self,kind,**payload):
         if isinstance(payload.get('order'), str):
@@ -235,9 +252,9 @@ class IECS:
             if existing:return existing['id']
         self.sequence+=1; n=self.sequence
         if source is None:
-            source=quay(n) if flow=='unload' else gate(n) if flow=='gate_in' else yard('2C',2+((n-1)%40)*2)
+            source=quay(n) if flow=='unload' else self.gate_location(n) if flow=='gate_in' else yard('2C',2+((n-1)%40)*2)
         if target is None:
-            target=yard('3C',2+((n-1)%40)*2) if flow in ('unload','gate_in','transfer') else quay(n) if flow=='load' else gate(n,outbound=True)
+            target=yard('3C',2+((n-1)%40)*2) if flow in ('unload','gate_in','transfer') else quay(n) if flow=='load' else self.gate_location(n,outbound=True)
         if source['id'] in self.reserved or target['id'] in self.reserved:
             raise ValueError('源箱位或目标箱位已被预约')
         if any(c['location']==target['id'] for c in self.containers.values()):
@@ -289,7 +306,7 @@ class IECS:
             o['wait_reason']='等待泊位交接通道放行';return
         if o['flow'] in ('gate_in','gate_out'):
             vid=f'EXT-{o["id"][-5:]}'
-            home=list(GATE_ENTRY_STOP)
+            home=shift_x(GATE_ENTRY_STOP,self.parking_shift)
             self.vehicles[vid]={'id':vid,'number':f'E{int(vid[4:]):02d}','home':home,'position':home[:],
                     'heading':-90.,'status':'waiting_gate','order':None,'load':None}
             v=self.vehicles[vid]
@@ -340,8 +357,8 @@ class IECS:
         if not o['path']:
             def plan_path(crossing=None):
                 if v.get('parking_exit') and o['step'] in (0,4):
-                    return waterfront_route(v,v['position'],end,source,target,crossing)
-                return route(v['position'],end,source,target,quay_cross=crossing),None
+                    return waterfront_route(v,v['position'],end,source,target,crossing,parking_shift=self.parking_shift)
+                return route(v['position'],end,source,target,quay_cross=crossing,parking_shift=self.parking_shift),None
 
             if self.quay_clearance and any(loc and loc['kind']=='quay' for loc in (source,target)):
                 obstacle=None
@@ -454,7 +471,7 @@ class IECS:
                 continue
             if v['status']=='entering_gate':
                 o['step_name']='驶向入口前方'
-                if self._move(o,v,GATE_ENTRY_FRONT_STOP,dt,target={'kind':'gate_entry'}):
+                if self._move(o,v,shift_x(GATE_ENTRY_FRONT_STOP,self.parking_shift),dt,target={'kind':'gate_entry'}):
                     v['status']='working'
                 if o['wait_reason']:o['wait_s']+=dt
                 continue
@@ -473,10 +490,10 @@ class IECS:
             elif step==4:
                 if o['flow']=='gate_out':
                     o['step_name']='载箱直行出闸'
-                    done=self._move(o,v,GATE_EXIT_END,dt,source=o['target'],target={'kind':'exit'})
+                    done=self._move(o,v,shift_x(GATE_EXIT_END,self.parking_shift),dt,source=o['target'],target={'kind':'exit'})
                 elif o['flow']=='gate_in':
                     o['step_name']='空车出闸'
-                    done=self._move(o,v,GATE_EXIT_END,dt,source=o['target'],target=gate(outbound=True))
+                    done=self._move(o,v,shift_x(GATE_EXIT_END,self.parking_shift),dt,source=o['target'],target=self.gate_location(outbound=True))
                 else:
                     o['step_name']='空车归位';done=self._move(o,v,v['home'],dt,source=o['target'])
             if o['wait_reason']:o['wait_s']+=dt

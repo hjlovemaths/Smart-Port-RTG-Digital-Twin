@@ -38,16 +38,18 @@ def _region(name, x_min, y_min, x_max, y_max, kind):
     return {"name": name, "kind": kind, "sw": map_coordinates(x_max, y_min), "ne": map_coordinates(x_min, y_max)}
 
 
-def _map_layout():
+def _map_layout(stage):
     from build_ground_traffic_network import CAUSEWAYS, GATE_Y
     from yard_coordinate_mapping import YARD_BLOCKS, YARD_LAYOUT_START_Y_M
+    from yard_extension_layout import (
+        DECK_END_X, DECK_START_X, DECK_Y_RANGE, EXTENSION_ROOT, EXTENSION_YARDS,
+        PUBLIC_AREA_ROOT, PUBLIC_AREA_X_RANGE, PUBLIC_AREA_Y_RANGE,
+    )
 
+    shift = _attr(stage.GetPrimAtPath(EXTENSION_ROOT), "yard:parkingShiftX", 0)
     regions = [
         _region("岸桥码头", -256, -10, -201.5, 505, "land"),
         _region("堆场", -101.5, -12, 154, 503, "land"),
-        _region("停车区", 129, 63, 148, 212, "parking"),
-        _region("停车区", 128, 290, 148, 346, "parking"),
-        _region("闸口", 125, GATE_Y - 5, 151, GATE_Y + 5, "bridge"),
     ]
     regions.extend(_region("", -202, y - 3.7, -101, y + 3.7, "bridge") for y in CAUSEWAYS)
     regions.extend(
@@ -55,13 +57,29 @@ def _map_layout():
                 88, YARD_LAYOUT_START_Y_M + block.end_m, "yard")
         for block in YARD_BLOCKS
     )
+    x_max = 166
+    if stage.GetPrimAtPath(EXTENSION_ROOT):
+        x_max = DECK_END_X + 12
+        regions.append(_region("扩建堆场", DECK_START_X, DECK_Y_RANGE[0], DECK_END_X, DECK_Y_RANGE[1], "land"))
+        regions.extend(_region(block.name, min(EXTENSION_YARDS.values()) - 5, YARD_LAYOUT_START_Y_M + block.start_m,
+                               max(EXTENSION_YARDS.values()) + 11, YARD_LAYOUT_START_Y_M + block.end_m, "yard")
+                       for block in YARD_BLOCKS)
+        if stage.GetPrimAtPath(PUBLIC_AREA_ROOT):
+            regions.append(_region("公共服务区", PUBLIC_AREA_X_RANGE[0], PUBLIC_AREA_Y_RANGE[0],
+                                   PUBLIC_AREA_X_RANGE[1], PUBLIC_AREA_Y_RANGE[1], "public"))
+    regions.extend((
+        _region("停车区", 129 + shift, 63, 148 + shift, 212, "parking"),
+        _region("停车区", 128 + shift, 290, 148 + shift, 346, "parking"),
+        _region("闸口", 125 + shift, GATE_Y - 5, 151 + shift, GATE_Y + 5, "bridge"),
+    ))
     return {
         "name": "演示坐标 · 场景 +Y 向东，−X 向北",
         "origin": map_coordinates(0, 0),
-        "bounds": _region("", -276, -26, 166, 522, "water"),
+        "bounds": _region("", -276, -26, x_max, 522, "water"),
+        "aspect_ratio": 548 / (x_max + 276),
         "regions": regions,
         # Center of the existing control center in build_port_service_areas.py.
-        "control_center": map_coordinates(138, 470),
+        "control_center": map_coordinates(138 + shift, 470),
     }
 
 
@@ -86,7 +104,7 @@ def _device_root(hit_path):
     suffix = hit_path.split("/")
     if hit_path == RTG_ROOT or hit_path.startswith(RTG_ROOT + "/"):
         return RTG_ROOT, "rtg", "主 RTG"
-    if hit_path.startswith(PORT_ROOT + "/") and re.fullmatch(r"RTG_0[1-8]", suffix[3]):
+    if hit_path.startswith(PORT_ROOT + "/") and re.fullmatch(r"RTG_(0[1-9]|1\d|2[0-4])", suffix[3]):
         return "/".join(suffix[:4]), "rtg", suffix[3]
     if hit_path.startswith(RTG_STATIC):
         root = "/".join(suffix[:4])
@@ -170,8 +188,10 @@ def _sts_axes(stage, path, prim):
 def _port_rtgs(stage):
     from rtg_transfer_motion import YARD_OFFSETS, rtg_path
     from yard_coordinate_mapping import RTG_LATERAL_ALIGNMENT_X_M, YARD_COLUMN_CENTERS_X
+    from yard_extension_layout import EXTENSION_YARDS
 
-    fleet = {rtg_path(number): number for number in YARD_OFFSETS if stage.GetPrimAtPath(rtg_path(number))}
+    fleet = {rtg_path(number): number for number in (*YARD_OFFSETS, *EXTENSION_YARDS)
+             if stage.GetPrimAtPath(rtg_path(number))}
     if not any(path != RTG_ROOT for path in fleet):
         return {}, {}
     centers = tuple(reversed(YARD_COLUMN_CENTERS_X))
@@ -215,7 +235,9 @@ def _device(stage, description, transforms, fleet, static_roots):
         from rtg_live_control import GANTRY_PATH
 
         anchor = stage.GetPrimAtPath(path + GANTRY_PATH.removeprefix(RTG_ROOT)) or prim
-        if visible:
+        if visible and prim.IsInstance():
+            basis = "扩建堆场待命模型"
+        elif visible:
             axes, basis = _rtg_axes(stage, time, path)
         else:
             basis = "待命 · 全港联动时显示作业模型"
@@ -292,4 +314,4 @@ def device_map_state(stage, time):
         description = _device_root(path)
         if description and (device := _device(stage, description, transforms, fleet, static_roots)):
             devices.append(device)
-    return {"map": _map_layout(), "devices": devices}
+    return {"map": _map_layout(stage), "devices": devices}

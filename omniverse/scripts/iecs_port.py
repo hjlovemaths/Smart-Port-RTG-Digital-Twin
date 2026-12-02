@@ -4,16 +4,21 @@ import re
 
 from pxr import Gf, Usd, UsdGeom
 
-from iecs_core import gate, quay_crossings, yard
+from iecs_core import quay_crossings, yard
 from iecs_geometry import QUAY_PICKUP_LANE_X, TRUCK_LANE_X, front_20ft_load_forward
 from large_vessel_layout import SHIP
 from rtg_transfer_motion import YARD_OFFSETS, rtg_id, rtg_path
 from ship_transfer_plan import crane_state, solve
 from yard_inventory_loader import PORT_DEMO_YARDS_ROOT, container_center_y_for_bay
+from yard_coordinate_mapping import VISUAL_YARD_LAYOUT_CENTER_X_M
+from yard_extension_layout import EXTENSION_YARDS
 
 LEGACY_CRANES = tuple(f'STS_{number:02d}' for number in range(1, 8))
 CRANES = tuple(f'STS_{number:02d}' for number in range(1, 12))
-VESSELS = {'berth_01': SHIP, 'berth_02': SHIP + '_BERTH_02', 'berth_03': SHIP + '_BERTH_03'}
+FULL_CRANES = tuple(f'STS_{number:02d}' for number in range(1, 17))
+PORT_YARD_OFFSETS = {**YARD_OFFSETS, **{n: x - VISUAL_YARD_LAYOUT_CENTER_X_M for n, x in EXTENSION_YARDS.items()}}
+VESSELS = {f'berth_{number:02d}': SHIP if number == 1 else f'{SHIP}_BERTH_{number:02d}'
+           for number in range(1, 5)}
 QUAY_HANDOFF_LANES = (1, 2, 3, 4, 5)
 SIM_SHIP_HOIST_MIN = -.16  # The native compact vessel's lowest deck box is below the original demo lift datum.
 # The landside trolley rail on the composed STS model continues beyond lane 5.
@@ -22,7 +27,7 @@ YARD_BOX = re.compile(r'/Bay_([1234]C)_(\d+)/R01_T\d+_Container$')
 
 
 def crane_prim(stage, crane):
-    root = '/World/STSControls/' if crane in LEGACY_CRANES else '/World/ImportedCranes/'
+    root = '/World/STSControls/' if crane in (*LEGACY_CRANES, 'STS_12') else '/World/ImportedCranes/'
     return stage.GetPrimAtPath(root + crane)
 
 
@@ -112,7 +117,7 @@ class PortPlanner:
             y = container_center_y_for_bay(block, bay, 20)
             slot = dict(id=f'{block}{bay:03d}/R1/T1', kind='yard', block=block, bay=bay,
                         point=[6.433333, y, .57], stop=[TRUCK_LANE_X, y, .085])
-        offset = YARD_OFFSETS[number]
+        offset = PORT_YARD_OFFSETS[number]
         slot['id'] = f'Y{number:02d}/' + slot['id']
         slot['point'][0] += offset
         slot['point'][2] = .12 + height / 2
@@ -160,7 +165,7 @@ class PortPlanner:
         vessel = prim.GetAttribute('sts:servingVessel').Get() if prim else None
         if not vessel:
             raise ValueError(f'{crane} 未配置作业船舶')
-        if crane in LEGACY_CRANES:
+        if crane in (*LEGACY_CRANES, 'STS_12'):
             state = crane_state(self.stage, prim)
             set_port_motion_limits(state)
             reach = lambda point: solve(self.stage, state, point)
@@ -195,7 +200,8 @@ class PortPlanner:
             for number in lanes:
                 x = QUAY_PICKUP_LANE_X + (number - 1) * 3.2
                 stop = [x, center[1] + forward, .085]
-                if not quay_crossings(stop, stop, None, {'kind': 'quay'}):
+                terminal_turn = vessel == VESSELS['berth_04']
+                if not quay_crossings(stop, stop, None, {'kind': 'quay', 'terminal_turn': terminal_turn}):
                     continue
                 truck_top = (self.vehicle['deck_z'] if self.vehicle else (.685 if loading else .625)) + box_height
                 box_top = z + box_height / 2
@@ -207,7 +213,7 @@ class PortPlanner:
                 except ValueError:
                     continue
                 return dict(id=slot_id, kind='quay', lane=number, equipment=crane, vessel=vessel,
-                            point=[center[0], center[1], z], stop=stop), path, box_height, box_length
+                            point=[center[0], center[1], z], stop=stop, terminal_turn=terminal_turn), path, box_height, box_length
         raise ValueError(f'{crane} 当前没有可用的 {size} 尺船箱位或车道')
 
     def order(self, flow, source_yard, target_yard, crane, lane, size):
@@ -215,7 +221,7 @@ class PortPlanner:
         if flow == 'unload':
             source, path, height, length = self.quay_slot(crane, size, lane)
         elif flow == 'gate_in':
-            source, path, height, length = gate(n), None, .904353, 2.475 if size == 20 else 5.15
+            source, path, height, length = self.engine.gate_location(n), None, .904353, 2.475 if size == 20 else 5.15
         else:
             source, path, height, length = self.yard_pick(source_yard, size)
         if self.vehicle and path:
@@ -226,7 +232,7 @@ class PortPlanner:
         if flow == 'load':
             target, _, _, _ = self.quay_slot(crane, size, lane, loading=True, height=height, length=length)
         elif flow == 'gate_out':
-            target = gate(n, outbound=True)
+            target = self.engine.gate_location(n, outbound=True)
         else:
             target = self.yard_drop(target_yard, size, height, length)
         return source, target, path, length

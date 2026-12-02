@@ -42,20 +42,24 @@ def author_port_rtgs(stage):
         visibility = UsdGeom.Tokens.inherited if number in (1, 8) else UsdGeom.Tokens.invisible
         crane.CreateVisibilityAttr(visibility)
         _home_matrix(crane, base * tr(parent_inv.TransformDir(Gf.Vec3d(shift, 0, 0))))
-        for axis in (GANTRY_PATH, TROLLEY_PATH, HOIST_PATH):
-            member = UsdGeom.Xformable(stage.GetPrimAtPath(path + axis.removeprefix(PRIMARY_ROOT)))
-            origin = UsdGeom.Xformable(stage.GetPrimAtPath(axis)).GetLocalTransformation(time)
-            _home_matrix(member, origin)
-        for side in ('FRONT', 'REAR'):
-            telescope = HOIST_PATH + '/ANIM_CTRL_SPREADER_TELESCOPE_' + side
-            member = UsdGeom.Xformable(stage.GetPrimAtPath(path + telescope.removeprefix(PRIMARY_ROOT)))
-            origin = UsdGeom.Xformable(stage.GetPrimAtPath(telescope)).GetLocalTransformation(time)
-            _home_matrix(member, origin)
-            member.GetPrim().CreateAttribute(
-                'xformOp:translate:' + SPREADER_LIVE_TELESCOPE_OP_SUFFIX, Sdf.ValueTypeNames.Double3
-            ).Set(Gf.Vec3d(0))
-        rope = UsdGeom.BasisCurves.Get(stage, path + ROPE_SYSTEM_PATH.removeprefix(PRIMARY_ROOT))
-        rope.GetPointsAttr().Set(UsdGeom.BasisCurves.Get(stage, ROPE_SYSTEM_PATH).GetPointsAttr().Get(time))
+        author_rtg_home_parts(stage, path, time)
+
+
+def author_rtg_home_parts(stage, path, time):
+    for axis in (GANTRY_PATH, TROLLEY_PATH, HOIST_PATH):
+        member = UsdGeom.Xformable(stage.GetPrimAtPath(path + axis.removeprefix(PRIMARY_ROOT)))
+        origin = UsdGeom.Xformable(stage.GetPrimAtPath(axis)).GetLocalTransformation(time)
+        _home_matrix(member, origin)
+    for side in ('FRONT', 'REAR'):
+        telescope = HOIST_PATH + '/ANIM_CTRL_SPREADER_TELESCOPE_' + side
+        member = UsdGeom.Xformable(stage.GetPrimAtPath(path + telescope.removeprefix(PRIMARY_ROOT)))
+        origin = UsdGeom.Xformable(stage.GetPrimAtPath(telescope)).GetLocalTransformation(time)
+        _home_matrix(member, origin)
+        member.GetPrim().CreateAttribute(
+            'xformOp:translate:' + SPREADER_LIVE_TELESCOPE_OP_SUFFIX, Sdf.ValueTypeNames.Double3
+        ).Set(Gf.Vec3d(0))
+    rope = UsdGeom.BasisCurves.Get(stage, path + ROPE_SYSTEM_PATH.removeprefix(PRIMARY_ROOT))
+    rope.GetPointsAttr().Set(UsdGeom.BasisCurves.Get(stage, ROPE_SYSTEM_PATH).GetPointsAttr().Get(time))
 
 
 def _home_matrix(xform, matrix):

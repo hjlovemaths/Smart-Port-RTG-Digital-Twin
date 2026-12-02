@@ -176,7 +176,7 @@ def current_tasks(stage):
             "name", "simulation_time", "paused", "speed", "orders", "vehicles", "alarms", "reservations", "equipment", "mode"}}
         iecs_status.update(running=True, error=iecs.last_error, mixed_pending=list(iecs.mixed_pending))
         cached = getattr(iecs,"cached",{})
-        for key in ("port_available", "port_equipment", "port_vessels"):
+        for key in ("port_available", "full_port_available", "port_equipment", "port_vessels"):
             if key in cached:iecs_status[key]=cached[key]
         if iecs.external:
             iecs_status.update(mode="external",external=iecs.external.snapshot())

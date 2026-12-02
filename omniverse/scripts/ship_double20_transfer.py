@@ -54,7 +54,7 @@ def plan_double20(stage,source_bay,source_side,row_from_side,target_bay,target_r
     empty,loaded,info=loading_routes(stage,40,dims[1],stop,first_stop[1])
     for slot in slots:
         slot['yard_contact_m'][2]=slot['yard_vehicle_stop_m'][2]=loaded[-1][2]
-    home,backing=return_routes(second_stop,info['truck_park_m'])
+    home,backing=return_routes(second_stop,info['truck_park_m'],parking_shift=info['parking_shift'])
     info.update(truck_route_return=home,truck_route_parking=backing)
     fields=('source_path','source_location','source_pick_m','cargo_dimensions_m','target_bay','target_row','target_tier','target_center_m','support_path','support_bounds')
     result=dict(first)

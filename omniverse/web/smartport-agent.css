@@ -37,6 +37,7 @@
 #web-device-map .map-region{box-sizing:border-box;position:absolute;background:#304858;border:1px solid #496574;color:#d6e3ec;text-align:center;font-size:10px;pointer-events:none;overflow:hidden}
 #web-device-map .map-region[data-kind="yard"]{background:#3d564e;border-color:#6d7f70}
 #web-device-map .map-region[data-kind="parking"]{background:#65614c}
+#web-device-map .map-region[data-kind="public"]{background:#47644d;border-color:#778c65}
 #web-device-map .map-region[data-kind="bridge"]{background:#526474}
 #web-device-map .map-landmark{position:absolute;z-index:1;width:6px;height:6px;border:1px solid #102631;border-radius:2px;background:#f4db87;transform:translate(-50%,-50%);pointer-events:none}
 #web-device-map .map-landmark span{position:absolute;right:9px;top:50%;transform:translateY(-50%);padding:1px 3px;border-radius:3px;background:#102631f5;color:#fff1bf;font-size:10px;white-space:nowrap}

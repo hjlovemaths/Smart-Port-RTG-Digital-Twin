@@ -96,12 +96,12 @@ TOOLS = (
           "block": enum("1C", "2C", "3C", "4C"), "reset_inventory": BOOL,
           "bay_min": number(1, 91, True), "bay_max": number(1, 91, True),
           "inventory_seed": number(0, 2147483647, True)}, ("action",)),
-    tool("control_iecs", "Schedule simulated unload/load/gate-in/gate-out/yard transfer. Use submit with truck_number to dispatch a specific numbered truck for unload, load or transfer. Waterfront trucks 21–26 use port-wide scheduling and accept one 20ft or 40ft demo box. For port-wide work use submit with port=true, optionally selecting source_yard, target_yard, vessel, crane and lane. For the new middle vessel, use vessel=berth_03 with size_ft=20 and optionally crane=STS_08 through STS_11. port_batch runs the eight baseline orders. Uses reversible demo layers.",
-         {"action": enum("status", "start", "submit", "mixed", "port_batch", "pause", "resume", "reset", "speed", "check_scene", "inventory_preview", "focus", "stop"),
+    tool("control_iecs", "Schedule simulated unload/load/gate-in/gate-out/yard transfer. port_full queues 26 orders covering 24 yards and RTGs, 16 quay cranes and all 26 internal trucks. port_batch queues the eight baseline orders. Use submit with port=true and optional source_yard, target_yard, vessel, crane, lane, and truck_number for single orders. Uses reversible demo layers.",
+         {"action": enum("status", "start", "submit", "mixed", "port_batch", "port_full", "pause", "resume", "reset", "speed", "check_scene", "inventory_preview", "focus", "stop"),
           "flow": enum("unload", "load", "gate_in", "gate_out", "transfer"), "speed": {"type": "integer", "enum": [1, 5, 10, 20]},
-          "port": BOOL, "source_yard": number(1, 8, True), "target_yard": number(1, 8, True),
-          "crane": enum(*(f"STS_{i:02d}" for i in range(1, 12))), "lane": number(1, 5, True),
-          "vessel": enum("berth_01", "berth_02", "berth_03"),
+          "port": BOOL, "source_yard": number(1, 24, True), "target_yard": number(1, 24, True),
+          "crane": enum(*(f"STS_{i:02d}" for i in range(1, 17))), "lane": number(1, 5, True),
+          "vessel": enum("berth_01", "berth_02", "berth_03", "berth_04"),
           "size_ft": {"type": "integer", "enum": [20, 40]}, "truck_number": number(1, 26, True),
           **IECS_ORDER_SELECTORS}, ("action",)),
     tool("control_live_twin", "Read status or start/stop the existing local TwinState receiver. Receives PLC/RCMS data to visualize the twin; never writes PLC commands. Stop simulation before starting a live receiver.",
@@ -196,7 +196,7 @@ def needs_approval(name, arguments):
     action = arguments.get("action")
     return (
         name == "control_sts_task" and action in {"start_unload", "start_double20", "reset", "resume"}
-        or name == "control_iecs" and action in {"submit", "mixed", "port_batch", "reset", "resume"}
+        or name == "control_iecs" and action in {"submit", "mixed", "port_batch", "port_full", "reset", "resume"}
         or name == "control_rtg_simulation" and action in {"start", "clear_task", "start_scenarios", "continue_scenarios"}
         or name == "control_live_twin" and action == "start"
         or name == "control_gamepad" and action in {"start", "position_for_pick"}

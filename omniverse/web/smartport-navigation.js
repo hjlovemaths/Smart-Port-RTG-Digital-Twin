@@ -1,4 +1,4 @@
-import {createSceneInspector} from './smartport-device-map.js?v=4';
+import {createSceneInspector} from './smartport-device-map.js?v=5';
 
 // Model-view controls run before the SDK's document handlers, including when
 // its transparent cursor layer (rather than the video) receives the event.

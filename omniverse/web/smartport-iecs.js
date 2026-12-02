@@ -33,7 +33,8 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
         <button class="iecs-primary" data-action="start">启动仿真</button>
         <button class="iecs-primary" data-action="submit">提交一单</button>
         <button data-action="mixed">混合作业（5 单并行）</button>
-        <button data-action="port_batch" hidden>全港联动（8 单）</button>
+        <button data-action="port_batch" hidden>基础联动（8 单）</button>
+        <button class="iecs-primary" data-action="port_full" hidden>全港联动（26 单）</button>
         <button data-action="focus">聚焦当前任务</button>
       </div>
     </section>
@@ -471,13 +472,22 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     for (const button of host.querySelectorAll('button[data-action]')) {
       const action = button.dataset.action;
       if (action === 'port_batch') button.hidden = !state.port_available;
+      if (action === 'port_full') button.hidden = !state.full_port_available;
       if (action === 'mixed') button.hidden = !!state.port_available;
       button.disabled = pending || !!external || (action === 'start' ? state.running :
         !state.running ||
-        (['mixed','port_batch'].includes(action) && orders.length > 0) || (action === 'focus' && !working) ||
+        (['mixed','port_batch','port_full'].includes(action) && orders.length > 0) || (action === 'focus' && !working) ||
         (action === 'pause' && state.paused) || (action === 'resume' && !state.paused));
     }
     portOptions.hidden = !state.port_available;
+    for (const select of [sourceYard, targetYard]) {
+      const count = state.full_port_available ? 24 : 8;
+      if (select.options.length !== count + 1) {
+        const selected = select.value;
+        select.innerHTML = '<option value="">自动分配</option>' + choices(count, number => `${number} 号场`);
+        if (Number(selected) <= count) select.value = selected;
+      }
+    }
     portOptions.querySelector('[data-source-yard]').hidden = !['load','gate_out','transfer'].includes(flow.value);
     portOptions.querySelector('[data-target-yard]').hidden = !['unload','gate_in','transfer'].includes(flow.value);
     const quay = ['unload','load'].includes(flow.value);
