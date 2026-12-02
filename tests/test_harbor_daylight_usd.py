@@ -3,10 +3,12 @@ from pathlib import Path
 import sys
 import unittest
 import tempfile
+from types import ModuleType
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'omniverse/scripts'))
 try:
-    from pxr import Sdf, Usd, UsdGeom, UsdLux, UsdShade
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 except ImportError:
     raise unittest.SkipTest("Requires the Kit Python USD bindings")
 
@@ -120,6 +122,41 @@ class DaylightUSDTests(unittest.TestCase):
             self.lamp.GetExposureAttr().Set(-.8)
         tod.apply_time(self.stage, 3, configure=False)
         self.assertAlmostEqual(self.lamp.GetExposureAttr().Get(), -.8, places=5)
+
+    def test_stream_background_survives_late_products_and_time_changes(self):
+        carb = ModuleType("carb")
+        carb.settings = ModuleType("carb.settings")
+        carb.settings.get_settings = lambda: {tod.STREAM_SKY_SETTING: True}
+        source = "omni:rtx:background:source:type"
+        color = "omni:rtx:background:source:color"
+        product = self.stage.GetPrimAtPath("/Render/Viewport")
+        dome = self.stage.GetPrimAtPath(weather.DAY_SKY_PATH)
+        with patch.dict(sys.modules, {"carb": carb, "carb.settings": carb.settings}):
+            self.assertTrue(tod.sync_stream_background(self.stage, product.GetPath()))
+            self.assertEqual(product.GetAttribute(source).Get(), "color")
+            self.assertEqual(product.GetAttribute(color).Get(), Gf.Vec3f(*weather.DAY_BACKGROUND_FALLBACK_COLOR))
+            self.assertFalse(dome.GetRelationship("material:binding"))
+            self.assertFalse(tod.sync_stream_background(self.stage, "/Render/LateViewport"))
+
+            tod.apply_time(self.stage, 0, configure=False)
+            night = product.GetAttribute(color).Get()
+            self.assertEqual(product.GetAttribute(source).Get(), "color")
+            self.assertTrue(0 < night[0] < night[1] < night[2] < .1)
+            material, _ = UsdShade.MaterialBindingAPI(dome).ComputeBoundMaterial()
+            self.assertEqual(str(material.GetPath()), harbor.SKY_MATERIAL)
+
+            with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
+                late = self.stage.DefinePrim("/Render/LateViewport", "RenderProduct")
+            self.assertTrue(tod.sync_stream_background(self.stage, late.GetPath()))
+            self.assertEqual(late.GetAttribute(color).Get(), night)
+            for mode in ("rain", "fog", "day"):
+                with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
+                    root = self.stage.GetPrimAtPath(weather.ENVIRONMENT_ROOT_PATH)
+                    weather._set_attribute(root, weather.ENVIRONMENT_MODE_ATTRIBUTE, mode, "Token")
+                tod.apply_time(self.stage, 12, configure=False)
+                self.assertEqual(late.GetAttribute(source).Get(), "color")
+                self.assertGreater(late.GetAttribute(color).Get()[0], .15)
+            self.assertEqual(late.GetAttribute(color).Get(), Gf.Vec3f(*weather.DAY_BACKGROUND_FALLBACK_COLOR))
 
 
 if __name__ == '__main__':

@@ -3,6 +3,7 @@ import ctypes,time,queue,threading,io
 from contextlib import contextmanager
 from pxr import Sdf,Usd,UsdUtils
 from spectator_stream import DRIVER_SIGNAL_PORTS
+from smart_port_time_of_day import STREAM_SKY_SETTING, STREAM_SKY_SYNC_INTERVAL_SECONDS, sync_stream_background
 
 DRIVER_SIGNAL_PORT=DRIVER_SIGNAL_PORTS['driver']
 DRIVER_MEDIA_PORT=48006
@@ -171,7 +172,7 @@ class DriverViewport:
         import omni.kit.app
         import omni.usd
         self.closed=False;self.texture=None;self.error='';self.encoder=None
-        self.pending=False;self.next_frame=0.
+        self.pending=False;self.next_frame=0.;self.next_sky_check=0.
         self.resolution=tuple(DRIVER_RESOLUTION if resolution is None else resolution)
         self.fps=DRIVER_FPS if fps is None else fps
         self.capture_ms=0.;self.capture_fps=0.;self.capture_count=0;self.capture_since=time.monotonic()
@@ -213,6 +214,10 @@ class DriverViewport:
             self.texture=create_hydra_texture(self.texture_name,*self.resolution,
                 self.context_name,self._camera,'rtx',is_async=True,is_async_low_latency=False,hydra_tick_rate=self.fps)
         now=time.monotonic()
+        if self.texture and self.settings.get(STREAM_SKY_SETTING) and now >= self.next_sky_check:
+            path = self.texture.get_render_product_path()
+            if path and sync_stream_background(self.stage, path):
+                self.next_sky_check = now + STREAM_SKY_SYNC_INTERVAL_SECONDS
         if not self.texture or self.pending or now+1e-6<self.next_frame:return
         try:aovs=self.texture.get_aov_info(aov_name='LdrColor',include_texture=True)
         except RuntimeError:return

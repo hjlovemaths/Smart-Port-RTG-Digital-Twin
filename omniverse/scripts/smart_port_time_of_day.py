@@ -4,6 +4,8 @@ import time
 
 TIME_ATTRIBUTE = "smartPort:timeOfDayHours"
 VIEWPORT_SETTLE_SECONDS = .75
+STREAM_SKY_SETTING = "/smartport/webrtc/stableSkyBackground"
+STREAM_SKY_SYNC_INTERVAL_SECONDS = .25
 
 
 def _viewport_product_key(stage):
@@ -110,6 +112,48 @@ def current_hour(stage):
     return float(w._get_attribute_value(root, TIME_ATTRIBUTE, fallback))
 
 
+def sync_stream_background(stage, product_path=None):
+    """Keep the streamed sky visible when RTX has no baked lighting dome."""
+    try:
+        import carb.settings
+    except ImportError:
+        return False
+    if not carb.settings.get_settings().get(STREAM_SKY_SETTING):
+        return False
+
+    from pxr import Gf
+    import smart_port_environment as w
+
+    root = _optional_prim(stage, w.ENVIRONMENT_ROOT_PATH)
+    if root is None:
+        return False
+    if product_path is None:
+        products = [prim for prim in stage.Traverse() if prim.GetTypeName() == "RenderProduct"]
+    else:
+        product = _optional_prim(stage, str(product_path)) if product_path else None
+        products = [product] if product is not None and product.GetTypeName() == "RenderProduct" else []
+    if not products:
+        return False
+    mode = w.current_environment_mode(stage)
+    daylight = lighting_at(current_hour(stage))["daylight"]
+    if mode == "fog":
+        amount = w.normalize_fog_amount(w._get_attribute_value(root, w.FOG_AMOUNT_ATTRIBUTE, None))
+        color = tuple((c + (1 - c) * .55) * (.025 + .975 * daylight)
+                      for c in w.FOG_AMOUNT_BACKGROUND_COLORS[amount])
+    elif mode == "rain":
+        color = tuple(c * (.08 + .92 * daylight) for c in w.ENVIRONMENT_PRESETS[mode].background_color)
+    else:
+        color = tuple(night + (day - night) * daylight
+                      for night, day in zip((.008, .015, .04), w.DAY_BACKGROUND_FALLBACK_COLOR))
+    with w._session_edit_context(stage):
+        for product in products:
+            w._set_attribute_if_changed(product, "omni:rtx:background:source:color", Gf.Vec3f(*color), "Color3f")
+            w._set_attribute_if_changed(product, "omni:rtx:post:compositing:postTonemapBackgroundComposite",
+                                        mode == "fog", "Bool")
+            w._set_attribute_if_changed(product, "omni:rtx:background:source:type", "color", "Token")
+    return True
+
+
 def apply_time(stage, hour, configure=True):
     import smart_port_environment as w
     p = lighting_at(hour)
@@ -166,6 +210,7 @@ def apply_time(stage, hour, configure=True):
         if procedural:
             from harbor_daylight import configure as configure_daylight
             configure_daylight(stage, p, enabled=mode in ('day', 'night'))
+    sync_stream_background(stage)
     return p
 
 
@@ -177,6 +222,8 @@ def reapply_if_set(stage):
     hour = w._get_attribute_value(root, TIME_ATTRIBUTE, None)
     if hour is not None:
         apply_time(stage, hour, configure=False)
+    else:
+        sync_stream_background(stage)
 
 
 def build_controls(owner):
