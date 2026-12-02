@@ -63,6 +63,8 @@ OMNIVERSE_ROOT = _resolve_omniverse_root()
 DEFAULT_CONFIG_PATH = OMNIVERSE_ROOT / "config" / "cameras" / "Cam_RTG_220.json"
 DEFAULT_RTSP_TEMPLATE = "rtsp://{user}:{password}@{ip}:{port}/axis-media/media.amp?camera={line}"
 PRIMARY_RTG_PATH = "/World/PortAndRTG/RTG_PRIMARY_DYNAMIC"
+RTG06_PATH = "/World/PortAndRTG/RTG_06"
+RTG06_CAMERA_MARKERS = "rtg:cameraMarkers"
 MARKER_ROOT = PRIMARY_RTG_PATH + "/RTG_CAMERA_MARKERS"
 LEGACY_MARKER_ROOT = "/World/RTGCameraMarkers"
 # Only a marker-like leaf is accepted.  Matching the complete USD path caused
@@ -235,6 +237,21 @@ def _selected_marker_number(path: str) -> Optional[int]:
             return int(match.group(1))
         except (TypeError, ValueError):
             return None
+    return None
+
+
+def rtg06_camera_number(stage: Any, path: str) -> Optional[int]:
+    """Resolve a CAD camera or its number plate by the authored sequence."""
+
+    if stage is None or not path.startswith(f"{RTG06_PATH}/"):
+        return None
+    prim = stage.GetPrimAtPath(path)
+    while prim and str(prim.GetPath()) != RTG06_PATH:
+        sequence = prim.GetAttribute("camera:sequence")
+        number = sequence.Get() if sequence else None
+        if type(number) is int and 1 <= number <= 32:
+            return number
+        prim = prim.GetParent()
     return None
 
 
@@ -527,11 +544,18 @@ class RtgCameraPopupService:
         if paths:
             print(f"[RTG Camera] selected prim ({source}): {paths[0]}")
         for path in paths:
-            seq = _selected_marker_number(path)
+            crane = None
+            if path.startswith(f"{RTG06_PATH}/"):
+                import omni.usd
+
+                seq = rtg06_camera_number(omni.usd.get_context().get_stage(), path)
+                crane = "RTG06"
+            else:
+                seq = _selected_marker_number(path)
             if seq is None:
                 continue
             if seq in self.cameras:
-                self.open_camera(seq)
+                self.open_camera(seq, crane=crane)
             else:
                 self._show_unconfigured(seq, path)
             self._clear_selection_gizmo()
@@ -573,7 +597,7 @@ class RtgCameraPopupService:
         finally:
             self._clearing_selection = False
 
-    def open_camera(self, seq: int) -> None:
+    def open_camera(self, seq: int, *, crane: Optional[str] = None) -> None:
         camera = self.cameras.get(seq)
         if camera is None:
             self._show_unconfigured(seq, f"C{seq}")
@@ -581,8 +605,9 @@ class RtgCameraPopupService:
         if self._reader:
             self._reader.stop()
         self._selected_seq = seq
+        title = f"{crane} · C{seq}" if crane else f"Camera C{seq}"
         self._set_window_text(
-            f"Camera C{seq} · {camera.brand or 'RTSP'}",
+            f"{title} · {camera.brand or 'RTSP'}",
             f"Connecting…\n{_safe_rtsp_url(camera.rtsp_url)}",
         )
         if self._window is not None:

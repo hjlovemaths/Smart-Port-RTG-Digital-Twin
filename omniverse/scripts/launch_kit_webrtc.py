@@ -9,17 +9,39 @@ import os
 from pathlib import Path
 import socket
 import subprocess
-from spectator_stream import SPECTATOR_SIGNAL_PORTS
+from spectator_stream import SPECTATOR_SIGNAL_PORTS, SPECTATOR_TARGET_FPS
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PACED_RENDER_PROFILES = ("balanced", "performance")
+
+
+def balanced_run_loop_settings(fps: int) -> dict[str, bool | int | str]:
+    rate = max(2 * SPECTATOR_TARGET_FPS, fps)
+    settings = {
+        "/app/runLoopsGlobal/syncToPresent": False,
+        "/exts/omni.kit.renderer.core/present/enabled": True,
+        "/exts/omni.kit.renderer.core/present/presentAfterRendering": True,
+        "/rtx-transient/dlssg/enabled": False,
+        # An unmatched menu preset avoids a late Kit preset overwriting the limits.
+        "/exts/omni.kit.viewport.menubar.framerate/currentPreset": "balanced",
+    }
+    for loop in ("main", "present", "rendering_0", "rendering_1"):
+        prefix = f"/app/runLoops/{loop}/"
+        settings.update({prefix + "rateLimitEnabled": True,
+                         prefix + "rateLimitFrequency": rate,
+                         prefix + "rateLimitUsePrecisionSleep": True,
+                         prefix + "syncToPresent": False})
+    return settings
 
 
 def build_command(kit_root: Path, width: int, height: int, fps: int,
-                  http_port: int, signal_port: int, stream_port: int) -> list[str]:
+                  http_port: int, signal_port: int, stream_port: int, *,
+                  render_profile: str = "scene") -> list[str]:
     release = kit_root / "_build/windows-x86_64/release"
     bootstrap = PROJECT_ROOT / "omniverse/scripts/start_headless_webrtc.py"
-    return [
+    loop_rate = max(2 * SPECTATOR_TARGET_FPS, fps) if render_profile in PACED_RENDER_PROFILES else 0
+    command = [
         str(release / "kit/kit.exe"),
         str(release / "apps/smartport.rtg_composer.kit"),
         "--no-window",
@@ -34,25 +56,33 @@ def build_command(kit_root: Path, width: int, height: int, fps: int,
         f"--/app/renderer/resolution/width={width}",
         f"--/app/renderer/resolution/height={height}",
         "--/app/renderer/skipWhileMinimized=false",
-        "--/app/viewport/defaults/tickRate=0",
-        "--/persistent/app/viewport/defaults/tickRate=0",
+        f"--/app/viewport/defaults/tickRate={loop_rate}",
+        f"--/persistent/app/viewport/defaults/tickRate={loop_rate}",
         "--/app/viewport/outline/enabled=false",
         "--/app/viewport/createCameraModelRep=false",
         "--/app/viewport/defaults/hud/visible=false",
         "--/exts/omni.kit.livestream.app/primaryStream/allowDynamicResize=false",
         f"--/exts/omni.kit.livestream.app/primaryStream/width={width}",
         f"--/exts/omni.kit.livestream.app/primaryStream/height={height}",
-        f"--/exts/omni.kit.livestream.app/spectatorStream/0/width={width}",
-        f"--/exts/omni.kit.livestream.app/spectatorStream/0/height={height}",
         f"--/exts/omni.kit.livestream.app/primaryStream/signalPort={signal_port}",
         f"--/exts/omni.kit.livestream.app/primaryStream/streamPort={stream_port}",
         f"--/exts/omni.kit.livestream.app/primaryStream/targetFps={fps}",
-        *[f"--/exts/omni.kit.livestream.app/spectatorStream/{i}/{key}={value}"
-          for i,port in enumerate(SPECTATOR_SIGNAL_PORTS)
-          for key,value in {'streamType':'webrtc','signalPort':port,'streamPort':48000+i*2,'targetFps':30}.items()],
+        *[
+            f"--/exts/omni.kit.livestream.app/spectatorStream/{index}/{key}={value}"
+            for index, port in enumerate(SPECTATOR_SIGNAL_PORTS)
+            for key, value in {
+                "streamType": "webrtc", "signalPort": port, "streamPort": 48000 + index * 2,
+                "targetFps": SPECTATOR_TARGET_FPS, "width": width, "height": height, "allowDynamicResize": "false",
+            }.items()
+        ],
         "--/smartport/webrtc/browserAgentOnly=true",
         f"--/exts/omni.services.transport.server.http/port={http_port}",
     ]
+    if loop_rate:
+        # Apply limits before Kit starts its run loops. Independent pacing also
+        # works before the headless renderer starts producing present events.
+        command.extend(f"--{key}={str(value).lower()}" for key, value in balanced_run_loop_settings(fps).items())
+    return command
 
 
 def main() -> int:
@@ -63,6 +93,8 @@ def main() -> int:
     parser.add_argument("--width", type=int, default=2560)
     parser.add_argument("--height", type=int, default=1440)
     parser.add_argument("--fps", type=int, default=60)
+    parser.add_argument("--render-profile", choices=("scene", *PACED_RENDER_PROFILES), default="scene",
+                        help="RTX profile for the shared viewport (default: scene)")
     parser.add_argument("--http-port", type=int, default=8011)
     parser.add_argument("--signal-port", type=int, default=49100)
     parser.add_argument("--stream-port", type=int, default=47998)
@@ -73,12 +105,14 @@ def main() -> int:
     if any(not 1 <= port <= 65535 for port in (args.http_port, args.signal_port, args.stream_port)):
         parser.error("Ports must be between 1 and 65535")
     command = build_command(args.kit_root.resolve(), args.width, args.height, args.fps,
-                            args.http_port, args.signal_port, args.stream_port)
+                            args.http_port, args.signal_port, args.stream_port,
+                            render_profile=args.render_profile)
     for path in (Path(command[0]), Path(command[1]), args.stage):
         if not path.is_file():
             parser.error(f"Required file does not exist: {path}")
     if args.dry_run:
         print(json.dumps({"command": command, "stage": str(args.stage.resolve()),
+                          "render_profile": args.render_profile,
                           "viewer_url": f"http://localhost:{args.http_port}"}, indent=2))
         return 0
     # Refuse to steal the existing stream or discard an open USD session.
@@ -99,6 +133,7 @@ def main() -> int:
     status_path = run_dir / "status.json"
     config = {"stage": str(args.stage.resolve()), "width": args.width, "height": args.height,
               "target_fps": args.fps, "http_port": args.http_port,
+              "render_profile": args.render_profile,
               "signal_port": args.signal_port, "stream_port": args.stream_port,
               "status_path": str(status_path)}
     environment = dict(os.environ, SMARTPORT_HEADLESS_CONFIG=json.dumps(config))

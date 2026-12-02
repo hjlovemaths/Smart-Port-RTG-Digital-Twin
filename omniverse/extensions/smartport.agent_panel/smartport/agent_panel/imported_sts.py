@@ -46,7 +46,8 @@ def pose(stage, prim, point, state=None):
 
 class Controller:
     def __init__(self, stage, crane=CRANE_ID, *, port=False):
-        from pxr import Gf, Sdf, Usd, UsdGeom
+        from pxr import Gf, Sdf, UsdGeom, Vt
+        from usd_motion_properties import attribute_spec
 
         self.stage = stage
         self.path = CRANE_ROOT + "/" + crane
@@ -61,8 +62,8 @@ class Controller:
         if not spreader or not cables:
             raise ValueError(f"{crane} 吊具或悬挂缆绳未加载，请重新打开场景。")
         self.hoist_home = self.root.GetAttribute("sts:hoistHome").Get()
-        self.cable_points = list(UsdGeom.BasisCurves(cables).GetPointsAttr().Get())
-        self.cable_attr = UsdGeom.BasisCurves(cables).GetPointsAttr()
+        cable_attr = UsdGeom.BasisCurves(cables).GetPointsAttr()
+        self.cable_points = list(cable_attr.Get())
         self.limits = port_limits(self.root) if port else limits(self.root)
         self.spreader_size_ft = 20
         self.state = positions(self.root)
@@ -74,28 +75,31 @@ class Controller:
         self.parts = {}
         self.readbacks = {}
         self.layer = Sdf.Layer.CreateAnonymous(crane.lower() + "_motion.usda")
-        stage.GetSessionLayer().subLayerPaths.insert(0, self.layer.identifier)
         try:
             cache = UsdGeom.XformCache()
-            with Usd.EditContext(stage, self.layer):
-                for axis, parts, direction in (
-                    ("gantry", [self.root], Gf.Vec3d(0, 1, 0)),
-                    ("trolley", trolley, Gf.Vec3d(-1, 0, 0)),
-                    ("hoist", [spreader], Gf.Vec3d(0, 0, 1)),
-                ):
-                    self.parts[axis] = []
-                    self.readbacks[axis] = self.root.CreateAttribute(
-                        f"sts:{axis}Position", Sdf.ValueTypeNames.Double, custom=True,
-                    )
-                    for prim in parts:
-                        transform = UsdGeom.Xformable(prim)
-                        base = transform.GetLocalTransformation()
-                        local_direction = cache.GetLocalToWorldTransform(prim.GetParent()).GetInverse().TransformDir(direction)
-                        op = transform.AddTransformOp(opSuffix="sts08Motion")
-                        op.Set(base)
-                        transform.SetXformOpOrder([op], resetXformStack=transform.GetResetXformStack())
-                        self.parts[axis].append((op, base, local_direction))
-                self.cable_direction = cache.GetLocalToWorldTransform(cables).GetInverse().TransformDir(Gf.Vec3d(0, 0, 1))
+            self.cable_direction = cache.GetLocalToWorldTransform(cables).GetInverse().TransformDir(Gf.Vec3d(0, 0, 1))
+            self.cable_spec = attribute_spec(self.layer, cable_attr.GetPath(), cable_attr.GetTypeName())
+            for axis, parts, direction in (
+                ("gantry", [self.root], Gf.Vec3d(0, 1, 0)),
+                ("trolley", trolley, Gf.Vec3d(-1, 0, 0)),
+                ("hoist", [spreader], Gf.Vec3d(0, 0, 1)),
+            ):
+                self.parts[axis] = []
+                self.readbacks[axis] = attribute_spec(self.layer, self.root.GetPath().AppendProperty(f"sts:{axis}Position"),
+                                                     Sdf.ValueTypeNames.Double, custom=True)
+                for prim in parts:
+                    transform = UsdGeom.Xformable(prim)
+                    base = transform.GetLocalTransformation()
+                    local_direction = cache.GetLocalToWorldTransform(prim.GetParent()).GetInverse().TransformDir(direction)
+                    path = prim.GetPath()
+                    name = "xformOp:transform:sts08Motion"
+                    op = attribute_spec(self.layer, path.AppendProperty(name), Sdf.ValueTypeNames.Matrix4d)
+                    op.default = base
+                    order = ["!resetXformStack!", name] if transform.GetResetXformStack() else [name]
+                    attribute_spec(self.layer, path.AppendProperty("xformOpOrder"), Sdf.ValueTypeNames.TokenArray,
+                                   Sdf.VariabilityUniform).default = Vt.TokenArray(order)
+                    self.parts[axis].append((op, base, local_direction))
+            stage.GetSessionLayer().subLayerPaths.insert(0, self.layer.identifier)
         except Exception:
             self.close()
             raise
@@ -122,24 +126,31 @@ class Controller:
         return self.guide_angle != self.guide_target
 
     def set_spreader_lock(self, locked):
-        from pxr import Gf, Usd, UsdGeom
+        from pxr import Gf, Sdf, Usd, UsdGeom, Vt
+        from usd_motion_properties import attribute_spec
 
         if not self.guides:
             spreader = self.stage.GetPrimAtPath(self.path + "/HongKongSpreader/spreader")
             parts = [prim for prim in Usd.PrimRange(spreader) if prim.GetDisplayName().startswith("吊具板06")]
             if len(parts) != 4:
                 raise ValueError(f"{self.root.GetName()} 未找到完整的四块 CAD 角导板。")
-            with Usd.EditContext(self.stage, self.layer):
-                for part in parts:
-                    transform = UsdGeom.Xformable(part)
-                    end = 1 if transform.GetLocalTransformation().ExtractTranslation()[2] > 0 else -1
-                    # The four 60 mm bores run along X in the Y-up CAD assembly.
-                    pivot = Gf.Vec3d(0., 613., end * 2898.)
-                    original = transform.GetOrderedXformOps()
-                    op = transform.AddTransformOp(opSuffix="stsGuideFlap")
-                    op.Set(Gf.Matrix4d(1))
-                    transform.SetXformOpOrder([op, *original], resetXformStack=transform.GetResetXformStack())
-                    self.guides.append((op, pivot, -end))
+            name = "xformOp:transform:stsGuideFlap"
+            definitions = []
+            for part in parts:
+                transform = UsdGeom.Xformable(part)
+                end = 1 if transform.GetLocalTransformation().ExtractTranslation()[2] > 0 else -1
+                # The four 60 mm bores run along X in the Y-up CAD assembly.
+                pivot = Gf.Vec3d(0., 613., end * 2898.)
+                order = ["!resetXformStack!"] if transform.GetResetXformStack() else []
+                order.extend((name, *(op.GetOpName() for op in transform.GetOrderedXformOps())))
+                definitions.append((part.GetPath(), pivot, -end, order))
+            with Sdf.ChangeBlock():
+                for path, pivot, direction, order in definitions:
+                    op = attribute_spec(self.layer, path.AppendProperty(name), Sdf.ValueTypeNames.Matrix4d)
+                    op.default = Gf.Matrix4d(1)
+                    attribute_spec(self.layer, path.AppendProperty("xformOpOrder"), Sdf.ValueTypeNames.TokenArray,
+                                   Sdf.VariabilityUniform).default = Vt.TokenArray(order)
+                    self.guides.append((op, pivot, direction))
         self.guide_target = GUIDE_UP_DEG if locked else 0.0
         self.stopped = False
 
@@ -151,9 +162,9 @@ class Controller:
         angle = self.guide_target if abs(delta) <= step else self.guide_angle + (step if delta > 0 else -step)
         for op, pivot, direction in self.guides:
             rotation = Gf.Rotation(Gf.Vec3d(1, 0, 0), direction * angle)
-            op.Set(Gf.Matrix4d(1).SetTranslate(-pivot)
-                   * Gf.Matrix4d(1).SetRotate(rotation)
-                   * Gf.Matrix4d(1).SetTranslate(pivot))
+            op.default = (Gf.Matrix4d(1).SetTranslate(-pivot)
+                          * Gf.Matrix4d(1).SetRotate(rotation)
+                          * Gf.Matrix4d(1).SetTranslate(pivot))
         self.guide_angle = angle
 
     def cargo_contact(self):
@@ -163,11 +174,11 @@ class Controller:
         return pose(self.stage, self.root, point, self.state)
 
     def tick(self, dt):
-        from pxr import Gf, Usd
+        from pxr import Gf, Sdf, Vt
 
         if self.closed or self.stopped or dt <= 0 or (self.state == self.targets and not self.guides_moving):
             return
-        with Usd.EditContext(self.stage, self.layer):
+        with Sdf.ChangeBlock():
             if self.guides_moving:
                 self._tick_guides(dt)
             for axis, speed in SPEEDS_M_PER_S.items():
@@ -178,12 +189,12 @@ class Controller:
                 value = min(current + step, target) if target > current else max(current - step, target)
                 for op, base, direction in self.parts[axis]:
                     displacement = value - self.hoist_home if axis == "hoist" else value
-                    op.Set(base * Gf.Matrix4d(1).SetTranslate(direction * displacement))
+                    op.default = base * Gf.Matrix4d(1).SetTranslate(direction * displacement)
                 if axis == "hoist":
                     delta = self.cable_direction * (value - self.hoist_home)
-                    self.cable_attr.Set([Gf.Vec3f(Gf.Vec3d(point) + delta) if i % 2 == 0 else point
-                                         for i, point in enumerate(self.cable_points)])
-                self.readbacks[axis].Set(value)
+                    self.cable_spec.default = Vt.Vec3fArray([Gf.Vec3f(Gf.Vec3d(point) + delta) if i % 2 == 0 else point
+                                                            for i, point in enumerate(self.cable_points)])
+                self.readbacks[axis].default = value
                 self.state[axis] = value
 
     def hold(self):

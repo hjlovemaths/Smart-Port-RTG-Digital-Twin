@@ -44,7 +44,7 @@ def quay_route_obstacle(stage, points, cargo=None):
         if segment<1e-6:
             continue
         # The existing truck envelope includes cab overhang and turning clearance.
-        nearby = [(name,poly) for name,x1,y1,x2,y2,poly in obstacles
+        nearby = [(name,x1-radius,y1-radius,x2+radius,y2+radius,poly) for name,x1,y1,x2,y2,poly in obstacles
                   if max(start[0],end[0])+radius>=x1 and min(start[0],end[0])-radius<=x2
                   and max(start[1],end[1])+radius>=y1 and min(start[1],end[1])-radius<=y2]
         if not nearby:
@@ -52,8 +52,14 @@ def quay_route_obstacle(stage, points, cargo=None):
         heading = math.degrees(math.atan2(dx,-dy))
         samples = math.ceil(segment/.25)
         for i in range(samples+1):
-            truck = rectangle((start[0]+dx*i/samples,start[1]+dy*i/samples),heading,length=length,width=width)
-            for name,poly in nearby:
+            x,y = start[0]+dx*i/samples,start[1]+dy*i/samples
+            truck = None
+            for name,x1,y1,x2,y2,poly in nearby:
+                # Most samples on a long approach are too far from any column.
+                if not (x1<=x<=x2 and y1<=y<=y2):
+                    continue
+                if truck is None:
+                    truck = rectangle((x,y),heading,length=length,width=width)
                 if overlap(truck,poly):
                     return name
     return None

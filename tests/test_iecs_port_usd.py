@@ -55,7 +55,7 @@ class PortDispatchTests(unittest.TestCase):
 
         fleet = {yard: self.stage.GetPrimAtPath(rtg_path(yard)) for yard in YARD_OFFSETS}
         idle_visibility = {
-            yard: UsdGeom.Tokens.inherited if yard in (1, 5, 8) else UsdGeom.Tokens.invisible for yard in fleet
+            yard: UsdGeom.Tokens.inherited if yard in (1, 5, 6, 8) else UsdGeom.Tokens.invisible for yard in fleet
         }
 
         def visibility():
@@ -64,6 +64,9 @@ class PortDispatchTests(unittest.TestCase):
         self.assertEqual(visibility(), idle_visibility)
         self.command("port_batch")
         self.assertEqual(visibility(), dict.fromkeys(fleet, UsdGeom.Tokens.inherited))
+        self.assertEqual(set(self.runtime.port_rtgs), set(YARD_OFFSETS))
+        self.assertEqual(set(self.runtime.port_sts), set(LEGACY_CRANES))
+        self.assertTrue(all(truck["position"] == truck["home"] for truck in self.engine.vehicles.values()))
         orders = list(self.engine.orders.values())
         self.assertEqual(len(orders), 8)
         self.assertEqual(len(self.engine.vehicles), 26)
@@ -122,7 +125,8 @@ class PortDispatchTests(unittest.TestCase):
         status = self.command("port_full")
         self.assertTrue(status["full_port_available"])
         orders = list(self.engine.orders.values())
-        self.assertEqual(len(orders), 26)
+        self.assertEqual(len(orders), 28)
+        self.assertEqual(sum(o["flow"] == "transfer" for o in orders), 12)
         self.assertEqual({o["requested_vehicle"] for o in orders},
                          {f"ITT-{number:03d}" for number in range(1, 27)})
         self.assertEqual({o["source"]["equipment"] for o in orders if o["flow"] == "unload"},
@@ -132,7 +136,92 @@ class PortDispatchTests(unittest.TestCase):
         self.assertEqual({o["source"]["equipment"] for o in orders
                           if o["source"].get("vessel") == VESSELS["berth_04"]},
                          {"STS_13", "STS_14", "STS_15", "STS_16"})
-        self.assertEqual(self.engine.max_active_trucks, 1)
+
+        self.assertTrue(self.runtime.check_scene()["ok"], self.runtime.scene_report)
+        self.engine.control("speed", 20)
+        self.engine.tick(.05)
+        self.assertTrue(any(order["status"] == "running" for order in orders))
+        self.command("submit", flow="transfer", port=True, source_yard=1, target_yard=24,
+                     truck_number=1)
+        manual_order = list(self.engine.orders.values())[-1]
+        self.assertEqual(len(self.engine.orders), 29)
+        self.assertEqual(manual_order["status"], "queued")
+
+        max_moving_trucks = 0
+        for tick in range(1, 10_000):
+            before = {vid: truck["position"] for vid, truck in self.engine.vehicles.items()}
+            self.engine.tick(.05)
+            moving = sum(order["status"] == "running"
+                         and self.engine.vehicles[order["vehicle"]]["position"] != before[order["vehicle"]]
+                         for order in orders)
+            max_moving_trucks = max(max_moving_trucks, moving)
+            if tick % 20 == 0:
+                self.runtime.apply_scene(incremental=True)
+            if all(order["status"] == "completed" for order in self.engine.orders.values()):
+                break
+
+        self.runtime.apply_scene()
+        pending = [(o["id"], o["step"], o["wait_reason"]) for o in self.engine.orders.values()
+                   if o["status"] != "completed"]
+        self.assertFalse(pending, pending)
+        batch_completed_at = max(order["completed_at"] for order in orders)
+        self.assertLess(batch_completed_at, 8_000)
+        self.assertGreaterEqual(manual_order["started_at"], batch_completed_at)
+        self.assertGreater(max_moving_trucks, 1)
+        collision_waits = self.engine.db.execute(
+            "SELECT payload FROM events WHERE kind = 'wait_started' AND payload LIKE '%Collision wait:%'"
+        ).fetchall()
+        self.assertFalse(collision_waits, collision_waits)
+        self.assertEqual(manual_order["vehicle"], "ITT-001")
+        self.assertTrue(all(self.engine.containers[o["container"]]["location"] == o["target"]["id"]
+                            for o in self.engine.orders.values()))
+        self.assertTrue(all(truck["position"] == truck["home"] and truck["status"] == "idle"
+                            and truck["load"] is None for truck in self.engine.vehicles.values()))
+        self.assertFalse(self.engine.road_claims or self.engine.planned_roads or self.engine.port_roads
+                         or self.engine.work_lanes or self.engine.equipment or self.engine.reserved)
+        self.assertTrue(self.runtime.check_scene()["ok"], self.runtime.scene_report)
+
+    def test_rtg06_wire_ropes_reach_cad_trolley_and_follow_fixed_sheaves(self):
+        from pxr import Gf, Usd, UsdGeom
+        from build_rtg06_cad import HOIST, ROPES, RTG
+        from rtg_transfer_motion import VisualRTG, YARD_OFFSETS
+
+        rope = UsdGeom.BasisCurves.Get(self.stage, ROPES)
+        self.assertEqual(list(rope.GetCurveVertexCountsAttr().Get()), [2] * 8)
+        hoist_cad = self.stage.GetPrimAtPath(HOIST.AppendChild("CadModel"))
+        sheaves = {p.GetDisplayName(): p for p in hoist_cad.GetChildren()}
+
+        def anchors():
+            matrix = UsdGeom.XformCache().GetLocalToWorldTransform(rope.GetPrim())
+            return [matrix.Transform(Gf.Vec3d(p)) for p in rope.GetPointsAttr().Get()]
+
+        before = anchors()
+        cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"])
+        for index, name in enumerate(("输入7", "输入8", "输入9", "输入10")):
+            box = cache.ComputeWorldBound(sheaves[name]).ComputeAlignedRange()
+            center = box.GetMidpoint()
+            for strand in range(2):
+                point = index * 4 + strand * 2
+                upper, lower = before[point:point + 2]
+                self.assertAlmostEqual(upper[2], 13.21, delta=.02)
+                self.assertAlmostEqual(lower[2], center[2], delta=.002)
+                self.assertAlmostEqual(lower[1], center[1], delta=.002)
+                self.assertAlmostEqual(abs(lower[0] - center[0]), box.GetSize()[0] / 2, delta=.015)
+                self.assertLess(Gf.Vec2d(*(upper - lower)[:2]).GetLength(), .01)
+
+        with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
+            motion = VisualRTG(self.stage, 20, root=str(RTG), x_offset=YARD_OFFSETS[6])
+            try:
+                self.assertTrue(motion.tick_spreader(5))
+                for actual, expected in zip(anchors(), before):
+                    self.assertLess((actual - expected).GetLength(), 1e-4)
+                motion.command(motion.contact() + Gf.Vec3d(1, 6, -.75))
+                self.assertTrue(motion.tick(30))
+                for index, (actual, initial) in enumerate(zip(anchors(), before)):
+                    travel = Gf.Vec3d(1, 6, -.75 if index % 2 else 0)
+                    self.assertLess((actual - initial - travel).GetLength(), 1e-4)
+            finally:
+                motion.close()
 
     def test_selected_waterfront_trucks_carry_both_box_sizes_and_return(self):
         from pxr import UsdGeom

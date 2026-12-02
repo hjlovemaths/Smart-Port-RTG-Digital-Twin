@@ -296,22 +296,29 @@ def device_for_hit(stage, path, time):
     return _device(stage, description, UsdGeom.XformCache(time), fleet, static_roots)
 
 
-def device_map_state(stage, time):
+def device_map_scan(stage, time):
+    """Return the layout and a scan that reads at most one device per step."""
     from pxr import UsdGeom
 
     transforms = UsdGeom.XformCache(time)
     fleet, static_roots = _port_rtgs(stage)
     paths = list(fleet) or [RTG_ROOT]
     paths.extend((TASK_TRUCK, "/World/STSUnloadTask/Truck", *TRUCK_REPLACEMENTS))
-    for parent in (PORT_ROOT, STS_ROOT, imported_sts.CRANE_ROOT, PARK, CAD_PARK, EXTERNAL):
+    # The port root also contains thousands of visual assets. Only named
+    # static RTGs can contribute map entries from this part of the stage.
+    paths.extend(path for name in STATIC_RTG_NAMES if (path := RTG_STATIC + name) not in static_roots)
+    for parent in (STS_ROOT, imported_sts.CRANE_ROOT, PARK, CAD_PARK, EXTERNAL):
         root = stage.GetPrimAtPath(parent)
         if root:
-            paths.extend(str(child.GetPath()) for child in root.GetChildren()
-                         if parent != PORT_ROOT or (str(child.GetPath()).startswith(RTG_STATIC)
-                                                    and str(child.GetPath()) not in static_roots))
-    devices = []
-    for path in dict.fromkeys(paths):
-        description = _device_root(path)
-        if description and (device := _device(stage, description, transforms, fleet, static_roots)):
-            devices.append(device)
-    return {"map": _map_layout(stage), "devices": devices}
+            paths.extend(str(child.GetPath()) for child in root.GetChildren())
+    def devices():
+        for path in dict.fromkeys(paths):
+            description = _device_root(path)
+            yield _device(stage, description, transforms, fleet, static_roots) if description else None
+
+    return _map_layout(stage), devices()
+
+
+def device_map_state(stage, time):
+    layout, devices = device_map_scan(stage, time)
+    return {"map": layout, "devices": [device for device in devices if device is not None]}

@@ -207,17 +207,26 @@ export function createSceneInspector(api) {
     if(polling || document.hidden || (map.hidden && !activeId)) return;
     clearTimeout(timer);
     polling = true;
+    const deviceId = map.hidden ? activeId : null;
     try {
-      const response = await fetch(`${api}/device-map`,{cache:'no-store'});
+      const query = deviceId ? `?${new URLSearchParams({device_id:deviceId})}` : '';
+      const response = await fetch(`${api}/device-map${query}`,{cache:'no-store'});
       if(!response.ok) throw new Error('设备位置暂不可用');
-      render(await response.json());
+      const snapshot = await response.json();
+      if(!deviceId) render(snapshot);
+      else if(activeId === deviceId) {
+        if(snapshot.device) showDevice(snapshot.device);
+        else dismiss();
+      }
       mapError = '';
     } catch(error) {
       mapError = error.message;
     } finally {
       updateStatus();
       polling = false;
-      if(!map.hidden || activeId) timer = setTimeout(refresh,1000);
+      if(!document.hidden && (!map.hidden || activeId)) {
+        timer = setTimeout(refresh,deviceId && !map.hidden ? 0 : 1000);
+      }
     }
   }
 

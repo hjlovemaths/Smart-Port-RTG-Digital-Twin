@@ -17,6 +17,40 @@ def test_iecs_navigation_only_accepts_camera_gestures():
             validate_iecs_navigation(payload)
 
 
+def test_iecs_map_refresh_publishes_complete_snapshots_and_expires_unused_maps(monkeypatch):
+    from smartport.agent_panel import device_locations, web_bridge
+
+    bridge = AgentWebBridge()
+    stage = object()
+    bridge.navigation._context = lambda: (stage, SimpleNamespace(time=0))
+    times = iter(i * .002 for i in range(50))
+    clock = SimpleNamespace(now=1.0, perf_counter=lambda: next(times))
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(web_bridge, 'time', clock)
+    layout = {'name': 'Port'}
+    first, second = {'id': '/World/First'}, {'id': '/World/Second'}
+    monkeypatch.setattr(device_locations, 'device_map_scan', lambda *_: (layout, iter([first, second])))
+    monkeypatch.setattr(device_locations, 'device_for_hit', lambda stage, path, time: {'id': path})
+
+    bridge._refresh_iecs_map(stage)
+    bridge._iecs_map_requests[None] = 1.0
+    old = {'map': layout, 'devices': []}
+    bridge._iecs_map_snapshots[None] = (0., old)
+    for _ in range(2):
+        bridge._refresh_iecs_map(stage)
+        assert bridge._iecs_map_snapshots[None][1] is old
+    bridge._refresh_iecs_map(stage)
+    assert bridge._iecs_map_snapshots[None][1] == {'map': layout, 'devices': [first, second]}
+
+    clock.now = 4.1
+    bridge._iecs_map_requests[first['id']] = clock.now
+    bridge._refresh_iecs_map(stage)
+    assert None not in bridge._iecs_map_snapshots
+    assert bridge._iecs_map_snapshots[first['id']][1] == {'device': first}
+    bridge._refresh_iecs_map(object())
+    assert not bridge._iecs_map_snapshots
+
+
 class Model:
     def __init__(self, value=""):
         self.value = value
@@ -92,6 +126,44 @@ def test_cinema_state_is_read_only_and_controls_use_the_allowlisted_tool(panel):
     calls=[];panel._execute_tool=lambda name,args:calls.append((name,args)) or {'status':'running'}
     AgentWebBridge.execute(panel,'cinema',{'action':'resume'})
     assert calls==[('control_transfer_camera',{'action':'resume'})]
+
+
+def test_scene_click_routes_rtg06_camera_to_existing_admin_preview(panel, monkeypatch):
+    import threading
+    from smartport.agent_panel import device_locations
+
+    bridge = AgentWebBridge()
+    stage = object()
+    path = "/World/PortAndRTG/RTG_06/Gantry/C32/Number"
+    viewport = SimpleNamespace(stage=stage, resolution=(400, 200), time=0)
+    viewport.request_query = lambda pixel, callback: callback(path)
+    bridge.navigation._context = lambda: (stage, viewport)
+    monkeypatch.setitem(sys.modules, "rtg_camera_popup", SimpleNamespace(
+        rtg06_camera_number=lambda selected_stage, selected_path: 32
+        if selected_stage is stage and selected_path == path else None,
+    ))
+    monkeypatch.setitem(sys.modules, "rtg_container_info_popup", SimpleNamespace(
+        container_info_for_hit=lambda *_: [],
+    ))
+    monkeypatch.setattr(device_locations, "device_for_hit", lambda *_: {"name": "RTG06"})
+    preview = object()
+    panel._runtime = SimpleNamespace(camera_preview=preview)
+    calls = []
+    panel._execute_tool = lambda *args: calls.append(args)
+
+    def click(action, allowed):
+        command = {"action": action, "payload": {"x": .5, "y": .5, "open_rtg06_camera": allowed},
+                   "cancelled": False, "done": threading.Event()}
+        bridge._query_scene(panel, command)
+        assert command["done"].is_set() and "error" not in command
+        return command["result"]
+
+    assert click("inspect-at", True) == {"rows": [], "device": None}
+    assert bridge.camera_preview is preview
+    assert calls == [("control_camera_display", {"display": "rtsp_popup", "action": "start", "camera_number": 32})]
+    assert click("inspect-at", False)["device"] == {"name": "RTG06"}
+    assert click("device-at", True)["device"] == {"name": "RTG06"}
+    assert len(calls) == 1
 
 
 def test_live_camera_routes_check_role_and_preview_revision():

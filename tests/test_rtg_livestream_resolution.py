@@ -54,3 +54,22 @@ def test_qhd_preset_preserves_explicit_overrides(monkeypatch):
     monkeypatch.setattr(stream, "start_viewport_only_livestream", lambda **kwargs: kwargs)
     result = stream.start_viewport_only_livestream_2k(width=1280, height=720, target_fps=30)
     assert (result["width"], result["height"], result["target_fps"]) == (1280, 720, 30)
+
+
+def test_performance_profile_only_changes_dlss_mode():
+    pytest.importorskip("pxr")
+    from pxr import Gf, Usd, UsdRender
+
+    stage = Usd.Stage.CreateInMemory()
+    product = UsdRender.Product.Define(stage, "/Render/Product")
+    product.CreateResolutionAttr(Gf.Vec2i(1920, 1080))
+    root_before = stage.GetRootLayer().ExportToString()
+
+    assert stream.apply_balanced_render_profile(stage, product.GetPath())
+    overrides = {attr.GetName(): attr.Get() for attr in product.GetPrim().GetAuthoredAttributes()}
+    assert overrides["omni:rtx:post:dlss:execMode"] == "balanced"
+
+    assert stream.apply_balanced_render_profile(stage, product.GetPath(), dlss_mode="performance")
+    overrides["omni:rtx:post:dlss:execMode"] = "performance"
+    assert {attr.GetName(): attr.Get() for attr in product.GetPrim().GetAuthoredAttributes()} == overrides
+    assert stage.GetRootLayer().ExportToString() == root_before

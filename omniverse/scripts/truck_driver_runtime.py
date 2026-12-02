@@ -4,9 +4,14 @@ from pxr import Gf,Sdf,Tf,Usd,UsdGeom
 from ship_transfer_plan import PARK,box
 from ship_to_yard_transfer import active_task,task_op,tr
 from truck_driving import TruckDriving
+from yard_extension_layout import EXTENSION_ROOT
 
 ROOT='/World/TruckDriverDemo'
 CAMERA=ROOT+'/DriverCamera'
+COLLISION_GEOMETRY_PROPERTIES={
+    'visibility','purpose','xformOpOrder','points','extent','size','radius','height',
+    'length','axis','widths','curveVertexCounts','faceVertexIndices','faceVertexCounts',
+}
 
 
 def helper_geometry(prim):
@@ -96,15 +101,24 @@ class DrivingSurface:
     def __init__(self, stage, cache=None):
         self.surfaces = [(-101.75, -10.25, 150., 500.)]
         self.grounds = [((-101.75, -10.25, 108.75, 500.), .106), ((108.75, -10.25, 150., 500.), .085)]
+        cache = cache or UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
+        # The parking apron moves with the yard expansion. Use the composed
+        # pavement so the wheel support ends at the actual edge of the deck.
+        pavement = stage.GetPrimAtPath(EXTENSION_ROOT + '/Pavement')
+        if pavement and UsdGeom.Imageable(pavement).ComputeVisibility() != 'invisible':
+            self._add_surface(pavement, cache)
         decks = stage.GetPrimAtPath('/World/SMART_PORT_OFFSHORE_QUAY/Decks')
         if decks:
-            cache = cache or UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
             for prim in decks.GetChildren():
-                bounds = cache.ComputeWorldBound(prim).ComputeAlignedRange()
-                if not bounds.IsEmpty():
-                    rect = (bounds.GetMin()[0], bounds.GetMin()[1], bounds.GetMax()[0], bounds.GetMax()[1])
-                    self.surfaces.append(rect)
-                    self.grounds.append((rect, bounds.GetMax()[2]))
+                self._add_surface(prim, cache)
+
+    def _add_surface(self, prim, cache):
+        bounds = cache.ComputeWorldBound(prim).ComputeAlignedRange()
+        if not bounds.IsEmpty():
+            low, high = bounds.GetMin(), bounds.GetMax()
+            rect = (low[0], low[1], high[0], high[1])
+            self.surfaces.append(rect)
+            self.grounds.append((rect, high[2]))
 
     def supported(self,x,y):return any(a<=x<=c and b<=y<=d for a,b,c,d in self.surfaces)
 
@@ -138,8 +152,19 @@ class SceneObstacles(DrivingSurface):
     def _build(self,stage):
         self.stage=stage
         super().__init__(stage,self.bounds_cache)
+        east_limit=max(rect[2] for rect in self.surfaces)+5
         from rtg_live_control import GANTRY_PATH
-        self.dynamic_roots=(GANTRY_PATH,'/World/STSControls')
+        gantry_name=GANTRY_PATH.rsplit('/',1)[-1]
+        gantry_paths={GANTRY_PATH}
+        port=stage.GetPrimAtPath('/World/PortAndRTG')
+        # The primary and yard RTGs can compose opinions from the same asset.
+        # Treat every actual gantry as moving geometry in the collision index.
+        for crane in port.GetChildren() if port else ():
+            if crane.GetName().startswith('RTG_') or crane.GetName()=='ParkedRtgPrototype':
+                gantry=crane.GetChild(gantry_name)
+                if gantry:gantry_paths.add(str(gantry.GetPath()))
+        self.rtg_gantries=frozenset(gantry_paths)
+        self.dynamic_roots=(*sorted(gantry_paths),'/World/STSControls')
         self.static={};self.dynamic=[]
         self.dynamic_groups=self.dynamic_source.dynamic_groups if self.dynamic_source else {}
         self.dynamic_cache=self.dynamic_source.dynamic_cache if self.dynamic_source else {}
@@ -166,7 +191,7 @@ class SceneObstacles(DrivingSurface):
                 if not moving:self.static_meta[path]=meta
             skip,xform,boundable,bounds=meta
             if skip:iterator.PruneChildren();continue
-            if path==GANTRY_PATH or (path.startswith('/World/STSControls/') and prim.GetName()=='Gantry'):
+            if path in self.rtg_gantries or (path.startswith('/World/STSControls/') and prim.GetName()=='Gantry'):
                 if path not in self.dynamic_groups:
                     bounds=cache.ComputeUntransformedBound(prim).ComputeAlignedRange()
                     envelope=Gf.Range3d(bounds.GetMin()-Gf.Vec3d(25,10,0),bounds.GetMax()+Gf.Vec3d(25,10,0))
@@ -183,7 +208,7 @@ class SceneObstacles(DrivingSurface):
             if not boundable:continue
             dynamic_root=next((p for p in self.dynamic_roots if path==p or path.startswith(p+'/')),None)
             if dynamic_root:
-                root_path=dynamic_root if dynamic_root==GANTRY_PATH else '/'.join(path.split('/')[:4])+'/Gantry'
+                root_path=dynamic_root if dynamic_root in self.rtg_gantries else '/'.join(path.split('/')[:4])+'/Gantry'
                 root=stage.GetPrimAtPath(root_path)
                 if root:
                     if root_path not in self.dynamic_groups:
@@ -196,7 +221,7 @@ class SceneObstacles(DrivingSurface):
             b=bounds if bounds is not None else cache.ComputeWorldBound(prim).ComputeAlignedRange()
             if b.IsEmpty() or b.GetMax()[2]<=.24 or b.GetMin()[2]>=1.15:continue
             if self.crossable_track(prim,b):continue
-            if b.GetMax()[0]<-250 or b.GetMin()[0]>155 or b.GetMax()[1]<-15 or b.GetMin()[1]>515:continue
+            if b.GetMax()[0]<-250 or b.GetMin()[0]>east_limit or b.GetMax()[1]<-15 or b.GetMin()[1]>515:continue
             # Flat road meshes/markings and water are support, not obstacles.
             if b.GetSize()[2]<.025 and b.GetMin()[2]<.3:continue
             if path not in self.geometry_cache:self.geometry_cache[path]=collision_rects(prim,cache,b)
@@ -210,7 +235,9 @@ class SceneObstacles(DrivingSurface):
         if self.region:
             x,y=self.region;rx,ry=self.radius if isinstance(self.radius,tuple) else (self.radius,self.radius)
             transforms=UsdGeom.XformCache()
-            for root_path,(root,envelope,_) in list(self.dynamic_groups.items()):
+            for root_path in tuple(self.dynamic_groups):
+                root,envelope,_=self.dynamic_group(root_path)
+                if not root or envelope.IsEmpty():continue
                 b=Gf.BBox3d(envelope,transforms.GetLocalToWorldTransform(root)).ComputeAlignedRange()
                 if b.GetMax()[0]>=x-rx and b.GetMin()[0]<=x+rx and b.GetMax()[1]>=y-ry and b.GetMin()[1]<=y+ry:
                     yield from self.warm_dynamic(root_path)
@@ -225,14 +252,32 @@ class SceneObstacles(DrivingSurface):
         return (bounds.GetMin()[2]>=ground-.01 and bounds.GetMax()[2]<=ground+.10
                 and bounds.GetSize()[2]<=.10 and bounds.GetSize()[0]<=.20)
 
-    def invalidate_dynamic(self,path):
+    def invalidate_dynamic(self,path,*,geometry=False):
+        found=False
         for root in self.dynamic_groups:
-            if path.startswith(root) or root.startswith(path.split('.')[0]):
+            if path==root or path.startswith(root+'/') or root.startswith(path+'/'):
+                found=True
                 self.dynamic_cache.pop(root,None);self.dynamic_revisions[root]=self.dynamic_revisions.get(root,0)+1
+                if geometry:self.dynamic_groups[root]=(None,None,None)
+        return found
+
+    def dynamic_group(self,path):
+        root,envelope,prims=self.dynamic_groups[path]
+        if envelope is None:
+            root=self.stage.GetPrimAtPath(path)
+            envelope=Gf.Range3d()
+            if root and UsdGeom.Imageable(root).ComputeVisibility()!='invisible':
+                cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render'])
+                bounds=cache.ComputeUntransformedBound(root).ComputeAlignedRange()
+                if not bounds.IsEmpty():
+                    envelope=Gf.Range3d(bounds.GetMin()-Gf.Vec3d(25,10,0),bounds.GetMax()+Gf.Vec3d(25,10,0))
+            self.dynamic_groups[path]=(root,envelope,prims)
+        return self.dynamic_groups[path]
 
     def warm_dynamic(self,root_path):
         if root_path in self.dynamic_cache:return
-        root,envelope,prims=self.dynamic_groups[root_path]
+        root,envelope,prims=self.dynamic_group(root_path)
+        if not root or envelope.IsEmpty():return
         revision=self.dynamic_revisions.get(root_path,0)
         cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render']);transforms=UsdGeom.XformCache()
         entries=[];found=[]
@@ -274,8 +319,9 @@ class SceneObstacles(DrivingSurface):
             path.split('#')[0]==p or path.startswith(p+'_') or path.startswith(p+'/') for p in cargo_paths)}
         cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render'])
         transforms=UsdGeom.XformCache()
-        for root_path,(root,envelope,prims) in self.dynamic_groups.items():
-            if not root:continue
+        for root_path in self.dynamic_groups:
+            root,envelope,_=self.dynamic_group(root_path)
+            if not root or envelope.IsEmpty():continue
             bound=Gf.BBox3d(envelope,transforms.GetLocalToWorldTransform(root)).ComputeAlignedRange()
             if bound.GetMin()[0]>x+6 or bound.GetMax()[0]<x-6 or bound.GetMin()[1]>y+6 or bound.GetMax()[1]<y-6:continue
             if root_path not in self.dynamic_cache:
@@ -363,10 +409,17 @@ class TruckDriver:
             manual=prim.GetAttribute('smartport:driverCargo') if prim else None
             if manual and manual.Get():self.next_obstacles=0.;continue
             if prim and helper_geometry(prim):continue
-            if self.world and any(name.startswith(p) for p in self.world.dynamic_roots):
-                if path.IsPrimPath() or path.name.startswith(('xformOp','visibility')):
-                    for world in [self.world,self.rebuilding_world,*self.checked_regions]:
-                        if world:world.invalidate_dynamic(name)
+            prim_path=str(path.GetPrimPath())
+            if self.world and any(prim_path==p or prim_path.startswith(p+'/') for p in self.world.dynamic_roots):
+                geometry_changed=path.IsPrimPath() or path.name in COLLISION_GEOMETRY_PROPERTIES
+                if geometry_changed or path.name.startswith('xformOp:'):
+                    found=self.world.invalidate_dynamic(prim_path,geometry=geometry_changed)
+                    for world in [self.rebuilding_world,*self.checked_regions]:
+                        if world:world.invalidate_dynamic(prim_path,geometry=geometry_changed)
+                    hidden=prim and UsdGeom.Imageable(prim) and UsdGeom.Imageable(prim).ComputeVisibility()=='invisible'
+                    if geometry_changed and not found and not hidden:
+                        # A hidden rig may have been omitted from the index.
+                        self.world_dirty=True;self.checked_regions=[];self.last_index_change=name
                 continue
             if 'SHIP' in name.upper() or 'SEA' in name.upper() or 'Camera' in name:continue
             if path.IsPrimPath() or path.name.startswith(('xformOp','visibility')):

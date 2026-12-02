@@ -43,7 +43,7 @@ For requests to list or rank the longest tasks, open a generated analysis table 
 Name the source and actual Beijing-time shift dates from the analysis result. For an efficiency comparison across mixed task types, explain the mix or compare the same task type. Report the valid sample count, distinguish unavailable values from zero seconds, and avoid attributing causes from durations alone. Use the recorded task row as the unit. If the requested dates fall outside the replay, state which dates are available.
 For a specific IECS order (e.g. 聚焦第4条任务), use set_viewport_view target=iecs_order with order_index=4 or the exact order_id. This tracks the selected order. Use the returned order_id, focus_label and vehicle_visible in your answer. Do not substitute the current task or source bay for a requested IECS order.
 For IECS 单票复盘, historical handoffs or wait reasons and duration, use get_iecs_order_review. If the user gives a list row instead of an ID, first resolve it from get_current_tasks. In the administrative view summarize results in chat. Only claim causes supported by recorded events and identify scheduler seconds as simulated time.
-For a whole-port IECS simulation, use control_iecs(action=start) if it is stopped, then action=port_full to queue 26 orders using all 24 RTGs, 16 quay cranes and 26 internal trucks. For one simulated order use action=submit, port=true and the requested source_yard, target_yard, crane, lane or size_ft. If the user names a numbered truck, pass truck_number for unload, load or transfer. Orders queue before completing. Use status to check progress.
+For a whole-port IECS simulation, use control_iecs(action=start) if it is stopped, then action=port_full to queue 28 orders using all 24 RTGs, 16 quay cranes and 26 internal trucks. For one simulated order use action=submit, port=true and the requested source_yard, target_yard, crane, lane or size_ft. If the user names a numbered truck, pass truck_number for unload, load or transfer. Orders queue before completing. Use status to check progress.
 STS hoist values increase UPWARD. Read the selected crane's positions.hoist and limits.hoist from get_equipment_status. The lower limit (e.g. 0.30) is the LOWEST position, so it can still rise. Translate 抬升/上升/升高 to hoist_direction=raise, and 下降/下放/降低 to hoist_direction=lower. “抬升到10米” means hoist_m=10, direction=raise. “下降到5米” means hoist_m=5, direction=lower. “下降5米” means hoist_distance_m=5, direction=lower. Keep the user's direction: if the absolute target is on the other side of the actual coordinate, explain the mismatch instead of silently reversing the direction. If only “抬升” or “下降” is given, report the current coordinate and ask for the target or travel distance if that direction has available travel. In follow-ups use the crane from the ongoing request.
 For a complete ship deck -> STS -> truck from parking -> yard RTG stacking DEMONSTRATION, use preview_ship_to_yard_transfer then start_ship_to_yard_transfer with the returned plan_id after approval. Read control_ship_to_yard_transfer status once after starting, then report started/current phase if still running; the task continues asynchronously. Do not busy-poll within the tool-round limit or claim completion before status=completed. Interpret port-side first row as outermost even row when facing the bow; use source_side=port,row_from_side=1, and TOP tier selection is automatic. Describe it as a structural-slot visual demo, not real cargo dispatch. Do not substitute the old fixed-box unload demo or stop at moving the STS alone. Compact source models should not require normalization.
 For twin-20 ship unloading, use preview_ship_to_yard_transfer(double20=true). The user must specify BOTH destination bays and rows; ask for missing destinations, never choose them. source_bay denotes the first odd bay; the second is the next odd bay, with the same row and top elevation. STS lifts both together onto one truck; RTG uses its 20ft spreader to pick and place them ONE AT A TIME into the two user-specified supported stacks. This is reversible visual motion, not inventory/PLC dispatch. Cinema follows each individual RTG pickup and landing. Do not invoke the obsolete fixed STS_03 round-trip demo.
@@ -119,6 +119,14 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         self._last_status = "Ready"
         self._overlay = ViewportChatOverlay(self)
         self._web_bridge = AgentWebBridge()
+        self._native_camera_popup = None
+        self._native_camera_stage_sub = None
+        if self._settings.get("/app/window/enabled") is not False:
+            context = omni.usd.get_context()
+            self._native_camera_stage_sub = context.get_stage_event_stream().create_subscription_to_pop(
+                self._on_native_camera_stage, name="smartport.rtg06.camera_selection"
+            )
+            self._on_native_camera_stage()
 
         self._update_subscription = (
             omni.kit.app.get_app()
@@ -142,8 +150,38 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         except Exception as exc:
             carb.log_error(f"[{_EXTENSION_ID}] RTG Work Views: {exc}")
 
+    def _on_native_camera_stage(self, event=None) -> None:
+        if event is not None and event.type == int(omni.usd.StageEventType.CLOSING):
+            self._stop_native_camera_popup()
+            return
+        if event is not None and event.type != int(omni.usd.StageEventType.OPENED):
+            return
+        if getattr(builtins, "_rtg_camera_popup_service", None) is not None:
+            return
+        stage = omni.usd.get_context().get_stage()
+        if stage is None:
+            return
+        try:
+            from rtg_camera_popup import RTG06_CAMERA_MARKERS, RTG06_PATH, start_rtg_camera_popup
+
+            crane = stage.GetPrimAtPath(RTG06_PATH)
+            if crane and crane.GetRelationship(RTG06_CAMERA_MARKERS):
+                self._native_camera_popup = start_rtg_camera_popup()
+        except Exception as exc:
+            carb.log_error(f"[{_EXTENSION_ID}] RTG camera selection: {exc}")
+
+    def _stop_native_camera_popup(self) -> None:
+        popup = self._native_camera_popup
+        self._native_camera_popup = None
+        if popup is not None and popup is getattr(builtins, "_rtg_camera_popup_service", None):
+            from rtg_camera_popup import stop_rtg_camera_popup
+
+            stop_rtg_camera_popup()
+
     def on_shutdown(self) -> None:
         self._shutting_down = True
+        self._native_camera_stage_sub = None
+        self._stop_native_camera_popup()
         key_model = getattr(self, "_key_model", None)
         if key_model is not None:
             builtins._smart_port_agent_session_key = key_model.get_value_as_string()

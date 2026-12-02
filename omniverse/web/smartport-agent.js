@@ -273,6 +273,7 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
   const input = host.querySelector('#web-agent-input'), sendButton = host.querySelector('#web-agent-send');
   const status = host.querySelector('[role=status]'), settings = modal.querySelector('form');
   let composing = false, state = null, pollBusy = false, posting = false, initialized = false, draftTimer, localError = '';
+  let iecsPollTimer, iecsRefreshSoon = false;
   // Installed before the SDK's document listeners; keep native IME/default
   // browser editing, but do not also send these keystrokes to the 3D viewport.
   for (const name of ['keydown','keyup','keypress','beforeinput','input','compositionstart','compositionupdate','compositionend']) {
@@ -314,20 +315,25 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
     host.style.width = `${width}px`;
     responseCard.style.right=`${Math.max(10, innerWidth - rect.right + 14 * scale)}px`;
     responseCard.style.bottom=`${bottom}px`;
-    responseCard.style.maxHeight=`${Math.max(120,rect.height-140)}px`;
     if (iecsAgent) {
       const aboveInput = responseCard.offsetWidth + 8 > (rect.width - width) / 2 - rightGap;
       const offset = aboveInput ? host.offsetHeight + 8 : 0;
       responseCard.style.setProperty('--iecs-agent-response-bottom', `${bottom + offset}px`);
       responseCard.style.maxHeight = `${Math.max(64, rect.height - offset - 66)}px`;
-    }
+    } else responseCard.style.maxHeight = `${Math.max(120,rect.height-140)}px`;
   }
   function scheduleDraft(){clearTimeout(draftTimer); draftTimer=setTimeout(() => {
     if(!iecsAgent && !composing && !posting && state && !state.busy) api('draft',{text:input.value}).catch(e => status.textContent=e.message);
   }, 250);}
   let shownOrderReview = null;
   async function poll() {
-    if(pollBusy) return; pollBusy = true;
+    if (iecsAgent && document.hidden) return;
+    if (pollBusy) {
+      if (iecsAgent) iecsRefreshSoon = true;
+      return;
+    }
+    if (iecsAgent) clearTimeout(iecsPollTimer);
+    pollBusy = true;
     try {
       state = await api('state');
       if (iecsAgent && state.order_review?.revision && state.order_review.revision !== shownOrderReview) {
@@ -335,7 +341,10 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
         window.dispatchEvent(new CustomEvent('smartport-iecs-order-review', {detail: state.order_review}));
       }
       if(!initialized){input.value = state.draft || ''; initialized = true;}
-      host.hidden = false; renderResponse(); speech.update(state); layout();
+      if (host.hidden) host.hidden = false;
+      renderResponse();
+      speech.update(state);
+      if (!iecsAgent) layout();
       renderLiveCameras(state.live_camera);
       statistics?.update(state.sts_statistics ?? null);
       analysisReport?.update(state.sts_analysis ?? null);
@@ -348,9 +357,11 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
         importButton.textContent = importing ? '正在导入…' : (state.dataset || '导入数据');
         importButton.setAttribute('aria-label', state.dataset ? '更换当前数据表 ' + state.dataset : '导入数据');
       }
-      status.textContent = localError || (state.status === 'URL / Model saved (API key not saved)'
+      const statusText = localError || (state.status === 'URL / Model saved (API key not saved)'
         ? '配置已保存，Key 仅保留在当前会话' : state.status);
-      sendButton.disabled = importing || state.busy || posting || state.configured === false;
+      if (status.textContent !== statusText) status.textContent = statusText;
+      const disabled = importing || state.busy || posting || state.configured === false;
+      if (sendButton.disabled !== disabled) sendButton.disabled = disabled;
     } catch(e){
       renderLiveCameras(null);
       statistics?.update(null);
@@ -362,7 +373,14 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
         sendButton.disabled = true;
       }
     }
-    finally{pollBusy=false;}
+    finally {
+      pollBusy = false;
+      if (iecsAgent && !document.hidden) {
+        const delay = !state || state.busy || posting || iecsRefreshSoon ? 700 : 3500;
+        iecsRefreshSoon = false;
+        iecsPollTimer = setTimeout(poll, delay);
+      }
+    }
   }
   async function submit() {
     if(composing || importing || posting || state?.busy || state?.configured === false || !input.value.trim()) return;
@@ -391,8 +409,18 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
     } catch(error){message.textContent=error.message;}
   };
   window.addEventListener('resize',layout); document.getElementById('remote-video')?.addEventListener('resize',layout);
-  if (scene) new ResizeObserver(layout).observe(scene);
+  if (scene) {
+    const observer = new ResizeObserver(layout);
+    observer.observe(scene);
+    observer.observe(host);
+  }
   const speech={update(){},stop(){}}; // Voice UI temporarily disabled; text chat remains active.
   try{localStorage.removeItem("smartport-auto-speech");}catch{}
-  setInterval(poll,700); poll();
+  if (iecsAgent) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearTimeout(iecsPollTimer);
+      else poll();
+    });
+  } else setInterval(poll,700);
+  poll();
 }

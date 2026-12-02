@@ -33,6 +33,60 @@ class CameraPopupTests(unittest.TestCase):
             )
         )
 
+    def test_composed_rtg06_cameras_use_the_primary_stream_list(self) -> None:
+        try:
+            from pxr import Usd, UsdGeom
+        except ImportError:
+            self.skipTest("Requires the Kit USD runtime")
+
+        stage = Usd.Stage.Open(str(PROJECT_ROOT / "omniverse/scenes/smart_port.usda"))
+        crane = stage.GetPrimAtPath(popup.RTG06_PATH)
+        markers = crane.GetRelationship(popup.RTG06_CAMERA_MARKERS).GetTargets()
+        cameras = popup._read_camera_config(popup.camera_config_path())
+        bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"])
+        self.assertEqual(len(markers), 32)
+        self.assertEqual(
+            {popup.rtg06_camera_number(stage, str(path)) for path in markers}, set(range(1, 33))
+        )
+        for path in markers:
+            number = popup.rtg06_camera_number(stage, str(path))
+            self.assertIn(number, cameras)
+            marker = stage.GetPrimAtPath(path)
+            meshes = [
+                prim for prim in Usd.PrimRange(marker, Usd.TraverseInstanceProxies())
+                if prim.IsA(UsdGeom.Mesh) and UsdGeom.Imageable(prim).ComputeVisibility() != "invisible"
+            ]
+            self.assertTrue(any(prim.GetName().startswith("Number") for prim in meshes), str(path))
+            self.assertTrue(any(not prim.GetName().startswith("Number") for prim in meshes), str(path))
+            body_path, = marker.GetRelationship("camera:body").GetTargets()
+            body = stage.GetPrimAtPath(body_path)
+            self.assertTrue(body and any(prim.GetPath().HasPrefix(body_path) for prim in meshes), str(path))
+            housing = bounds.ComputeWorldBound(body).ComputeAlignedRange()
+            plate = bounds.ComputeWorldBound(marker.GetChild("NumberPlateOutside")).ComputeAlignedRange()
+            self.assertAlmostEqual(plate.GetMin()[2], housing.GetMax()[2] - .008, delta=.01)
+            self.assertTrue(all(
+                popup.rtg06_camera_number(stage, str(prim.GetPath())) == number for prim in meshes
+            ), str(path))
+        self.assertIsNone(popup.rtg06_camera_number(stage, popup.RTG06_PATH))
+
+    def test_rtg06_does_not_inherit_primary_simulated_lidar_housings(self) -> None:
+        try:
+            from pxr import Sdf, Usd
+        except ImportError:
+            self.skipTest("Requires the Kit USD runtime")
+        from rtg_lidar_mounts import SIM_MOUNTS, install_sim_housings
+
+        stage = Usd.Stage.Open(str(PROJECT_ROOT / "omniverse/scenes/smart_port.usda"))
+        install_sim_housings(stage)
+        for mount in SIM_MOUNTS:
+            path = Sdf.Path(mount.parent_path).AppendChild(f"SIM_LIDAR_{mount.id.upper()}")
+            inherited = path.ReplacePrefix(popup.PRIMARY_RTG_PATH, popup.RTG06_PATH)
+            self.assertTrue(stage.GetPrimAtPath(path).IsActive(), str(path))
+            self.assertFalse(stage.GetPrimAtPath(inherited).IsActive(), str(inherited))
+        trolley = stage.GetPrimAtPath(popup.RTG06_PATH + "/ANIM_CTRL_RTG_GANTRY_TRAVEL/"
+                                      "ANIM_CTRL_RTG_TROLLEY_TRAVEL/CadModel")
+        self.assertTrue(any(prim.GetDisplayName().startswith("L23雷达-") for prim in trolley.GetChildren()))
+
     def test_config_builds_axis_rtsp_url(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "Cam_RTG_220.json"

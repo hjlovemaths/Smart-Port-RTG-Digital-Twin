@@ -11,6 +11,7 @@ import queue
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import importlib.util
@@ -36,7 +37,7 @@ for _name in ('iecs_scene_checks','iecs_quay_clearance'):
         except Exception:
             sys.modules.pop(_spec.name,None)
             raise
-from iecs_core import IECS, FLOWS
+from iecs_core import IECS, FLOWS, PortDispatch
 from iecs_geometry import TRAILER_DECK_Z,QUAY_PICKUP_LANE_X,YARD_PAD_Z,CONTAINER_40_SIZE,truck_load_point
 from iecs_geometry import FRONT_20FT_LOAD_FORWARD,YARD_TRUCK_RAIL_Z,front_20ft_load_forward
 import build_parked_yard_trucks as truck_markings
@@ -49,6 +50,7 @@ FLOW_LABELS = {'unload':'Ship to Yard', 'load':'Yard to Ship',
                'transfer':'Yard Transfer'}
 STEP_LABELS = ['Drive to Pickup','Pickup / Handover','Loaded Transport',
                'Drop / Handover','Return / Exit','Completed']
+MAX_PORT_SIM_FRAME_DT = 1 / 20
 
 def ship_demo_slots(stage):
     """Choose a reachable top 6.6 structural box, with legacy scene support."""
@@ -115,6 +117,8 @@ class Runtime:
         self.vehicle_visuals={}
         self.cargo_visuals={}
         self.handling_visuals={}
+        self.pose_ops={}
+        self._transform_updates=None
         self.last_marker_refresh=0
         self.layer=Sdf.Layer.CreateAnonymous('iecs_demo.usda')
         self.rtg_layer=Sdf.Layer.CreateAnonymous('iecs_rtg_motion.usda')
@@ -148,8 +152,9 @@ class Runtime:
                 import omni.kit.app
                 from iecs_order_evidence import OrderEvidenceRecorder
                 self.order_evidence=OrderEvidenceRecorder(PROJECT)
+                # Update the truck USD transforms before the Agent camera follows them.
                 self.subscription=omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(
-                    self.on_update,name='IECS scheduler')
+                    self.on_update,order=-10,name='IECS scheduler')
                 import omni.timeline
                 omni.timeline.get_timeline_interface().pause()
             self.apply_scene();self.publish()
@@ -157,38 +162,41 @@ class Runtime:
             self.close();raise
 
     def publish(self):
+        snapshot=self.engine.snapshot()
+        snapshot.update(error=self.last_error,mixed_pending=self.mixed_pending,
+                        scene_checks=self.scene_report,size_ft=self.size_ft,
+                        ship_demo_available=self.ship_box is not None,
+                        port_available=self.port_available and not self.external,
+                        full_port_available=self.full_port_available and not self.external and len(self.engine.vehicles)>=26)
+        if snapshot['port_available']:
+            from iecs_port import FULL_CRANES, VESSELS, crane_prim
+            cranes_by_vessel={path:[] for path in VESSELS.values()}
+            for crane in FULL_CRANES:
+                if prim:=crane_prim(self.stage,crane):
+                    path=prim.GetAttribute('sts:servingVessel').Get()
+                    if path in cranes_by_vessel:cranes_by_vessel[path].append(crane)
+            snapshot['port_vessels']=[
+                {'id':key,'name':f'{index} 号泊位货船','path':path,'cranes':cranes_by_vessel[path]}
+                for index,(key,path) in enumerate(VESSELS.items(),1) if self.stage.GetPrimAtPath(path)
+            ]
+        if self.port_active:
+            from iecs_port import FULL_CRANES, PORT_YARD_OFFSETS, rtg_id
+            snapshot['port_equipment']={
+                name:self.engine.equipment.get(name)
+                for name in (*FULL_CRANES, *(rtg_id(number) for number in PORT_YARD_OFFSETS))
+            }
+        if self.external:
+            snapshot.update(mode='external',external=self.external.snapshot())
         with self.snapshot_lock:
-            self.cached=self.engine.snapshot();self.cached['error']=self.last_error
-            self.cached['mixed_pending']=list(self.mixed_pending)
-            self.cached['scene_checks']=self.scene_report
-            self.cached['size_ft']=self.size_ft
-            self.cached['ship_demo_available']=self.ship_box is not None
-            self.cached['port_available']=self.port_available and not self.external
-            self.cached['full_port_available']=self.full_port_available and not self.external and len(self.engine.vehicles)>=26
-            if self.cached['port_available']:
-                from iecs_port import FULL_CRANES, VESSELS, crane_prim
-                self.cached['port_vessels']=[
-                    {'id':key,'name':f'{index} 号泊位货船','path':path,'cranes':[
-                        crane for crane in FULL_CRANES if (prim:=crane_prim(self.stage,crane))
-                        and prim.GetAttribute('sts:servingVessel').Get()==path]}
-                    for index,(key,path) in enumerate(VESSELS.items(),1)
-                    if self.stage.GetPrimAtPath(path)
-                ]
-            if self.port_active:
-                from iecs_port import FULL_CRANES, PORT_YARD_OFFSETS, rtg_id
-                self.cached['port_equipment']={
-                    name:self.engine.equipment.get(name)
-                    for name in (*FULL_CRANES, *(rtg_id(number) for number in PORT_YARD_OFFSETS))
-                }
-            if self.external:
-                self.cached.update(mode='external',external=self.external.snapshot())
-            self.last_publish=time.monotonic()
+            self.cached=snapshot
+        self.last_publish=time.monotonic()
 
     def clear_scene_layer(self):
         self.layer.Clear()
         self.vehicle_visuals.clear()
         self.cargo_visuals.clear()
         self.handling_visuals.clear()
+        self.pose_ops.clear()
 
     @property
     def mixed_pending(self):
@@ -291,7 +299,7 @@ class Runtime:
                     for flow in ('gate_out','transfer'):
                         ui.Button(FLOW_LABELS[flow],clicked_fn=lambda f=flow:self.enqueue('submit',flow=f,port=self.port_available))
                     action = 'port_full' if self.full_port_available else 'port_batch' if self.port_available else 'mixed'
-                    ui.Button('Full Port (26 Orders)' if self.full_port_available else 'Port Workload' if self.port_available else 'Mixed Workload',
+                    ui.Button('Full Port (28 Orders)' if self.full_port_available else 'Port Workload' if self.port_available else 'Mixed Workload',
                               clicked_fn=lambda:self.enqueue(action))
                 with ui.HStack(height=32,spacing=4):
                     ui.Button('Pause',clicked_fn=lambda:self.enqueue('pause'))
@@ -352,6 +360,30 @@ class Runtime:
             return f'/World/ParkedYardTrucks/Group{1 if n<=10 else 2}_Bay{(n-1)%10+1:02d}'
         return '/World/IECS/ExternalTrucks/'+vid.replace('-','_')
 
+    @contextmanager
+    def _batch_transforms(self):
+        from pxr import Sdf
+
+        updates=[]
+        self._transform_updates=updates
+        try:
+            yield
+        finally:
+            self._transform_updates=None
+            if updates:
+                # Define new properties through USD first. The change block
+                # only writes existing Sdf defaults and never queries the stage.
+                with Sdf.ChangeBlock():
+                    for spec,value in updates:spec.default=value
+
+    def _write_transform(self,op,value):
+        if self._transform_updates is not None:
+            spec=self.layer.GetAttributeAtPath(op.GetAttr().GetPath())
+            if spec is not None and spec.default is not None:
+                self._transform_updates.append((spec,value))
+                return
+        op.Set(value)
+
     def pose_waterfront_truck(self, path, vehicle):
         Gf=self.Gf
         xf=self.UsdGeom.Xformable(self.stage.GetPrimAtPath(path))
@@ -361,26 +393,34 @@ class Runtime:
             xf.SetXformOpOrder(op)
         base=self.waterfront_poses[vehicle['id']]
         if vehicle['position']==vehicle['home'] and vehicle['heading']==vehicle['home_heading']:
-            op[0].Set(base)
+            self._write_transform(op[0],base)
             return
         delta=Gf.Matrix4d(1).SetTranslate(-Gf.Vec3d(*vehicle['home']))
         delta*=Gf.Matrix4d(1).SetRotate(Gf.Rotation(Gf.Vec3d(0,0,1),vehicle['heading']-vehicle['home_heading']))
         delta*=Gf.Matrix4d(1).SetTranslate(Gf.Vec3d(*vehicle['position']))
-        op[0].Set(base*delta)
+        self._write_transform(op[0],base*delta)
 
     def pose(self,path,position,heading=0,scale=None):
-        xf=self.UsdGeom.Xformable(self.stage.GetPrimAtPath(path))
-        if not xf:xf=self.UsdGeom.Xform.Define(self.stage,path)
-        attrs={op.GetOpName():op for op in xf.GetOrderedXformOps()}
-        t=attrs.get('xformOp:translate') or xf.AddTranslateOp()
-        r=attrs.get('xformOp:rotateZ') or xf.AddRotateZOp()
-        t.Set(self.Gf.Vec3d(*position));r.Set(heading)
-        if scale is not None:
-            s=attrs.get('xformOp:scale') or xf.AddScaleOp();s.Set(self.Gf.Vec3f(*scale))
-            xf.SetXformOpOrder([t,r,s])
-        else:xf.SetXformOpOrder([t,r])
+        position=tuple(position)
+        scale=tuple(scale) if scale is not None else None
+        cached=self.pose_ops.get(path)
+        if cached is None or (scale is None)!=(cached[3] is None):
+            xf=self.UsdGeom.Xformable(self.stage.GetPrimAtPath(path))
+            if not xf:xf=self.UsdGeom.Xform.Define(self.stage,path)
+            attrs={op.GetOpName():op for op in xf.GetOrderedXformOps()}
+            ops=[attrs.get('xformOp:translate') or xf.AddTranslateOp(),
+                 attrs.get('xformOp:rotateZ') or xf.AddRotateZOp()]
+            if scale is not None:ops.append(attrs.get('xformOp:scale') or xf.AddScaleOp())
+            xf.SetXformOpOrder(ops)
+            previous_position=previous_heading=previous_scale=None
+        else:
+            ops,previous_position,previous_heading,previous_scale=cached
+        if position!=previous_position:self._write_transform(ops[0],self.Gf.Vec3d(*position))
+        if heading!=previous_heading:self._write_transform(ops[1],heading)
+        if scale!=previous_scale:self._write_transform(ops[2],self.Gf.Vec3f(*scale))
+        self.pose_ops[path]=(ops,position,heading,scale)
 
-    def update_truck_marker(self,v,hidden,now):
+    def update_truck_marker(self,v,hidden,now,*,pose_changed=True,visibility_changed=True,color_changed=True):
         path='/World/IECS/TruckMarkers/'+v['id'].replace('-','_')
         marker=self.stage.GetPrimAtPath(path)
         if not marker:
@@ -405,10 +445,12 @@ class Runtime:
             lens.CreateFaceVertexIndicesAttr([0,1,5,4, 1,2,6,5, 2,3,7,6, 3,0,4,7, 4,5,6,7])
             lens.CreateSubdivisionSchemeAttr('none')
             lens.CreateDisplayOpacityAttr([.80])
-        self.UsdGeom.Imageable(marker).CreateVisibilityAttr().Set('invisible' if hidden else 'inherited')
-        if not hidden:
+        if visibility_changed:
+            self.UsdGeom.Imageable(marker).CreateVisibilityAttr().Set('invisible' if hidden else 'inherited')
+        if not hidden and pose_changed:
             base=v['position'][:];base[2]-=.14
             self.pose(path,base,v['heading'],(1,1.22,1))
+        if not hidden and color_changed:
             order=self.engine.orders.get(v['order'])
             color=self.Gf.Vec3f(.47,.47,.47)
             if order:
@@ -428,6 +470,7 @@ class Runtime:
             self.vehicle_visuals.clear()
             self.cargo_visuals.clear()
             self.handling_visuals.clear()
+            self.pose_ops.clear()
         vehicles=self.engine.vehicles.values()
         waiting=next((v for v in vehicles if v['status']=='waiting_gate'),None)
         # The simulator has one shared entry pose. Show the lead empty truck
@@ -437,7 +480,7 @@ class Runtime:
         now=time.monotonic()
         refresh_lights=now-self.last_marker_refresh>=.1
         if refresh_lights:self.last_marker_refresh=now
-        with self.Usd.EditContext(self.stage,self.layer):
+        with self.Usd.EditContext(self.stage,self.layer), self._batch_transforms():
             for v in vehicles:
                 identity=v['id']
                 hidden=v['status']=='departed' or (
@@ -448,6 +491,7 @@ class Runtime:
                 pose=(tuple(v['position']),v['heading'],hidden)
                 previous=self.vehicle_visuals.get(identity)
                 pose_changed=previous is None or pose!=previous[0]
+                visibility_changed=previous is None or hidden!=previous[0][2]
                 if identity in self.waterfront_poses:
                     if pose_changed:self.pose_waterfront_truck(self.vehicle_path(identity),v)
                     self.vehicle_visuals[identity]=(pose,light)
@@ -461,14 +505,17 @@ class Runtime:
                         truck_markings.add_roof_digits(self.stage,path+'/RoofNumber',v['number'])
                     base=v['position'][:];base[2]-=.14
                     self.pose(path,base,v['heading'],(1,1.22,1))
-                    self.UsdGeom.Imageable(self.stage.GetPrimAtPath(path)).CreateVisibilityAttr().Set(
-                        'invisible' if hidden else 'inherited')
+                    if visibility_changed:
+                        self.UsdGeom.Imageable(self.stage.GetPrimAtPath(path)).CreateVisibilityAttr().Set(
+                            'invisible' if hidden else 'inherited')
                     if identity.startswith('ITT'):
                         label=f'/World/ParkedTruckNumbers/Truck{int(v["number"]):02d}'
                         if self.stage.GetPrimAtPath(label):self.pose(label,base,v['heading'],(1,1.22,1))
-                if not self.external and (pose_changed or light!=previous[1] or (order and refresh_lights)):
-                    self.update_truck_marker(v,hidden,now)
-                if pose_changed or previous[1]!=light:self.vehicle_visuals[identity]=(pose,light)
+                light_changed=previous is None or light!=previous[1]
+                if not self.external and (pose_changed or light_changed or (order and refresh_lights)):
+                    self.update_truck_marker(v,hidden,now,pose_changed=pose_changed,
+                        visibility_changed=visibility_changed,color_changed=visibility_changed or light_changed or refresh_lights)
+                if pose_changed or light_changed:self.vehicle_visuals[identity]=(pose,light)
             cargo_orders={o['container']:o for o in self.engine.orders.values()}
             for c in self.engine.containers.values():
                 pickup=self.ship_bindings.get(c['id'])
@@ -486,7 +533,8 @@ class Runtime:
                         for detail in source.GetParent().GetChildren():
                             if detail.GetName().startswith(source.GetName()+'_'):
                                 self.UsdGeom.Imageable(detail).MakeInvisible()
-                    self.apply_container_visual(c,pickup)
+                    self.apply_container_visual(c,pickup,metadata_changed=previous is None or
+                                                pickup is not previous[0] or signature[3:7]!=previous[3:7])
                     if move_source:
                         pickup.set_box_world(self.Gf.Vec3d(*c['position']),c['heading'])
                     self.cargo_visuals[c['id']]=signature
@@ -518,9 +566,10 @@ class Runtime:
                     'inherited' if visible else 'invisible')
                 self.handling_visuals[o['id']]=signature
 
-    def apply_container_visual(self,c,pickup):
+    def apply_container_visual(self,c,pickup,*,metadata_changed=True):
         path='/World/IECS/CargoVisuals/'+c['id'].replace('-','_')
         if not self.stage.GetPrimAtPath(path):
+            metadata_changed=True
             self.UsdGeom.Xform.Define(self.stage,path)
             original=self.UsdGeom.BBoxCache(self.Usd.TimeCode.Default(),['default','render']).ComputeWorldBound(
                 self.stage.GetPrimAtPath(pickup.box_path)).ComputeAlignedBox().GetSize()
@@ -538,6 +587,7 @@ class Runtime:
             self.pose(str(model.GetPath()),[-center[i]*scale[i] for i in range(3)],scale=scale)
             self.UsdGeom.Imageable(self.stage.GetPrimAtPath(path+'/Asset/R01_T01_Container')).CreateVisibilityAttr().Set('inherited')
         self.pose(path,c['position'],c['heading'])
+        if not metadata_changed:return
         from pxr import Sdf
         entity=self.stage.GetPrimAtPath(path)
         for key,value in (('containerId',c['id']),('sourcePrim',c['source_prim']),
@@ -786,13 +836,13 @@ class Runtime:
         o['step_name']=pickup.phase
         return finished
 
-    def sts_motion(self,crane='STS_01',*,port=False):
+    def sts_motion(self,crane='STS_01',*,port=False,attach=True):
         if port:
             if crane not in self.port_sts:
                 from iecs_port import LEGACY_CRANES, set_port_motion_limits
                 if crane in (*LEGACY_CRANES, 'STS_12'):
                     from sts_control import STSController
-                    motion=STSController(self.stage,crane)
+                    motion=STSController(self.stage,crane,attach=attach)
                     set_port_motion_limits(motion)
                 else:
                     from smartport.agent_panel.imported_sts import Controller
@@ -804,6 +854,35 @@ class Runtime:
             self.shared_sts=STSController(self.stage,'STS_01')
         return self.shared_sts
 
+    def port_rtg_motion(self,number,size_ft):
+        from iecs_port import PORT_YARD_OFFSETS, rtg_path
+        from rtg_transfer_motion import VisualRTG
+
+        if number not in self.port_rtgs:
+            root=rtg_path(number)
+            prim=self.stage.GetPrimAtPath(root)
+            if prim.IsInstance():
+                with self.Usd.EditContext(self.stage,self.layer):
+                    prim.SetInstanceable(False)
+            with self.Usd.EditContext(self.stage,self.rtg_layer):
+                self.port_rtgs[number]=VisualRTG(self.stage,size_ft,root=root,x_offset=PORT_YARD_OFFSETS[number])
+        return self.port_rtgs[number]
+
+    def prepare_port_batch_motion(self):
+        """Compose the basic batch's moving equipment while its trucks are parked."""
+        from pxr import Sdf
+        from iecs_port import LEGACY_CRANES, YARD_OFFSETS, rtg_path
+
+        sts_layers=[self.sts_motion(crane,port=True,attach=False).layer.identifier for crane in LEGACY_CRANES]
+        instance_paths=[path for number in YARD_OFFSETS if self.stage.GetPrimAtPath(path:=rtg_path(number)).IsInstance()]
+        session=self.stage.GetSessionLayer()
+        with Sdf.ChangeBlock():
+            session.subLayerPaths=[self.rtg_layer.identifier,*reversed(sts_layers),*session.subLayerPaths]
+            for path in instance_paths:
+                Sdf.CreatePrimInLayer(self.layer,path).instanceable=False
+        for number in YARD_OFFSETS:
+            self.port_rtg_motion(number,20)
+
     def create_yard_drop(self,pickup,vehicle,cargo,target,location=None):
         YardDrop=pickup.load_sibling('iecs_yard_drop').YardDrop
         layers=self.stage.GetSessionLayer().subLayerPaths
@@ -811,18 +890,7 @@ class Runtime:
             layers.insert(0,self.rtg_layer.identifier)
         number=location.get('yard') if location else None
         if number:
-            from iecs_port import PORT_YARD_OFFSETS, rtg_path
-            from rtg_transfer_motion import VisualRTG
-            if number not in self.port_rtgs:
-                root=rtg_path(number)
-                prim=self.stage.GetPrimAtPath(root)
-                if prim.IsInstance():
-                    with self.Usd.EditContext(self.stage,self.layer):
-                        prim.SetInstanceable(False)
-                with self.Usd.EditContext(self.stage,self.rtg_layer):
-                    self.port_rtgs[number]=VisualRTG(self.stage,cargo['size_ft'],
-                                                    root=root,x_offset=PORT_YARD_OFFSETS[number])
-            motion=self.port_rtgs[number]
+            motion=self.port_rtg_motion(number,cargo['size_ft'])
             motion.target_size_ft=cargo['size_ft']
             return YardDrop(self.stage,self.rtg_layer,pickup,vehicle,cargo,target,motion=motion)
         if self.size_ft==20 and self.visual_rtg is None:
@@ -846,7 +914,11 @@ class Runtime:
         if self.shared_sts:
             self.shared_sts.close()
             self.shared_sts=None
-        for motion in self.port_sts.values():motion.close()
+        if self.port_sts:
+            session=self.stage.GetSessionLayer()
+            owned={motion.layer.identifier for motion in self.port_sts.values()}
+            session.subLayerPaths=[path for path in session.subLayerPaths if path not in owned]
+            for motion in self.port_sts.values():motion.close()
         self.port_sts.clear()
 
     def process(self,cmd):
@@ -873,6 +945,7 @@ class Runtime:
                 for number in range(1,8):
                     self.submit_port_order('unload',target_yard=number,crane=f'STS_{number:02d}',lane=1+(number-1)%5)
                 self.submit_port_order('transfer',source_yard=8,target_yard=1)
+                self.prepare_port_batch_motion()
             except Exception:
                 self.process({'action':'reset'})
                 raise
@@ -923,10 +996,14 @@ class Runtime:
             for index, source in enumerate((*range(17, 25), 17, 18), 16):
                 self.submit_port_order('transfer', source_yard=source, target_yard=index-15,
                                        vehicle_id=vehicles[index])
-            # A blocked vehicle can hold the road reservation that would let
-            # the truck in front of it return. Finish each full-port cycle
-            # before releasing another truck into the shared road network.
-            self.engine.max_active_trucks = 1
+            for source, target in ((19, 11), (20, 12)):
+                self.submit_port_order('transfer', source_yard=source, target_yard=target,
+                                       vehicle_id=vehicles[target-1])
+            self.engine.port_dispatch = PortDispatch(
+                self.engine.orders.values(), self.engine.vehicles, self.engine.parking_shift,
+                quay_clearance=self.engine.quay_clearance)
+            # Three active trucks gave the shortest full-port benchmark runs.
+            self.engine.max_active_trucks = 3
             self.engine.checkpoint()
             self.publish()
         except Exception:
@@ -1007,7 +1084,7 @@ class Runtime:
                 order['source_prim']=path
             else:
                 self.bind_incoming(order,cargo,size_ft)
-            self.apply_scene()
+            self.apply_scene(incremental=True)
         except Exception as exc:
             self.discard_order(oid,exc)
             if first:
@@ -1083,7 +1160,12 @@ class Runtime:
                 try:self.process(cmd)
                 except Exception as e:
                     self.last_error=str(e);self.engine.event('command_rejected',error=str(e),command=cmd)
-            self.advance(float(event.payload.get('dt',1/60)),publish_now=processed)
+            dt=float(event.payload.get('dt',1/60))
+            if self.port_active:
+                # After a long render stall, move through the remaining route on
+                # subsequent frames instead of jumping by the elapsed wall time.
+                dt=min(dt,MAX_PORT_SIM_FRAME_DT)
+            self.advance(dt,publish_now=processed)
             if self.window and time.monotonic()-self.last_ui>.25:
                 self.check_scene();self.publish()
                 self.last_ui=time.monotonic();self.render_ui()

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from pxr import Gf, Tf, Usd, UsdGeom
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'omniverse/scripts'))
 from truck_driver_cab import DriverCab
+from truck_driver_runtime import SceneObstacles,TruckDriver
 from role_viewport import DriverViewport,next_capture_deadline
 
 
@@ -49,6 +50,47 @@ class UpdateChurnTests(unittest.TestCase):
         self.assertEqual(calls,[])
         view.camera_path='/OtherCamera'
         self.assertEqual(calls,['/OtherCamera'])
+
+    def test_yard_rtg_motion_updates_its_contacts_without_rebuilding_static_map(self):
+        stage=Usd.Stage.CreateInMemory()
+        root='/World/PortAndRTG/RTG_08/ANIM_CTRL_RTG_GANTRY_TRAVEL'
+        gantry=UsdGeom.Xform.Define(stage,root)
+        travel=gantry.AddTranslateOp()
+        travel.Set(Gf.Vec3d(0,0,.7))
+        size=UsdGeom.Cube.Define(stage,root+'/Foot').CreateSizeAttr(.8)
+        hidden_root=root.replace('RTG_08','RTG_09')
+        hidden=UsdGeom.Xform.Define(stage,hidden_root)
+        hidden.AddTranslateOp().Set(Gf.Vec3d(1,0,.7))
+        visibility=hidden.CreateVisibilityAttr('invisible')
+        UsdGeom.Cube.Define(stage,hidden_root+'/HiddenFoot').CreateSizeAttr(.7)
+        collision=SceneObstacles(stage)
+        driver=TruckDriver.__new__(TruckDriver)
+        driver.stage=stage;driver.world=collision;driver.rebuilding_world=None
+        driver.checked_regions=[];driver.world_dirty=False
+        notice=Tf.Notice.Register(Usd.Notice.ObjectsChanged,driver.objects_changed,stage)
+        try:
+            def foot():return next(rect for rect,path in collision.near(0,0) if '/Foot' in path)
+            before=foot()
+            travel.Set(Gf.Vec3d(2,0,.7))
+            self.assertAlmostEqual(foot()[0]-before[0],2)
+            self.assertFalse(driver.world_dirty)
+            size.Set(1.4)
+            enlarged=foot()
+            self.assertAlmostEqual(enlarged[2]-enlarged[0],1.4)
+            stage.RemovePrim(root+'/Foot')
+            UsdGeom.Cube.Define(stage,root+'/Foot').CreateSizeAttr(.6)
+            replaced=foot()
+            self.assertAlmostEqual(replaced[2]-replaced[0],.6)
+            self.assertFalse(driver.world_dirty)
+            self.assertFalse(any('HiddenFoot' in path for _,path in collision.near(0,0)))
+            visibility.Set('inherited')
+            self.assertTrue(driver.world_dirty)
+            rebuilt=SceneObstacles(stage)
+            self.assertTrue(any('HiddenFoot' in path for _,path in rebuilt.near(0,0)))
+            driver.world_dirty=False
+            UsdGeom.Cube.Define(stage,'/World/StaticObstacle').CreateSizeAttr(.8)
+            self.assertTrue(driver.world_dirty)
+        finally:notice.Revoke()
 
 
 if __name__=='__main__':unittest.main()

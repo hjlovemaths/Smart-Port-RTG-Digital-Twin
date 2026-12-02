@@ -709,6 +709,9 @@ surfaces and edge markings over the same 1,961 m range:
 `102` 等通道。其他设备可填以 `/` 开头的 `RtspPath`，可包含查询参数。
 运行 Kit 的机器负责从设备取流，网页通过同源接口加载预览。
 
+6 号场的 RTG06 使用外四码头轮胎吊 CAD。点击模型上的 C1–C32 相机或编号，在
+管理员网页和 Kit 视口中可打开 RTSP 预览。RTG06 按编号复用主 RTG 的相机配置和本地覆盖文件。
+
 The Kit receiver can open an RTSP preview when a camera marker is selected in
 the viewport. This legacy Script Editor workflow reads the same configuration.
 The authored RTG markers (`C1`–`C33`) are preserved; markers without a

@@ -77,6 +77,11 @@ class ShipPickup(UnloadTask):
         with Usd.EditContext(self.stage,self.layer):
             super().set_box_world(center,heading-self.source_heading)
 
+    def move_box(self):
+        # Port orders use a separate cargo visual and sample its contact after stepping.
+        if self.animate_source:
+            super().move_box()
+
     def step(self,dt):
         # Controller clamps each tick to 0.1; substep to preserve speed multipliers.
         remaining=dt

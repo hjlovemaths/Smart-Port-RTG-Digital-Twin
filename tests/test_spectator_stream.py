@@ -18,3 +18,45 @@ def test_launcher_has_unique_stream_ports():
  cmd=load('launch_kit_webrtc').build_command(Path('D:/Software/kit-app-template'),2560,1440,60,8011,49100,47998)
  assert '--/exts/omni.kit.livestream.app/primaryStream/allowDynamicResize=false' in cmd
  assert '--/exts/omni.kit.livestream.app/spectatorStream/0/signalPort=49020' in cmd
+
+def test_balanced_launcher_matches_kit_render_and_update_rate_limits():
+    build_command = load('launch_kit_webrtc').build_command
+    kit = Path('D:/Software/kit-app-template')
+    balanced = build_command(kit, 1920, 1080, 30, 8011, 49100, 47998, render_profile='balanced')
+    for loop in ('main', 'present', 'rendering_0', 'rendering_1'):
+        prefix = f'--/app/runLoops/{loop}/'
+        assert prefix + 'rateLimitEnabled=true' in balanced
+        assert prefix + 'rateLimitFrequency=60' in balanced
+        assert prefix + 'rateLimitUsePrecisionSleep=true' in balanced
+        assert prefix + 'syncToPresent=false' in balanced
+    assert '--/app/runLoopsGlobal/syncToPresent=false' in balanced
+    assert '--/app/viewport/defaults/tickRate=60' in balanced
+    assert '--/persistent/app/viewport/defaults/tickRate=60' in balanced
+    assert '--/exts/omni.kit.renderer.core/present/enabled=true' in balanced
+    assert '--/exts/omni.kit.renderer.core/present/presentAfterRendering=true' in balanced
+    assert '--/exts/omni.kit.viewport.menubar.framerate/currentPreset=balanced' in balanced
+    assert '--/rtx-transient/dlssg/enabled=false' in balanced
+    assert '--/exts/omni.kit.livestream.app/spectatorStream/0/targetFps=30' in balanced
+    performance = build_command(kit, 1920, 1080, 30, 8011, 49100, 47998, render_profile='performance')
+    assert performance == balanced
+    scene = build_command(kit, 2560, 1440, 60, 8011, 49100, 47998)
+    assert not any(argument.startswith('--/app/runLoops') for argument in scene)
+    assert '--/app/viewport/defaults/tickRate=0' in scene
+    assert not any('/present/' in argument or '/currentPreset=' in argument or 'dlssg/enabled' in argument
+                   for argument in scene)
+
+
+def test_connection_profiles_match_the_shared_framebuffer():
+ from types import SimpleNamespace
+ spectator=load('spectator_stream')
+ launcher=load('launch_kit_webrtc')
+ for width,height,fps in ((1920,1080,30),(2560,1440,60)):
+  command=launcher.build_command(Path('D:/Software/kit-app-template'),width,height,fps,8011,49100,47998)
+  settings = {}
+  for argument in command:
+   if argument.startswith('--'+spectator.LIVESTREAM_SETTINGS):
+    key,value=argument[2:].split('=',1)
+    settings[key]=int(value) if value.isdigit() else value
+  for index in range(len(spectator.SPECTATOR_SIGNAL_PORTS)):
+   profile = spectator.spectator_stream_profile(index, SimpleNamespace(get=settings.get))
+   assert profile == {'width':width,'height':height,'targetFps':30}

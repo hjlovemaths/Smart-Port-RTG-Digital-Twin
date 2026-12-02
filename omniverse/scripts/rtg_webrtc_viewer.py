@@ -86,10 +86,10 @@ VIEWER_HEAD = """
 <link rel="stylesheet" href="/static/smartport-agent.css?v=30">
 <script type="module" src="/static/smartport-session.js?v=5"></script>
 <link rel="stylesheet" href="/static/smartport-iecs.css?v=8">
-<script type="module" src="/static/smartport-iecs.js?v=10"></script>
+<script type="module" src="/static/smartport-iecs.js?v=11"></script>
 <link rel="stylesheet" href="/static/smartport-sim.css?v=4">
 <script type="module" src="/static/smartport-sim.js?v=14"></script>
-<script type="module" src="/static/smartport-agent.js?v=29"></script>
+<script type="module" src="/static/smartport-agent.js?v=30"></script>
 <script type="module" src="/static/smartport-navigation.js?v=17"></script>
 <script type="module" src="/static/smartport-cinema.js?v=2"></script>
 <script type="module" src="/static/smartport-driver.js?v=7"></script>
@@ -99,7 +99,7 @@ VIEWER_HEAD = """
 
 
 def build_viewer_page(stock_html: str) -> str:
-    """Keep the vendor's input and streaming implementation unchanged."""
+    """Configure the vendor's viewer for the Smart Port routes and roles."""
     replacements = {
         '// Fallback to default configuration using library default signaling port': """// Role pages must never steal the administrator's primary stream.
                         if (document.documentElement.classList.contains('smartport-driver') ||
@@ -111,6 +111,11 @@ def build_viewer_page(stock_html: str) -> str:
                         }
                         // Fallback to default configuration using library default signaling port""",
         "fetch('/api/stream-config')": "fetch('/api/stream-config' + (new URLSearchParams(location.search).get('spectator') === '1' ? '?spectator=1' : ''))",
+        "const selectedStream = getSelectedStream();\n                        const resolution = getCurrentResolution();": """const selectedStream = getSelectedStream();
+                        const resolution = selectedStream?.width && selectedStream?.height && !selectedStream.allowDynamicResize
+                            ? {width: selectedStream.width, height: selectedStream.height}
+                            : getCurrentResolution();""",
+        "fps: 60,": "fps: selectedStream.targetFps || 60,",
         "</head>": VIEWER_HEAD + "\n</head>",
         "<title>Omniverse Kit WebRTC Streaming</title>": "<title>Smart Port · 港区视图</title>",
         "resolutionSelect.value = '1920x1080';": """const viewOnly = document.documentElement.classList.contains('smartport-video-only');

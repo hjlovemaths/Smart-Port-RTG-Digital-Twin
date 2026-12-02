@@ -80,7 +80,7 @@ class YardDrop(YardDelivery):
                 self.motion.tick_spreader(dt)
                 return False
             ready=self.motion.tick(dt) if self.motion is not None else self.move_rtg(dt)
-            if self.attached:
+            if self.attached and self.pickup.animate_source:
                 self.pickup.set_box_world(self.contact()-Gf.Vec3d(0,0,self.pickup.height/2))
             if not ready:return False
             if self.phase=='RTG raise clear':

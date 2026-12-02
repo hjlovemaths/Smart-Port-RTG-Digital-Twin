@@ -155,6 +155,11 @@ class AgentWebBridge:
         self.closed = False
         self.camera_preview = None
         self._rtg_visibility_stage = None
+        self._iecs_state = (False, None)
+        self._iecs_map_stage = None
+        self._iecs_map_requests = {}
+        self._iecs_map_snapshots = {}
+        self._iecs_map_scan = None
 
     def install(self):
         if self.installed or time.monotonic() < self.next_attempt:
@@ -165,7 +170,7 @@ class AgentWebBridge:
         from omni.services.core import main
         from fastapi import HTTPException
         from starlette.requests import Request
-        from starlette.responses import FileResponse,HTMLResponse,Response
+        from starlette.responses import FileResponse,HTMLResponse,JSONResponse,Response
         from starlette.routing import Route
         import json
         import re
@@ -240,11 +245,12 @@ class AgentWebBridge:
         async def container_at(payload: dict):
             return await execute("container-at", payload)
 
-        async def inspect_at(payload: dict):
-            return await execute("inspect-at", payload)
+        async def inspect_at(request: Request, payload: dict):
+            session = request.scope.get("smartport_session", {})
+            return await execute("inspect-at", dict(payload, open_rtg06_camera=session.get("role") == "admin"))
 
-        async def device_map():
-            return await execute("device-map", {})
+        async def device_map(device_id: str | None = None):
+            return await execute("device-map", {"device_id": device_id})
 
         async def device_view(payload: dict):
             return await execute("device-view", payload)
@@ -275,7 +281,33 @@ class AgentWebBridge:
         dataset_analysis.install_routes(app, prefix, execute)
         app.add_api_route('/api/transfer-camera/state',cinema_state,methods=['GET'])
         async def iecs_state():
-            return await execute('iecs_state',{})
+            if self.closed:
+                raise HTTPException(503, 'Agent is restarting')
+            stage_ready, snapshot = self._iecs_state
+            if not stage_ready:
+                raise HTTPException(400, '港区场景尚未打开')
+            state = {'running': False} if snapshot is None else {'running': True, **snapshot}
+            # The published snapshot is already JSON-ready. Keep periodic browser
+            # polls out of the Kit command queue and skip FastAPI's recursive copy.
+            return JSONResponse(state, headers={'Cache-Control': 'private, no-store'})
+        async def iecs_device_map(device_id: str | None = None):
+            if self.closed:
+                raise HTTPException(503, 'Agent is restarting')
+            if device_id is not None and (not device_id.startswith('/World/') or len(device_id) > 240):
+                raise HTTPException(400, '无效的地图设备标识')
+            stage = self._iecs_map_stage
+            cached = self._iecs_map_snapshots.get(device_id)
+            if cached is None:
+                # The initial open needs current data. Later polls can read the
+                # published snapshot without waiting for the next Kit update.
+                result = await execute('device-map', {'device_id': device_id})
+                if self._iecs_map_stage == stage:
+                    self._iecs_map_snapshots[device_id] = (time.monotonic(), result)
+            else:
+                _, result = cached
+            if self._iecs_map_stage == stage:
+                self._iecs_map_requests[device_id] = time.monotonic()
+            return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
         async def iecs_command(payload: dict):
             return await execute('iecs_command',payload)
         async def iecs_external_command(payload: dict):
@@ -346,7 +378,7 @@ class AgentWebBridge:
         app.add_api_route('/api/iecs/external/command',iecs_external_command,methods=['POST'])
         app.add_api_route('/api/iecs/external/messages',iecs_messages,methods=['GET'])
         app.add_api_route('/api/iecs/navigate',iecs_navigate,methods=['POST'])
-        app.add_api_route('/api/iecs/device-map',device_map,methods=['GET'])
+        app.add_api_route('/api/iecs/device-map',iecs_device_map,methods=['GET'])
         app.add_api_route('/api/iecs/device-view',device_view,methods=['POST'])
         app.add_api_route('/api/iecs/inspect-at',iecs_inspect_at,methods=['POST'])
         app.add_api_route('/api/iecs/events',iecs_events,methods=['GET'])
@@ -450,6 +482,52 @@ class AgentWebBridge:
             app.add_api_route(prefix + "/" + name, endpoint, methods=["POST"])
         self.installed = True
 
+    def _refresh_iecs_map(self, stage):
+        if stage != self._iecs_map_stage:
+            self._iecs_map_stage = stage
+            self._iecs_map_requests.clear()
+            self._iecs_map_snapshots.clear()
+            self._iecs_map_scan = None
+        if not self._iecs_map_requests:
+            return
+        now = time.monotonic()
+        for device_id, requested in tuple(self._iecs_map_requests.items()):
+            if now - requested > 3:
+                del self._iecs_map_requests[device_id]
+                self._iecs_map_snapshots.pop(device_id, None)
+        if None not in self._iecs_map_requests:
+            self._iecs_map_scan = None
+
+        due = next((device_id for device_id in self._iecs_map_requests if device_id is not None
+                    and now - self._iecs_map_snapshots.get(device_id, (0, None))[0] >= .7), None)
+        # Selected-device requests stay cheap when the full map is closed.
+        if self._iecs_map_scan is None:
+            if due is None and (None not in self._iecs_map_requests or
+                                now - self._iecs_map_snapshots.get(None, (0, None))[0] < .7):
+                return
+            from .device_locations import device_for_hit, device_map_scan
+            try:
+                _, viewport = self.navigation._context()
+            except RuntimeError:
+                return
+            if due is not None:
+                device = device_for_hit(stage, due, viewport.time)
+                result = {'device': device if device and device['id'] == due else None}
+                self._iecs_map_snapshots[due] = (now, result)
+                return
+            layout, scan = device_map_scan(stage, viewport.time)
+            self._iecs_map_scan = (layout, scan, [])
+
+        layout, scan, devices = self._iecs_map_scan
+        deadline = time.perf_counter() + .001
+        for device in scan:
+            if device is not None:
+                devices.append(device)
+            if time.perf_counter() >= deadline:
+                return
+        self._iecs_map_snapshots[None] = (time.monotonic(), {'map': layout, 'devices': devices})
+        self._iecs_map_scan = None
+
     def tick(self, panel):
         self.install()
         self.camera_preview = getattr(getattr(panel, "_runtime", None), "camera_preview", None)
@@ -504,12 +582,19 @@ class AgentWebBridge:
                         if runtime is not None:
                             runtime.follow = runtime.follow_viewport = None
                 elif command["action"] in ("container-at", "inspect-at", "device-at"):
-                    self._query_scene(command)
+                    self._query_scene(panel, command)
                     continue
                 elif command["action"] == "device-map":
-                    from .device_locations import device_map_state
+                    from .device_locations import device_for_hit, device_map_state
                     stage, viewport = self.navigation._context()
-                    command["result"] = device_map_state(stage, viewport.time)
+                    device_id = command["payload"].get("device_id")
+                    if device_id is None:
+                        command["result"] = device_map_state(stage, viewport.time)
+                    else:
+                        if not device_id.startswith("/World/") or len(device_id) > 240:
+                            raise ValueError("无效的地图设备标识")
+                        device = device_for_hit(stage, device_id, viewport.time)
+                        command["result"] = {"device": device if device and device["id"] == device_id else None}
                 elif command["action"] == "device-view":
                     command["result"] = self._focus_map_device(panel, command["payload"])
                 else:
@@ -517,6 +602,17 @@ class AgentWebBridge:
             except Exception as exc:
                 command["error"] = str(exc)
             command["done"].set()
+        from .scene_runtime import iecs_runtime
+        runtime = iecs_runtime(stage) if stage is not None else None
+        self._iecs_state = (stage is not None, runtime.cached if runtime else None)
+        try:
+            self._refresh_iecs_map(stage)
+        except Exception:
+            # Let an ongoing camera/scene change fail only this map scan.
+            self._iecs_map_scan = None
+            self._iecs_map_requests.clear()
+            import logging
+            logging.getLogger(__name__).exception('IECS device-map refresh failed')
         try:
             self.navigation.tick()
         except RuntimeError:
@@ -575,7 +671,7 @@ class AgentWebBridge:
         runtime.bind(stage)
         return runtime.set_device_view(device, viewport)
 
-    def _query_scene(self, command):
+    def _query_scene(self, panel, command):
         from .device_locations import device_for_hit
 
         action = command["action"]
@@ -595,6 +691,17 @@ class AgentWebBridge:
                 rows, device = [], None
                 if prim_path and viewport.stage == stage:
                     path = str(prim_path)
+                    if action == "inspect-at" and command["payload"].get("open_rtg06_camera"):
+                        from rtg_camera_popup import rtg06_camera_number
+
+                        number = rtg06_camera_number(stage, path)
+                        if number is not None:
+                            panel._execute_tool("control_camera_display", {
+                                "display": "rtsp_popup", "action": "start", "camera_number": number,
+                            })
+                            self.camera_preview = panel._runtime.camera_preview
+                            command["result"] = {"rows": [], "device": None}
+                            return
                     if action != "device-at":
                         from rtg_container_info_popup import container_info_for_hit
                         rows = container_info_for_hit(stage, path)
@@ -637,7 +744,7 @@ class AgentWebBridge:
 
             runtime = iecs_runtime(omni.usd.get_context().get_stage())
             return review_order(panel._project_root, runtime, **payload)
-        if action in {'iecs_state','iecs_command','iecs_events','iecs_external_command','iecs_messages'}:
+        if action in {'iecs_command','iecs_events','iecs_external_command','iecs_messages'}:
             import omni.usd
             from .scene_runtime import SceneRuntime, iecs_runtime
             from .project_interfaces import _iecs, external_iecs

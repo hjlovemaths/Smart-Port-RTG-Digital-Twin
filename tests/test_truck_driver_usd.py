@@ -17,6 +17,52 @@ class DriverUsdTests(unittest.TestCase):
         driver=active_driver()
         if driver:driver.close()
 
+    def test_driver_login_stays_on_relocated_parking_apron(self):
+        from yard_extension_layout import EXTENSION_ROOT
+
+        now=[0.]
+        driver=TruckDriver(self.stage,SimpleNamespace(camera_path='/OmniverseKit_Persp'),'owner',
+                           {'expires':time.time()+1000},lambda:now[0],deferred_world=True,collision_enabled=False)
+        x,y,_=driver.engine.spawn
+        pavement=box(self.stage,EXTENSION_ROOT+'/Pavement')
+        self.assertGreater(x,150.)
+        self.assertAlmostEqual(driver.surface.ground_z(x,y),pavement.GetMax()[2])
+
+        for _ in range(10):
+            now[0]+=.1;driver.tick(.1)
+        self.assertEqual(driver.engine.event,'ready')
+        self.assertEqual(driver.engine.reset_count,0)
+        self.assertEqual(driver.state()['notice'],'')
+
+        for _ in range(10):
+            now[0]+=.1;driver.command('owner',{'throttle':1});driver.tick(.1)
+        self.assertLess(driver.engine.x,x)
+        self.assertEqual(driver.engine.reset_count,0)
+
+        driver.engine.x=pavement.GetMax()[0]+5
+        now[0]+=.1;driver.command('owner',{});driver.tick(.1)
+        self.assertEqual(driver.engine.event,'water_reset')
+        self.assertEqual((driver.engine.x,driver.engine.y,driver.engine.heading),driver.engine.spawn)
+        now[0]+=.1;driver.tick(.1)
+        self.assertEqual(driver.engine.event,'ready')
+        self.assertEqual(driver.engine.reset_count,1)
+
+    def test_collision_index_includes_obstacles_on_expanded_pavement(self):
+        from yard_extension_layout import EXTENSION_ROOT
+
+        stage=Usd.Stage.CreateInMemory()
+        pavement=UsdGeom.Cube.Define(stage,EXTENSION_ROOT+'/Pavement');pavement.CreateSizeAttr(1)
+        pavement.AddTranslateOp().Set(Gf.Vec3d(300,50,0))
+        pavement.AddScaleOp().Set(Gf.Vec3f(370,100,.2))
+        wall=UsdGeom.Cube.Define(stage,'/World/ParkingBarrier');wall.CreateSizeAttr(1)
+        wall.AddTranslateOp().Set(Gf.Vec3d(474,50,.6))
+
+        world=SceneObstacles(stage,center=(474,50))
+        self.assertTrue(world.supported(474,50))
+        self.assertFalse(world.supported(486,50))
+        self.assertFalse(world.supported(474,105))
+        self.assertTrue(any(path.startswith('/World/ParkingBarrier#') for _,path in world.near(474,50)))
+
     def test_driving_camera_deadman_single_owner_water_reset_and_exact_cleanup(self):
         s=self.stage;before=s.GetSessionLayer().ExportToString();root_before=s.GetRootLayer().ExportToString()
         now=[0.];viewport=SimpleNamespace(camera_path='/OmniverseKit_Persp')

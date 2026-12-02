@@ -59,6 +59,7 @@ class AgentCameraUsdTests(unittest.TestCase):
             visibility = truck.CreateVisibilityAttr()
             visibility.Set("invisible")
             transform = truck.AddTranslateOp()
+            rotation = truck.AddRotateZOp()
         args = {"target": "iecs_order", "order_index": 4}
 
         with patch.object(self.scene, "iecs_runtime", return_value=port):
@@ -81,15 +82,20 @@ class AgentCameraUsdTests(unittest.TestCase):
             focused = self.runtime.execute(self.stage, "set_viewport_view", args)
             self.assertTrue(focused["vehicle_visible"])
             self.assertEqual(focused["focus_label"], "E04 · 入口候场")
+            local_bound = self.runtime._iecs_truck_bound[1]
 
             vehicle.update(status="working", position=[133, 380, 0.085])
             with self.Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
                 visibility.Set("inherited")
                 transform.Set(self.Gf.Vec3d(*vehicle["position"]))
+                rotation.Set(31.0)
             self.runtime.tick(self.stage, 0.016)
             camera = self.stage.GetPrimAtPath(self.scene.CAMERA_PATH)
             self.assertEqual(camera.GetAttribute("smartport:navigationTarget").Get(), path)
             self.assertEqual(list(camera.GetAttribute("smartport:navigationCenter").Get())[:2], [133, 380])
+            center, _ = self.runtime._target_bounds({"target": "truck", "device_path": path})
+            self.assertEqual(camera.GetAttribute("smartport:navigationCenter").Get(), center)
+            self.assertIs(self.runtime._iecs_truck_bound[1], local_bound)
 
             engine.orders[order["id"]] = dict(order, status="queued", vehicle=None)
             self.runtime.tick(self.stage, 0.016)

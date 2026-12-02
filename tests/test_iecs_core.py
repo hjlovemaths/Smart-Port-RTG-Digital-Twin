@@ -71,6 +71,26 @@ def test_pause_reset_and_idempotent_request():
     assert all(v['position']==v['home'] for v in e.vehicles.values())
 
 
+def test_snapshot_copies_sampled_routes_and_shared_endpoints():
+    engine = m.IECS()
+    try:
+        order = engine.orders[engine.submit('unload')]
+        stop = order['source']['stop']
+        order['path'] = [[1., 2., 3.], stop]
+        vehicle = next(iter(engine.vehicles.values()))
+        vehicle['parking_exit'] = [[7., 8., 9.]]
+
+        snapshot = engine.snapshot()
+        copied_order = snapshot['orders'][0]
+        assert copied_order['path'][-1] is copied_order['source']['stop']
+        copied_order['path'][-1][0] += 1
+        snapshot['vehicles'][0]['parking_exit'][0][0] += 1
+        assert stop[0] == copied_order['source']['stop'][0] - 1
+        assert vehicle['parking_exit'][0][0] == 7.
+    finally:
+        engine.close()
+
+
 def test_mixed_queue_finishes_and_stock_has_unique_owners():
     e=m.IECS();ids=[e.submit(flow) for flow in m.FLOWS];e.control('speed',20)
     for _ in range(5000):

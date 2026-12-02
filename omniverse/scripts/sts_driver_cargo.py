@@ -3,14 +3,17 @@
 Ship structure slots are visual simulation boxes, not an inventory manifest.
 """
 import math
+import time
 from pxr import Gf,Sdf,Tf,Usd,UsdGeom
 from large_vessel_layout import SHIP
-from rtg_driver_cargo import body_paths,bind_truck,members,world,write_world,TRUCK_OWNER,TRUCK,attr,ROOT as LIVE_ROOT,BODIES,MANUAL
+from rtg_driver_cargo import body_paths,bind_truck,members,truck_contact_bounds,world,write_world_transforms,TRUCK_OWNER,TRUCK,attr,ROOT as LIVE_ROOT,BODIES,MANUAL
 from rtg_plc_contact import box_bounds,sweep_box
 from rtg_plc_interaction import corners,rigid_pose
 from ship_transfer_plan import PARK
 
 HELD='smartport:stsDriverHeldCargo'
+SHIP_SLOTS=SHIP+'/StructureSlots'
+QUAY_DECKS='/World/SMART_PORT_OFFSHORE_QUAY/Decks'
 
 def cargo_bound(stage,prim,cache):
     """Measure a hidden Cube proxy or a visible ship box in world space."""
@@ -26,6 +29,7 @@ class STSCargo:
         self.hoist=stage.GetPrimAtPath(controller.path+'/Gantry/Trolley/Hoist')
         self.held=attr(self.hoist,HELD,'') or None;self.relative={};self.last_matrix=None
         self.records={};self.decks={};self.truck_shapes=[];self.static_shapes=[];self.last_refresh=-1e9;self.ship_world=None;self.local_bounds={}
+        self.ship_bays=None;self.ship_records={};self.truck_geometry={};self.truck_contacts={}
         self.dirty=True;self.subscription=Tf.Notice.Register(Usd.Notice.ObjectsChanged,self.changed,stage)
         try:
             if self.held:self.capture(self.held)
@@ -34,17 +38,27 @@ class STSCargo:
     def changed(self,notice,sender):
         for path in (*notice.GetResyncedPaths(),*notice.GetChangedInfoOnlyPaths()):
             name=str(path.GetPrimPath())
-            if self.held and (name==self.held or name.startswith(self.held+'/')):continue
-            prim=self.stage.GetPrimAtPath(path.GetPrimPath()) if path.GetPrimPath()!=Sdf.Path.absoluteRootPath else None
-            if attr(prim,TRUCK_OWNER)==TRUCK:continue
-            prefix=SHIP+'/StructureSlots/'
-            if name.startswith(prefix):
-                parts=name[len(prefix):].split('/')
-                if len(parts)>=2:self.local_bounds.pop(prefix+'/'.join(parts[:2]),None)
+            if name in ('/','/World') or (path.IsPrimPath() and SHIP_SLOTS.startswith(name+'/')):
+                self.ship_bays=None;self.local_bounds.clear();self.dirty=True
+            if name==SHIP_SLOTS or name.startswith(SHIP_SLOTS+'/'):
+                if self.held and (name==self.held or name.startswith(self.held+'/')):continue
+                parts=name[len(SHIP_SLOTS)+1:].split('/')
+                if len(parts)>=2:
+                    slot=SHIP_SLOTS+'/'+ '/'.join(parts[:2])
+                    self.local_bounds.pop(slot,None)
+                    # Truck-carried boxes are measured by the dynamic registry.
+                    prim=self.stage.GetPrimAtPath(slot)
+                    if path.IsPropertyPath() and path.name.startswith('xformOp:') and attr(prim,TRUCK_OWNER)==TRUCK:
+                        continue
                 else:self.local_bounds.clear()
-            elif name in ('/','/World',SHIP,SHIP+'/StructureSlots'):self.local_bounds.clear()
-            if name in ('/','/World') or name.startswith(SHIP+'/StructureSlots') or name.startswith(LIVE_ROOT) or name.startswith('/World/SMART_PORT_OFFSHORE_QUAY/Decks'):
-                self.dirty=True;break
+                self.ship_bays=None;self.dirty=True
+            if name.startswith(QUAY_DECKS) or QUAY_DECKS.startswith(name+'/') or name.startswith(SHIP+'/Bridge'):
+                self.dirty=True
+            for root in (TRUCK,PARK):
+                if name==root and path.IsPropertyPath() and path.name.startswith(('xformOp:','visibility')):
+                    continue
+                if name in ('/',root) or name.startswith(root+'/') or (path.IsPrimPath() and root.startswith(name+'/')):
+                    self.truck_geometry.pop(root,None);self.truck_contacts.pop(root,None)
 
     def close(self):
         if self.subscription:self.subscription.Revoke();self.subscription=None
@@ -58,49 +72,71 @@ class STSCargo:
         inverse=world(self.hoist).GetInverse()
         self.relative={str(p.GetPath()):world(p)*inverse for p in parts};self.last_matrix=None
 
+    def _ship_bay_index(self,xforms):
+        """Index slot origins in each bay so ship motion does not rebuild the index."""
+        result=[]
+        root=self.stage.GetPrimAtPath(SHIP_SLOTS)
+        for bay in root.GetChildren() if root else ():
+            envelope=Gf.Range3d();slots=[];independent=[]
+            for prim in bay.GetChildren():
+                size=attr(prim,'ship:sizeFt')
+                if size not in (20,40):continue
+                local,reset=xforms.ComputeRelativeTransform(prim,bay)
+                if reset:
+                    independent.append((prim,size))
+                else:
+                    slots.append((prim,size))
+                    envelope.UnionWith(local.ExtractTranslation())
+            result.append((bay,envelope,slots,independent))
+        return result
+
+    def _near_ship_slots(self,centre,xforms):
+        if self.ship_bays is None:self.ship_bays=self._ship_bay_index(xforms)
+        for bay,envelope,slots,independent in self.ship_bays:
+            yield from independent
+            if not slots:continue
+            bounds=Gf.BBox3d(envelope,xforms.GetLocalToWorldTransform(bay)).ComputeAlignedRange()
+            lo,hi=bounds.GetMin(),bounds.GetMax()
+            if all(lo[i]-7.000001<=centre[i]<=hi[i]+7.000001 for i in (0,1)):
+                yield from slots
+
     def refresh(self,force=False,now=None):
-        now=__import__('time').monotonic() if now is None else now
+        now=time.monotonic() if now is None else now
         centre=sum(self.contact_points(),Gf.Vec3d(0))/4
-        # Cache the static vessel box list briefly; the truck itself is read
-        # each time so another driver's movement is reflected immediately.
         ship=self.stage.GetPrimAtPath(SHIP);ship_world=world(ship) if ship else None
+        cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render']);xforms=UsdGeom.XformCache()
         if force or self.dirty or now-self.last_refresh>.3 or ship_world!=self.ship_world:
-            self.records={};cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render']);xforms=UsdGeom.XformCache()
-            root=self.stage.GetPrimAtPath(SHIP+'/StructureSlots')
-            if root:
-                for bay in root.GetChildren():
-                    for prim in bay.GetChildren():
-                        size=attr(prim,'ship:sizeFt')
-                        if size not in (20,40) or UsdGeom.Imageable(prim).ComputeVisibility()=='invisible':continue
-                        point=xforms.GetLocalToWorldTransform(prim).ExtractTranslation()
-                        # The crane advances at most a small fraction of a metre
-                        # between refreshes; 7 m covers a 40 ft box and the
-                        # swept motion while keeping unrelated bays out of the
-                        # main-thread collision query.
-                        if abs(point[0]-centre[0])>7 or abs(point[1]-centre[1])>7:continue
-                        path=str(prim.GetPath());local=self.local_bounds.get(path)
-                        if local is None:
-                            local=cache.ComputeUntransformedBound(prim).ComputeAlignedRange();self.local_bounds[path]=local
-                        bound=Gf.BBox3d(local,xforms.GetLocalToWorldTransform(prim)).ComputeAlignedRange()
-                        if not bound.IsEmpty():self.records[str(prim.GetPath())]=dict(path=str(prim.GetPath()),bounds=(tuple(bound.GetMin()),tuple(bound.GetMax())),size_ft=size)
-            self.static_shapes=[]
-            quay=self.stage.GetPrimAtPath('/World/SMART_PORT_OFFSHORE_QUAY/Decks')
-            if quay:
-                for prim in quay.GetChildren():
-                    if not prim.IsA(UsdGeom.Boundable):continue
-                    b=cache.ComputeWorldBound(prim).ComputeAlignedRange()
-                    if not b.IsEmpty():self.static_shapes.append(('quay:ground',(tuple(b.GetMin()),tuple(b.GetMax()))))
-            bridge=self.stage.GetPrimAtPath(SHIP+'/Bridge')
-            if bridge:
-                for prim in bridge.GetChildren():
-                    if not prim.IsA(UsdGeom.Cube) or not prim.GetName().startswith(('Deckhouse','Accommodation','Overhang')):continue
-                    b=cache.ComputeWorldBound(prim).ComputeAlignedRange()
-                    if not b.IsEmpty():self.static_shapes.append(('ship:bridge',(tuple(b.GetMin()),tuple(b.GetMax()))))
+            self.ship_records={}
+            for prim,size in self._near_ship_slots(centre,xforms):
+                matrix=xforms.GetLocalToWorldTransform(prim)
+                point=matrix.ExtractTranslation()
+                if abs(point[0]-centre[0])>7 or abs(point[1]-centre[1])>7:continue
+                if UsdGeom.Imageable(prim).ComputeVisibility()=='invisible':continue
+                path=str(prim.GetPath());local=self.local_bounds.get(path)
+                if local is None:
+                    local=cache.ComputeUntransformedBound(prim).ComputeAlignedRange();self.local_bounds[path]=local
+                bound=Gf.BBox3d(local,matrix).ComputeAlignedRange()
+                if not bound.IsEmpty():self.ship_records[path]=dict(path=path,bounds=(tuple(bound.GetMin()),tuple(bound.GetMax())),size_ft=size)
+            if force or self.dirty or ship_world!=self.ship_world:
+                self.static_shapes=[]
+                quay=self.stage.GetPrimAtPath(QUAY_DECKS)
+                if quay:
+                    for prim in quay.GetChildren():
+                        if not prim.IsA(UsdGeom.Boundable):continue
+                        b=cache.ComputeWorldBound(prim).ComputeAlignedRange()
+                        if not b.IsEmpty():self.static_shapes.append(('quay:ground',(tuple(b.GetMin()),tuple(b.GetMax()))))
+                bridge=self.stage.GetPrimAtPath(SHIP+'/Bridge')
+                if bridge:
+                    for prim in bridge.GetChildren():
+                        if not prim.IsA(UsdGeom.Cube) or not prim.GetName().startswith(('Deckhouse','Accommodation','Overhang')):continue
+                        b=cache.ComputeWorldBound(prim).ComputeAlignedRange()
+                        if not b.IsEmpty():self.static_shapes.append(('ship:bridge',(tuple(b.GetMin()),tuple(b.GetMax()))))
             self.last_refresh=now
             self.ship_world=ship_world;self.dirty=False
-        cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render'])
+        self.records=dict(self.ship_records)
         # The RTG handoff registry also contains boxes currently on the truck.
         for path in body_paths(self.stage):
+            self.records.pop(path,None)
             prim=self.stage.GetPrimAtPath(path)
             if not prim or path==self.held:continue
             if UsdGeom.Imageable(prim).ComputeVisibility()=='invisible':
@@ -114,19 +150,20 @@ class STSCargo:
         for path in (TRUCK,PARK):
             truck=self.stage.GetPrimAtPath(path)
             if not truck or UsdGeom.Imageable(truck).ComputeVisibility()=='invisible':continue
-            deck=Gf.Range3d()
-            for prim in Usd.PrimRange(truck,Usd.TraverseInstanceProxies()):
-                if not prim.IsA(UsdGeom.Boundable):continue
-                name=prim.GetName()
-                if 'trailer_side_rail' in name:deck.UnionWith(cache.ComputeRelativeBound(prim,truck).ComputeAlignedRange())
-                if 'white_cab_body' in name:
-                    bound=cache.ComputeWorldBound(prim).ComputeAlignedRange()
-                    if not bound.IsEmpty():self.truck_shapes.append((path+':cab',(tuple(bound.GetMin()),tuple(bound.GetMax()))))
-                elif any(tag in name for tag in ('skeletal_trailer_main_frame','trailer_crossbar','truck_wheel_')):
-                    bound=cache.ComputeWorldBound(prim).ComputeAlignedRange()
-                    if not bound.IsEmpty():self.truck_shapes.append((path+':body',(tuple(bound.GetMin()),tuple(bound.GetMax()))))
+            if path not in self.truck_geometry:
+                self.truck_geometry[path]=truck_contact_bounds(truck,include_body=True)
+            deck,parts=self.truck_geometry[path]
+            matrix=xforms.GetLocalToWorldTransform(truck)
+            cached=self.truck_contacts.get(path)
+            if not cached or cached[0]!=matrix:
+                shapes=[]
+                for kind,local in parts:
+                    bound=Gf.BBox3d(local.GetRange(),local.GetMatrix()*matrix).ComputeAlignedRange()
+                    if not bound.IsEmpty():shapes.append((path+':'+kind,(tuple(bound.GetMin()),tuple(bound.GetMax()))))
+                cached=self.truck_contacts[path]=(matrix,shapes)
+            self.truck_shapes.extend(cached[1])
             if not deck.IsEmpty():
-                matrix=world(truck);mid=deck.GetMidpoint();mid[2]=deck.GetMax()[2]
+                mid=deck.GetMidpoint();mid[2]=deck.GetMax()[2]
                 centre=matrix.Transform(mid)-Gf.Vec3d(0,0,.075)
                 size=tuple(matrix.TransformDir(Gf.Vec3d(*(deck.GetSize()[i] if j==i else 0 for j in range(3)))).GetLength() for i in range(2))+(.15,)
                 self.decks[path]={'pose':rigid_pose(matrix,centre),'size':size}
@@ -250,8 +287,10 @@ class STSCargo:
         if not self.held:return
         matrix=world(self.hoist)
         if matrix==self.last_matrix:return
+        placements=[]
         for path,relative in self.relative.items():
             prim=self.stage.GetPrimAtPath(path)
             if not prim:raise ValueError('闭锁箱子或外观已不存在，岸桥已停止')
-            write_world(self.stage,prim,relative*matrix)
+            placements.append((prim,relative*matrix))
+        write_world_transforms(self.stage,placements)
         self.last_matrix=matrix

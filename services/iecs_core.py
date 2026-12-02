@@ -25,7 +25,10 @@ if 'iecs_geometry' not in sys.modules:
         sys.modules.pop('iecs_geometry',None)
         raise
 from iecs_geometry import TRUCK_LANE_X,YARD_ROW_ONE_X,GATE_ENTRY_STOP,GATE_ENTRY_FRONT_STOP,GATE_EXIT_STOP,GATE_EXIT_END,truck_load_point
+from iecs_collision import TRUCK_MOTION_SUBSTEP, route_conflicts_with_stop
 MAX_ACTIVE_TRUCKS=5
+TRUCK_FORWARD_SPEED=8.
+TRUCK_REVERSE_SPEED=2.
 QUAY_CROSSINGS=(-5.375,126.05,256.30,386.55)
 CROSS_LANE_OFFSET=1.85
 QUAY_END_TURN_Y=503.5
@@ -198,19 +201,165 @@ def work_lane(location):
     return None
 
 
+def required_work_lanes(order, vehicle, destination):
+    lane = work_lane(destination)
+    required = {lane} if lane else set()
+    # Reserve both handoff lanes before dispatch where needed, so a truck
+    # cannot hold its source while another truck waits to leave its target.
+    if (order['step'] == 0 and order['flow'] in ('unload', 'transfer')
+            and (not order.get('requested_vehicle') or vehicle.get('parking_exit'))):
+        required.add(work_lane(order['target']))
+    if destination and destination['kind'] == 'gate_entry' and order['flow'] == 'gate_out':
+        required.add(work_lane(order['source']))
+    return required
+
+
+def trip_route(vehicle, step, start, end, source, target, crossing=None, *, parking_shift=0.):
+    if vehicle.get('parking_exit') and step in (0, 4):
+        return waterfront_route(vehicle, start, end, source, target, crossing, parking_shift=parking_shift)
+    return route(start, end, source, target, quay_cross=crossing, parking_shift=parking_shift), None
+
+
+class PortRoad:
+    """Reserve a swept truck envelope, releasing cells after the last pass."""
+
+    def __init__(self, path, vehicle, reverse_from):
+        length, width = vehicle.get('body_size', (7.9, 1.6))
+        turn_radius = math.hypot(length, width) / 2 + TRUCK_MOTION_SUBSTEP
+        previous_heading = vehicle['heading']
+        releases = []
+        last_pass = {}
+        for leg, (start, end) in enumerate(zip(path, path[1:]), 1):
+            dx, dy = end[0] - start[0], end[1] - start[1]
+            segment = distance(start, end)
+            if segment < 1e-8:
+                continue
+            heading = math.degrees(math.atan2(dx, -dy))
+            if reverse_from is not None and leg >= reverse_from:
+                heading += 180.
+            radians = math.radians(heading)
+            extent_x = (abs(math.sin(radians)) * length + abs(math.cos(radians)) * width) / 2
+            extent_y = (abs(math.cos(radians)) * length + abs(math.sin(radians)) * width) / 2
+            turns = abs((heading - previous_heading + 180.) % 360. - 180.) > 1e-8
+            steps = math.ceil(segment / 2.)
+            x, y = start[:2]
+            for i in range(1, steps + 1):
+                nx, ny = end[:2] if i == steps else (start[0] + dx * i / steps, start[1] + dy * i / steps)
+                low_x, high_x = min(x, nx) - extent_x, max(x, nx) + extent_x
+                low_y, high_y = min(y, ny) - extent_y, max(y, ny) + extent_y
+                if i == 1 and turns:
+                    low_x, high_x = min(low_x, x - turn_radius), max(high_x, x + turn_radius)
+                    low_y, high_y = min(low_y, y - turn_radius), max(high_y, y + turn_radius)
+                for col in range(math.floor(low_x), math.floor(high_x) + 1):
+                    for row in range(math.floor(low_y), math.floor(high_y) + 1):
+                        last_pass[col, row] = len(releases)
+                releases.append((leg, -segment * (steps - i) / steps, set()))
+                x, y = nx, ny
+            previous_heading = heading
+        for cell, index in last_pass.items():
+            releases[index][2].add(cell)
+        self.cells = set(last_pass)
+        self.releases = deque(releases)
+
+    def release_behind(self, path_index, remaining):
+        progress = (path_index, -remaining)
+        while self.releases and self.releases[0][:2] < progress:
+            _, _, cells = self.releases.popleft()
+            self.cells.difference_update(cells)
+
+
+class PortDispatch:
+    """Keep a stopped truck from blocking another active order's remaining trip."""
+
+    def __init__(self, orders, vehicles, parking_shift, quay_clearance=None):
+        self.trips = {}
+        self.conflicts = {}
+        self.priority = {}
+        self.departures = {}
+        for order in orders:
+            vehicle = vehicles[order['requested_vehicle']]
+            home = vehicle['home']
+            source, target = order['source'], order['target']
+            legs = {}
+            travel_time = 0.
+            for step, start, end, origin, destination in (
+                (0, home, source['stop'], None, source),
+                (2, source['stop'], target['stop'], source, target),
+                (4, target['stop'], home, target, None),
+            ):
+                crossings = quay_crossings(start, end, origin, destination) or [None]
+                routes = [trip_route(vehicle, step, start, end, origin, destination, crossing,
+                                     parking_shift=parking_shift) for crossing in crossings]
+                legs[step] = [path for path, _ in routes]
+                travel_time += min(
+                    sum(distance(a, b) / (
+                        TRUCK_REVERSE_SPEED if reverse_from is not None and i >= reverse_from else TRUCK_FORWARD_SPEED
+                    ) for i, (a, b) in enumerate(zip(path, path[1:]), 1))
+                    for path, reverse_from in routes
+                )
+                if step == 0:
+                    # Only use the nominal first leg to decide when to dispatch.
+                    # The moving truck still plans against current crane positions.
+                    cells = next(
+                        (PortRoad(path, vehicle, reverse_from).cells for path, reverse_from in routes
+                         if source['kind'] != 'quay' or not quay_clearance or not quay_clearance(path, None)),
+                        None,
+                    )
+                    self.departures[order['id']] = (cells, required_work_lanes(order, vehicle, source))
+            stops = {2: source['stop'], 4: target['stop']}
+            self.trips[order['id']] = (vehicle, legs, stops)
+            self.priority[order['id']] = travel_time
+
+    def blocks(self, moving_id, parked_id, moving_step, parked_step):
+        key = (moving_id, parked_id)
+        if key not in self.conflicts:
+            vehicle, legs, _ = self.trips[moving_id]
+            parked_vehicle, _, stops = self.trips[parked_id]
+            self.conflicts[key] = [
+                (leg, departure) for leg, paths in legs.items() for departure, stop in stops.items()
+                if any(route_conflicts_with_stop(path, vehicle, stop, parked_vehicle) for path in paths)
+            ]
+        return any(leg >= moving_step and departure >= parked_step
+                   for leg, departure in self.conflicts[key])
+
+    def can_dispatch(self, order, running):
+        oid = order['id']
+        return all(
+            not self.blocks(oid, other['id'], 0, other['step'])
+            and not self.blocks(other['id'], oid, other['step'], 0)
+            for other in running
+        )
+
+    def can_depart(self, order, road_claims, work_lanes):
+        cells, lanes = self.departures[order['id']]
+        return (lanes.isdisjoint(work_lanes)
+                and (cells is None or all(cells.isdisjoint(claim) for claim in road_claims.values())))
+
+    def order_key(self, order):
+        if order['status'] == 'running':
+            # Favor trucks already leaving a work lane over new arrivals.
+            return (0, -order['step'])
+        return (1, -self.priority[order['id']])
+
+
 class IECS:
     def __init__(self,db=':memory:',*,parking_shift=0.):
         self.parking_shift=parking_shift
         self.db=sqlite3.connect(str(db))
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA synchronous=FULL')
+        self._ticking=False
         self.db.execute('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time REAL, kind TEXT, payload TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT)')
         self.events=deque(maxlen=100)
         self.open_waits = {}
         self.speed=1.; self.paused=False; self.time=0.
         self.road_claims={};self.planned_roads={};self.work_lanes={}
+        self.port_roads={}
         self.vehicles={}; self.orders={}; self.containers={}; self.reserved={}; self.equipment={}
         self.sequence=0
         self.max_active_trucks=MAX_ACTIVE_TRUCKS
+        self.port_dispatch=None
         self.transfer_adapter=None
         self.motion_guard=None
         self.quay_clearance=None
@@ -235,12 +384,12 @@ class IECS:
         item={'time':round(self.time,2),'kind':kind,**payload}; self.events.append(item)
         self.db.execute('INSERT INTO events(time,kind,payload) VALUES(?,?,?)',
                         (self.time,kind,json.dumps(payload,ensure_ascii=False)))
-        self.db.commit()
+        if not self._ticking:self.db.commit()
 
     def checkpoint(self):
         self.db.execute('INSERT OR REPLACE INTO checkpoint VALUES(1,?)',
-                        (json.dumps(self.snapshot(),ensure_ascii=False),))
-        self.db.commit()
+                        (json.dumps(self._snapshot_data(),ensure_ascii=False),))
+        if not self._ticking:self.db.commit()
 
     def submit(self,flow,request_id=None,*,container_id=None,vehicle_id=None,source=None,target=None,size_ft=40):
         if flow not in FLOWS: raise ValueError('未知流程')
@@ -291,19 +440,26 @@ class IECS:
             self.vehicles={k:v for k,v in self.vehicles.items() if k.startswith('ITT')}
             self.orders.clear();self.containers.clear();self.reserved.clear();self.equipment.clear()
             self.road_claims.clear();self.planned_roads.clear();self.work_lanes.clear()
+            self.port_roads.clear()
             self.open_waits.clear()
             self.paused=False;self.time=0.;self.sequence=0
             self.max_active_trucks=MAX_ACTIVE_TRUCKS
+            self.port_dispatch=None
         else:raise ValueError('未知控制')
         self.event(action,value=value);self.checkpoint()
 
     def assign(self,o,started_at=None):
-        if sum(task['status']=='running' for task in self.orders.values())>=self.max_active_trucks:
+        running=[task for task in self.orders.values() if task['status']=='running']
+        if len(running)>=self.max_active_trucks:
             o['wait_reason']='等待可用车辆名额';return
         group=o.get('dispatch_group')
-        if group and any(task['status']=='running' and task.get('dispatch_group')==group
-                         for task in self.orders.values()):
+        if group and any(task.get('dispatch_group')==group for task in running):
             o['wait_reason']='等待泊位交接通道放行';return
+        if self.port_dispatch:
+            if not self.port_dispatch.can_depart(o, self.road_claims, self.work_lanes):
+                o['wait_reason']='等待出车道路放行';return
+            if not self.port_dispatch.can_dispatch(o, running):
+                o['wait_reason']='等待交接点周边道路放行';return
         if o['flow'] in ('gate_in','gate_out'):
             vid=f'EXT-{o["id"][-5:]}'
             home=shift_x(GATE_ENTRY_STOP,self.parking_shift)
@@ -342,23 +498,15 @@ class IECS:
         return True
 
     def _move(self,o,v,end,dt,source=None,target=None):
-        oid=o['id'];lane=work_lane(target)
-        required={lane} if lane else set()
-        # Reserve both work lanes before sending an order that could otherwise
-        # hold its source lane while another truck waits to leave the target.
-        if o['step']==0 and o['flow'] in ('unload','transfer') and (
-                not o.get('requested_vehicle') or v.get('parking_exit')):
-            required.add(work_lane(o['target']))
-        if target and target['kind']=='gate_entry' and o['flow']=='gate_out':
-            required.add(work_lane(o['source']))
+        oid=o['id']
+        required=required_work_lanes(o,v,target)
         for needed in sorted(required):
             if self.work_lanes.get(needed) not in (None,oid):
                 o['wait_reason']='等待作业车道 '+needed;return False
         if not o['path']:
             def plan_path(crossing=None):
-                if v.get('parking_exit') and o['step'] in (0,4):
-                    return waterfront_route(v,v['position'],end,source,target,crossing,parking_shift=self.parking_shift)
-                return route(v['position'],end,source,target,quay_cross=crossing,parking_shift=self.parking_shift),None
+                return trip_route(v,o['step'],v['position'],end,source,target,crossing,
+                                  parking_shift=self.parking_shift)
 
             if self.quay_clearance and any(loc and loc['kind']=='quay' for loc in (source,target)):
                 obstacle=None
@@ -375,10 +523,15 @@ class IECS:
             else:
                 o['path'],o['reverse_from']=plan_path()
             o['path_index']=1
-            self.planned_roads[oid]=road_cells(o['path'])
+            if self.port_dispatch:
+                road=PortRoad(o['path'],v,o['reverse_from'])
+                self.port_roads[oid]=road
+                self.planned_roads[oid]=road.cells
+            else:
+                self.planned_roads[oid]=road_cells(o['path'])
         if oid not in self.road_claims:
             cells=self.planned_roads[oid]
-            if any(cells & other for other in self.road_claims.values()):
+            if any(not cells.isdisjoint(other) for other in self.road_claims.values()):
                 o['wait_reason']='等待冲突路线放行';return False
             self.road_claims[oid]=cells
             self.work_lanes.update((needed,oid) for needed in required)
@@ -389,9 +542,9 @@ class IECS:
             if length<1e-8:o['path_index']+=1;continue
             delta=[dest[i]-v['position'][i] for i in range(3)]
             reversing=o.get('reverse_from') is not None and o['path_index']>=o['reverse_from']
-            speed=2. if reversing else 8.
+            speed=TRUCK_REVERSE_SPEED if reversing else TRUCK_FORWARD_SPEED
             remaining=remaining_time*speed
-            amount=min(remaining,length,.25) if self.motion_guard else min(remaining,length)
+            amount=min(remaining,length,TRUCK_MOTION_SUBSTEP) if self.motion_guard else min(remaining,length)
             proposed=[v['position'][i]+delta[i]*amount/length for i in range(3)]
             heading=math.degrees(math.atan2(delta[0],-delta[1]))
             if reversing:heading=(heading+360)%360-180
@@ -407,9 +560,12 @@ class IECS:
             c=self.containers[v['load']];c['position']=truck_load_point(v,c);c['heading']=v['heading']
         if o['path_index']>=len(o['path']):
             self.road_claims.pop(oid,None);self.planned_roads.pop(oid,None)
+            self.port_roads.pop(oid,None)
             if o['flow']=='gate_out' and o['step']<4:required.add('gate')
             self.work_lanes={name:owner for name,owner in self.work_lanes.items() if owner!=oid or name in required}
             o['path']=[];o.pop('reverse_from',None);return True
+        if oid in self.port_roads:
+            self.port_roads[oid].release_behind(o['path_index'],distance(v['position'],o['path'][o['path_index']]))
         return False
 
     def _transfer(self,o,v,pick,dt):
@@ -454,8 +610,27 @@ class IECS:
     def tick(self,dt):
         if not math.isfinite(dt) or dt<0:raise ValueError('Invalid dt')
         if self.paused:return
+        self._ticking=True
+        try:
+            self._advance(dt)
+        finally:
+            self._ticking=False
+            # All events and the checkpoint for this tick share one durable commit.
+            if self.db.in_transaction:self.db.commit()
+
+    def _advance(self,dt):
         dt=min(dt,.25)*self.speed;self.time+=dt
-        for o in self.orders.values():
+        orders=self.orders.values()
+        if self.port_dispatch:
+            batch = [o for o in orders if o['status'] != 'completed' and o['id'] in self.port_dispatch.trips]
+            if batch:
+                for order in orders:
+                    if order['status'] == 'queued' and order['id'] not in self.port_dispatch.trips:
+                        order['wait_reason'] = '等待全港联动完成'
+                orders = sorted(batch, key=self.port_dispatch.order_key)
+            else:
+                self.port_dispatch = None
+        for o in orders:
             if o['status']!='completed' and self.step_gate:
                 reason=self.step_gate(o)
                 if reason:
@@ -536,12 +711,22 @@ class IECS:
             self.event('wait_started', order=order_id, **opened)
 
     def snapshot(self):
-        return copy.deepcopy({'name':'IECS','simulation_time':self.time,'paused':self.paused,
+        # The sampled routes contain only lists of numeric coordinates. Copy those
+        # lists directly and let deepcopy handle all of the dynamic record fields.
+        routes = [o['path'] for o in self.orders.values()]
+        routes.extend(v['parking_exit'] for v in self.vehicles.values() if 'parking_exit' in v)
+        memo = {}
+        for path in routes:
+            memo[id(path)] = [memo.setdefault(id(point), point[:]) for point in path]
+        return copy.deepcopy(self._snapshot_data(), memo)
+
+    def _snapshot_data(self):
+        return {'name':'IECS','simulation_time':self.time,'paused':self.paused,
             'speed':self.speed,'road_owner':self.road_owner,'road_owners':list(self.road_claims),
             'work_lanes':self.work_lanes,'max_active_trucks':self.max_active_trucks,'vehicles':list(self.vehicles.values()),
             'orders':list(self.orders.values()),'containers':list(self.containers.values()),
             'reservations':self.reserved,'equipment':self.equipment,'events':list(self.events),
-            'mode':'kinematic_demo','traffic_policy':'route_conflict_reservation'})
+            'mode':'kinematic_demo','traffic_policy':'route_conflict_reservation'}
 
     def close(self):
         self.checkpoint();self.db.close()

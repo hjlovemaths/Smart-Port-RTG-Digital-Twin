@@ -11,7 +11,8 @@ import math
 import importlib.util
 import traceback
 from pathlib import Path
-from pxr import Gf, Sdf, Usd, UsdGeom
+from pxr import Gf, Sdf, Usd, UsdGeom, Vt
+from usd_motion_properties import attribute_spec
 
 ROOT = '/World/STSControls'
 PIVOT = Gf.Vec3d(0, 0.94, 9.36)
@@ -58,17 +59,6 @@ def _translate(v):
     return Gf.Matrix4d(1).SetTranslate(Gf.Vec3d(*v))
 
 
-def _control_transform(xform):
-    # IECS authors its own layer over any controller used by SIM, Agent or the driver.
-    # Reuse the composed op so removing the IECS layer restores the earlier pose.
-    ops = xform.GetOrderedXformOps()
-    control = next((op for op in ops if op.GetOpName() == 'xformOp:transform:stsControl'), None)
-    if control is None:
-        control = xform.AddTransformOp(UsdGeom.XformOp.PrecisionDouble, 'stsControl')
-    xform.SetXformOpOrder([control] + [op for op in ops if op != control], xform.GetResetXformStack())
-    return control
-
-
 def boom_matrix(angle, pivot=PIVOT):
     return (_translate(-pivot) *
             Gf.Matrix4d(1).SetRotate(Gf.Rotation(Gf.Vec3d(1, 0, 0), -angle)) *
@@ -104,13 +94,14 @@ def stay_endpoints(angle, width_scale=1.0, width_anchor=0.94, upper_offset=None,
     if tower_offset is not None:
         top += Gf.Vec3d(tower_offset)
     offset = Gf.Vec3d(0) if upper_offset is None else Gf.Vec3d(upper_offset)
+    front_transform = boom_matrix(angle)
     result = []
     for y in (-16.38, 12.38):
         for x in (-2.05, 2.05):
             end = Gf.Vec3d(x, y, 9.86)
             if y < 0:
                 end[1] = PIVOT[1] + (end[1] - PIVOT[1]) * boom_scale
-                end = boom_matrix(angle).Transform(end)
+                end = front_transform.Transform(end)
             else:
                 end[1] = rear_y(y)
             result.append((top + offset, end + offset))
@@ -118,7 +109,7 @@ def stay_endpoints(angle, width_scale=1.0, width_anchor=0.94, upper_offset=None,
 
 
 class STSController:
-    def __init__(self, stage, crane='STS_04'):
+    def __init__(self, stage, crane='STS_04', *, attach=True):
         self.stage = stage
         self.path = f'{ROOT}/{crane}'
         prim = stage.GetPrimAtPath(self.path)
@@ -148,42 +139,60 @@ class STSController:
         self.stopped = False
         self.closed = False
         self._ops = {}
-        self._luffing_cover_prims = []
+        self._luffing_visibility = []
         session = stage.GetSessionLayer()
-        session.subLayerPaths.insert(0, self.layer.identifier)
         try:
-            with Usd.EditContext(stage, self.layer):
-                UsdGeom.Xform.Define(stage, f'{self.path}/Gantry/DynamicCables')
-                for name in ('Gantry', 'Gantry/Boom', 'Gantry/Trolley', 'Gantry/Trolley/Hoist'):
-                    xf = UsdGeom.Xformable(stage.GetPrimAtPath(f'{self.path}/{name}'))
-                    if not xf:
-                        raise ValueError(f'Missing STS axis: {name}')
-                    # The control delta is in the parent's coordinate system.
-                    self._ops[name] = _control_transform(xf)
-                for name in ('Gantry/Trolley/Hoist/STS_SpreaderEndFront',
-                             'Gantry/Trolley/Hoist/STS_SpreaderEndRear'):
-                    xf = UsdGeom.Xformable(stage.GetPrimAtPath(f'{self.path}/{name}'))
-                    if not xf:
-                        raise ValueError(f'Missing STS spreader axis: {name}')
-                    self._ops[name] = _control_transform(xf)
-                fixed = stage.GetPrimAtPath(f'{self.path}/Gantry/Fixed')
-                for prim in Usd.PrimRange(fixed):
-                    if any(tag in prim.GetName().lower() for tag in LUFFING_HIDE_TAGS):
-                        imageable = UsdGeom.Imageable(prim)
-                        if imageable:
-                            self._luffing_cover_prims.append(imageable)
-                for i in range(8):
-                    cable = UsdGeom.Cylinder.Define(stage, f'{self.path}/Gantry/DynamicCables/Cable_{i}')
-                    cable.CreateAxisAttr('Z')
-                    cable.CreateRadiusAttr(1.0)
-                    cable.CreateHeightAttr(1.0)
-                    cable.CreateDisplayColorAttr([Gf.Vec3f(0.025)])
-                    xf = UsdGeom.Xformable(cable)
-                    self._ops[f'cable{i}'] = (xf.GetOrderedXformOps()[0] if xf.GetOrderedXformOps() else xf.AddTransformOp())
+            self._prepare_motion_layer()
             self._apply()
+            # Publish the whole controller at once instead of recomposing the
+            # rendered stage as every cable and transform is initialized.
+            if attach:
+                session.subLayerPaths.insert(0, self.layer.identifier)
         except Exception:
             self.close()
             raise
+
+    def _prepare_motion_layer(self):
+        control_name = 'xformOp:transform:stsControl'
+        for name in ('Gantry', 'Gantry/Boom', 'Gantry/Trolley', 'Gantry/Trolley/Hoist',
+                     'Gantry/Trolley/Hoist/STS_SpreaderEndFront',
+                     'Gantry/Trolley/Hoist/STS_SpreaderEndRear'):
+            xf = UsdGeom.Xformable(self.stage.GetPrimAtPath(f'{self.path}/{name}'))
+            if not xf:
+                raise ValueError(f'Missing STS axis: {name}')
+            path = xf.GetPath()
+            original = (op.GetOpName() for op in xf.GetOrderedXformOps())
+            # The motion transform precedes the original ops. Reuse the same
+            # name if another controller already has a weaker session opinion.
+            order = ['!resetXformStack!'] if xf.GetResetXformStack() else []
+            order.extend((control_name, *(name for name in original if name != control_name)))
+            attribute_spec(self.layer, path.AppendProperty('xformOpOrder'), Sdf.ValueTypeNames.TokenArray,
+                           Sdf.VariabilityUniform).default = Vt.TokenArray(order)
+            self._ops[name] = attribute_spec(self.layer, path.AppendProperty(control_name), Sdf.ValueTypeNames.Matrix4d)
+
+        fixed = self.stage.GetPrimAtPath(f'{self.path}/Gantry/Fixed')
+        for prim in Usd.PrimRange(fixed):
+            if any(tag in prim.GetName().lower() for tag in LUFFING_HIDE_TAGS) and UsdGeom.Imageable(prim):
+                path = prim.GetPath().AppendProperty('visibility')
+                self._luffing_visibility.append(attribute_spec(self.layer, path, Sdf.ValueTypeNames.Token))
+
+        group_path = Sdf.Path(f'{self.path}/Gantry/DynamicCables')
+        group = Sdf.CreatePrimInLayer(self.layer, group_path)
+        group.specifier, group.typeName = Sdf.SpecifierDef, 'Xform'
+        for i in range(8):
+            path = group_path.AppendChild(f'Cable_{i}')
+            cable = Sdf.CreatePrimInLayer(self.layer, path)
+            cable.specifier, cable.typeName = Sdf.SpecifierDef, 'Cylinder'
+            attribute_spec(self.layer, path.AppendProperty('axis'), Sdf.ValueTypeNames.Token,
+                           Sdf.VariabilityUniform).default = 'Z'
+            attribute_spec(self.layer, path.AppendProperty('radius'), Sdf.ValueTypeNames.Double).default = 1.0
+            attribute_spec(self.layer, path.AppendProperty('height'), Sdf.ValueTypeNames.Double).default = 1.0
+            attribute_spec(self.layer, path.AppendProperty('primvars:displayColor'),
+                           Sdf.ValueTypeNames.Color3fArray).default = Vt.Vec3fArray([Gf.Vec3f(0.025)])
+            attribute_spec(self.layer, path.AppendProperty('xformOpOrder'), Sdf.ValueTypeNames.TokenArray,
+                           Sdf.VariabilityUniform).default = Vt.TokenArray(['xformOp:transform'])
+            self._ops[f'cable{i}'] = attribute_spec(self.layer, path.AppendProperty('xformOp:transform'),
+                                                    Sdf.ValueTypeNames.Matrix4d)
 
     def _check_transfer_owner(self):
         import builtins
@@ -232,12 +241,12 @@ class STSController:
         if not math.isfinite(dt) or dt <= 0:
             return
         dt = min(dt, 0.1)
-        old = dict(self.state)
+        previous = dict(self.state)
         for axis, target in self.targets.items():
             delta = target - self.state[axis]
             self.state[axis] += math.copysign(min(abs(delta), SPEEDS[axis]*dt), delta)
-        if self.state != old:
-            self._apply()
+        if self.state != previous:
+            self._apply(previous)
 
     def stop(self):
         self.targets = dict(self.state)
@@ -249,28 +258,42 @@ class STSController:
     def hold(self):
         self.targets = dict(self.state)
 
-    def _apply(self):
+    def _apply(self, previous=None):
         s = self.state
-        # Root is rotated -90 degrees: local -X equals world +Y.
-        with Usd.EditContext(self.stage, self.layer):
-            cover_visibility = (UsdGeom.Tokens.invisible
-                                if s['boom'] > 0.01 else UsdGeom.Tokens.visible)
-            for imageable in self._luffing_cover_prims:
-                imageable.GetVisibilityAttr().Set(cover_visibility)
-            self._ops['Gantry'].Set(_translate((-s['gantry'], 0, 0)))
-            # Boom has an authored pivot translation; rotate locally at that pivot.
-            self._ops['Gantry/Boom'].Set(boom_matrix(s['boom'], self.boom_pivot))
-            self._ops['Gantry/Trolley'].Set(_translate((0, INITIAL['trolley']-s['trolley'], 0)))
-            self._ops['Gantry/Trolley/Hoist'].Set(_translate((0, 0, s['hoist']-INITIAL['hoist']-self.raised_home)))
-            delta = SPREADER_20FT_END_DELTA if self.spreader_size_ft == 20 else 0.0
-            self._ops['Gantry/Trolley/Hoist/STS_SpreaderEndFront'].Set(_translate((-delta, 0, 0)))
-            self._ops['Gantry/Trolley/Hoist/STS_SpreaderEndRear'].Set(_translate((delta, 0, 0)))
-            endpoints = rope_endpoints(s['trolley'], s['hoist'], self.spreader_size_ft,
-                                       self.upper_offset)
-            endpoints.extend(stay_endpoints(s['boom'], self.fixed_width_scale,
-                                            self.fixed_width_anchor, self.upper_offset, self.tower_offset, self.boom_scale))
-            for i, (start, end) in enumerate(endpoints):
-                self._ops[f'cable{i}'].Set(cylinder_matrix(start, end, 0.012 if i < 4 else 0.017))
+        full = previous is None
+        gantry_changed = full or s['gantry'] != previous['gantry']
+        boom_changed = full or s['boom'] != previous['boom']
+        trolley_changed = full or s['trolley'] != previous['trolley']
+        hoist_changed = full or s['hoist'] != previous['hoist']
+        with Sdf.ChangeBlock():
+            covers_hidden = s['boom'] > 0.01
+            if full or covers_hidden != (previous['boom'] > 0.01):
+                visibility = UsdGeom.Tokens.invisible if covers_hidden else UsdGeom.Tokens.visible
+                for spec in self._luffing_visibility:
+                    spec.default = visibility
+            if gantry_changed:
+                # Root is rotated -90 degrees: local -X equals world +Y.
+                self._ops['Gantry'].default = _translate((-s['gantry'], 0, 0))
+            if boom_changed:
+                self._ops['Gantry/Boom'].default = boom_matrix(s['boom'], self.boom_pivot)
+            if trolley_changed:
+                self._ops['Gantry/Trolley'].default = _translate((0, INITIAL['trolley']-s['trolley'], 0))
+            if hoist_changed:
+                self._ops['Gantry/Trolley/Hoist'].default = _translate((0, 0, s['hoist']-INITIAL['hoist']-self.raised_home))
+            if full:
+                delta = SPREADER_20FT_END_DELTA if self.spreader_size_ft == 20 else 0.0
+                self._ops['Gantry/Trolley/Hoist/STS_SpreaderEndFront'].default = _translate((-delta, 0, 0))
+                self._ops['Gantry/Trolley/Hoist/STS_SpreaderEndRear'].default = _translate((delta, 0, 0))
+            if trolley_changed or hoist_changed:
+                ropes = rope_endpoints(s['trolley'], s['hoist'], self.spreader_size_ft, self.upper_offset)
+                for i, (start, end) in enumerate(ropes):
+                    self._ops[f'cable{i}'].default = cylinder_matrix(start, end, 0.012)
+            if boom_changed:
+                stays = stay_endpoints(s['boom'], self.fixed_width_scale, self.fixed_width_anchor,
+                                       self.upper_offset, self.tower_offset, self.boom_scale)
+                # Only the front stays are attached to the moving boom.
+                for i, (start, end) in enumerate(stays if full else stays[:2], start=4):
+                    self._ops[f'cable{i}'].default = cylinder_matrix(start, end, 0.017)
 
     def close(self):
         self.closed = True

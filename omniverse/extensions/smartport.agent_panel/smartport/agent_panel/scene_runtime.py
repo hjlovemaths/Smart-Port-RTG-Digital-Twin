@@ -212,6 +212,7 @@ class SceneRuntime:
         self.follow = None
         self.follow_viewport = None
         self._follow_iecs_order = None
+        self._iecs_truck_bound = None
         self.camera_viewport = None
         self.camera_layer = None
         self.previous_camera = None
@@ -799,7 +800,7 @@ class SceneRuntime:
         return runtime, order
 
     def _iecs_order_bounds(self, args):
-        from pxr import Gf, UsdGeom
+        from pxr import Gf, Usd, UsdGeom
 
         runtime, order = self._iecs_order(args)
         vehicle_id = order.get("vehicle")
@@ -817,8 +818,16 @@ class SceneRuntime:
             path = runtime.vehicle_path(vehicle_id)
             prim = self.stage.GetPrimAtPath(path)
             if prim and UsdGeom.Imageable(prim).ComputeVisibility() != UsdGeom.Tokens.invisible:
-                center, radius = self._target_bounds({"target": "truck", "device_path": path})
-                radius = max(radius, 8.0)
+                # Truck geometry is rigid. Keep its local bound and compose only
+                # the current vehicle transform while the camera is following.
+                if self._iecs_truck_bound is None or self._iecs_truck_bound[0] != prim:
+                    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"], useExtentsHint=True)
+                    self._iecs_truck_bound = (prim, cache.ComputeUntransformedBound(prim))
+                local_bound = self._iecs_truck_bound[1]
+                transform = UsdGeom.XformCache().GetLocalToWorldTransform(prim)
+                box = Gf.BBox3d(local_bound.GetRange(), local_bound.GetMatrix() * transform).ComputeAlignedBox()
+                center = transform.ExtractTranslation() if box.IsEmpty() else box.GetMidpoint()
+                radius = max(8.0, box.GetSize().GetLength() * 0.5) if not box.IsEmpty() else 8.0
             else:
                 path = ""
                 center = Gf.Vec3d(*vehicle["position"]) + Gf.Vec3d(0, 0, 1.5)
@@ -952,11 +961,16 @@ class SceneRuntime:
                     target_path += "/Gantry"
             if under_sts_spreader:
                 target_path = mount_path
-            prim.CreateAttribute("smartport:navigationTarget", Sdf.ValueTypeNames.String, custom=True).Set(target_path)
-            prim.CreateAttribute("smartport:navigationCenter", Sdf.ValueTypeNames.Vector3d, custom=True).Set(center)
-            prim.CreateAttribute("omni:kit:centerOfInterest", Sdf.ValueTypeNames.Vector3d, custom=True).Set(center)
-            prim.CreateAttribute("smartport:navigationRadius", Sdf.ValueTypeNames.Double, custom=True).Set(
-                max(1.0, distance / 3.8) if downward or truck_mounted else radius)
+            navigation_radius = max(1.0, distance / 3.8) if downward or truck_mounted else radius
+            for name, type_name, value in (
+                ("smartport:navigationTarget", Sdf.ValueTypeNames.String, target_path),
+                ("smartport:navigationCenter", Sdf.ValueTypeNames.Vector3d, center),
+                ("omni:kit:centerOfInterest", Sdf.ValueTypeNames.Vector3d, center),
+                ("smartport:navigationRadius", Sdf.ValueTypeNames.Double, navigation_radius),
+            ):
+                attr = prim.GetAttribute(name) or prim.CreateAttribute(name, type_name, custom=True)
+                if attr.Get() != value:
+                    attr.Set(value)
         if str(viewport.camera_path) != CAMERA_PATH:
             viewport.camera_path = CAMERA_PATH
         result = {"camera_path": CAMERA_PATH, "target": args["target"], "view": view,
@@ -977,6 +991,7 @@ class SceneRuntime:
         order = None
         if args["target"] == "iecs_order":
             _, order = self._iecs_order(args)
+            self._iecs_truck_bound = None
             args = dict(args)
             args.pop("order_index", None)
             args.update(order_id=order["id"], follow=args.get("follow", True) and order["status"] != "completed")
@@ -1114,6 +1129,8 @@ class SceneRuntime:
         self.owned_sts.clear()
         self.follow = None
         self.follow_viewport = None
+        self._follow_iecs_order = None
+        self._iecs_truck_bound = None
         if self.camera_layer is not None and self.stage is not None:
             try:
                 viewport = self.camera_viewport or self._viewport()

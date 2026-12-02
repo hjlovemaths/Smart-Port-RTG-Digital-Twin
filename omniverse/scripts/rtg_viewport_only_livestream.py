@@ -590,7 +590,7 @@ def _matrix_close(left: Any, right: Any, tolerance: float = 1e-7) -> bool:
     if left is None or right is None:
         return left is right
     try:
-        return all(
+        return left == right or all(
             abs(float(left[row][column]) - float(right[row][column])) <= tolerance
             for row in range(4)
             for column in range(4)
@@ -603,7 +603,7 @@ def _vector_close(left: Any, right: Any, tolerance: float = 1e-7) -> bool:
     if left is None or right is None:
         return left is right
     try:
-        return all(
+        return left == right or all(
             abs(float(left[index]) - float(right[index])) <= tolerance
             for index in range(3)
         )
@@ -670,7 +670,8 @@ def _start_rtg_camera_follow() -> str | None:
     try:
         import omni.kit.app  # type: ignore
         import omni.usd  # type: ignore
-        from pxr import Gf, Usd  # type: ignore
+        from omni.kit.viewport.utility import get_active_viewport  # type: ignore
+        from pxr import Gf, Sdf, Usd  # type: ignore
 
         stage = omni.usd.get_context().get_stage()
         if stage is None:
@@ -679,6 +680,8 @@ def _start_rtg_camera_follow() -> str | None:
         if camera_info is None:
             return None
         camera_path, transform_attr, center_attr = camera_info
+        viewport = get_active_viewport()
+        follow_path = Sdf.Path(camera_path)
         target = _rtg_follow_target_world(stage)
         current_matrix = transform_attr.Get()
         current_center = center_attr.Get()
@@ -694,6 +697,10 @@ def _start_rtg_camera_follow() -> str | None:
         def _on_update(*_args: Any) -> None:
             follow_state = getattr(builtins, "_rtg_viewport_follow_state", None)
             if not follow_state or follow_state.get("stage") is not stage:
+                return
+            # A focused IECS order uses a different camera. Catch up the RTG
+            # translation when the operator returns to this viewport camera.
+            if viewport is not None and viewport.camera_path != follow_path:
                 return
             new_target = _rtg_follow_target_world(stage)
             if new_target is None:
@@ -727,7 +734,7 @@ def _start_rtg_camera_follow() -> str | None:
             moved_center = (
                 Gf.Vec3d(center_now) + delta if center_now is not None else new_target
             )
-            with Usd.EditContext(stage, stage.GetSessionLayer()):
+            with Usd.EditContext(stage, stage.GetSessionLayer()), Sdf.ChangeBlock():
                 transform_attr.Set(moved_matrix)
                 center_attr.Set(moved_center)
             follow_state["target"] = new_target
@@ -760,6 +767,30 @@ def _set_viewport_camera(camera_path: str | None = None) -> None:
             viewport.camera_path = camera_path
     except Exception as exc:
         print(f"[RTG Viewport Stream] camera bind skipped: {exc}")
+
+
+def apply_balanced_render_profile(stage: Any, render_product_path: Any, *, dlss_mode: str = "balanced") -> bool:
+    """Reduce RTX work for the shared stream through its USD session layer."""
+    from pxr import Sdf, Usd, UsdRender  # type: ignore
+
+    if not render_product_path:
+        return False
+    product = UsdRender.Product.Get(stage, render_product_path)
+    if not product:
+        return False
+    prim = product.GetPrim()
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        overrides = (
+            ("omni:rtx:post:dlss:execMode", Sdf.ValueTypeNames.Token, dlss_mode),
+            ("omni:rtx:dlss:frameGeneration", Sdf.ValueTypeNames.Bool, False),
+            # Stream through newly visible yard/crane materials without blocking
+            # a frame for synchronous material loading or MDL warmup.
+            ("omni:rtx:material:db:syncLoads", Sdf.ValueTypeNames.Bool, False),
+            ("omni:rtx:scene:hydra:materialSyncLoads", Sdf.ValueTypeNames.Bool, False),
+            ("omni:rtx:scene:hydra:mdlMaterialWarmup", Sdf.ValueTypeNames.Bool, False),
+        )
+        return all(prim.CreateAttribute(name, type_name, custom=False).Set(value)
+                   for name, type_name, value in overrides)
 
 
 def start_viewport_only_livestream(

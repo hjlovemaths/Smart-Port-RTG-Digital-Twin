@@ -40,13 +40,46 @@ def members(stage,path):
 def world(prim):return UsdGeom.XformCache().GetLocalToWorldTransform(prim)
 
 
+def truck_contact_bounds(truck, *, include_body=False):
+    """Measure support rails and collision parts in the truck's local space."""
+    cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render'])
+    deck=Gf.Range3d();parts=[]
+    for prim in Usd.PrimRange(truck,Usd.TraverseInstanceProxies()):
+        if not prim.IsA(UsdGeom.Boundable):continue
+        name=prim.GetName()
+        if 'trailer_side_rail' in name:
+            deck.UnionWith(cache.ComputeRelativeBound(prim,truck).ComputeAlignedRange())
+        if 'white_cab_body' in name:
+            parts.append(('cab',cache.ComputeRelativeBound(prim,truck)))
+        elif include_body and any(tag in name for tag in ('skeletal_trailer_main_frame','trailer_crossbar','truck_wheel_')):
+            parts.append(('body',cache.ComputeRelativeBound(prim,truck)))
+    return deck,parts
+
+
 def write_world(stage,prim,desired):
-    xf=UsdGeom.Xformable(prim);current=world(prim);old=prim.GetAttribute(POSE_OP)
-    neutral=old.Get().GetInverse()*current if old and old.Get() is not None else current
-    matrix=desired*neutral.GetInverse()
-    with Usd.EditContext(stage,stage.GetSessionLayer()):
-        if not old:old=xf.AddTransformOp(UsdGeom.XformOp.PrecisionDouble,'rtgDriverCargo').GetAttr()
-        if old.Get()!=matrix:old.Set(matrix)
+    write_world_transforms(stage,((prim,desired),))
+
+
+def write_world_transforms(stage,placements):
+    """Update a carried body and its visual siblings in one USD change."""
+    layer=stage.GetSessionLayer();cache=UsdGeom.XformCache();pending=[]
+    with Usd.EditContext(stage,layer):
+        for prim,desired in placements:
+            current=cache.GetLocalToWorldTransform(prim)
+            transform=prim.GetAttribute(POSE_OP)
+            previous=transform.Get() if transform else None
+            neutral=previous.GetInverse()*current if previous is not None else current
+            matrix=desired*neutral.GetInverse()
+            if previous==matrix:continue
+            if not transform:
+                transform=UsdGeom.Xformable(prim).AddTransformOp(
+                    UsdGeom.XformOp.PrecisionDouble,'rtgDriverCargo').GetAttr()
+            spec=layer.GetAttributeAtPath(transform.GetPath())
+            if spec is not None and previous is not None:pending.append((spec,matrix))
+            else:transform.Set(matrix)
+    if pending:
+        with Sdf.ChangeBlock():
+            for spec,matrix in pending:spec.default=matrix
 
 
 def bind_truck(stage,path,truck_path):
@@ -62,7 +95,7 @@ def sync_truck_cargo(stage,truck_path,move_to=None):
     """Called by the truck's own update; works even with no RTG login active."""
     target=stage.GetPrimAtPath(move_to or truck_path)
     if not target:return
-    matrix=world(target)
+    matrix=world(target);placements=[]
     for path in body_paths(stage):
         body=stage.GetPrimAtPath(path)
         if attr(body,TRUCK_OWNER)!=truck_path:continue
@@ -71,7 +104,8 @@ def sync_truck_cargo(stage,truck_path,move_to=None):
             if relative is None:continue
             if move_to:
                 with Usd.EditContext(stage,stage.GetSessionLayer()):prim.GetAttribute(TRUCK_OWNER).Set(move_to)
-            write_world(stage,prim,relative*matrix)
+            placements.append((prim,relative*matrix))
+    if placements:write_world_transforms(stage,placements)
 
 
 class DriverCargo:
@@ -88,6 +122,7 @@ class DriverCargo:
         self.contact_refresh=-1e9
         self.contacts_dirty=True
         self.truck_geometry={}
+        self.truck_records=[]
         self.subscription=Tf.Notice.Register(Usd.Notice.ObjectsChanged,self.geometry_changed,stage)
         if self.held:self.capture(self.held)
 
@@ -95,6 +130,12 @@ class DriverCargo:
         from ship_transfer_plan import PARK
         for path in [*notice.GetResyncedPaths(),*notice.GetChangedInfoOnlyPaths()]:
             name=str(path.GetPrimPath())
+            if path.IsPropertyPath() and path.name==POSE_OP and any(
+                name==record['path'] or name.startswith(record['path']+'_') for record in self.truck_records
+            ):
+                # The contact update below reads moving truck cargo directly.
+                # Ownership, visibility and structural edits still invalidate it.
+                continue
             if name.startswith(ROOT) and not (self.held and (name==self.held or name.startswith(self.held+'_') or name.startswith(self.held+'/'))):
                 self.contacts_dirty=True
             if name in ('/','/World') or name in getattr(self.geometry,'records',{}):
@@ -111,13 +152,8 @@ class DriverCargo:
         """Cache local geometry only; truck pose/visibility is read each step."""
         path=str(truck.GetPath())
         if path not in self.truck_geometry:
-            cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render'])
-            deck=Gf.Range3d();cabs=[]
-            for prim in Usd.PrimRange(truck,Usd.TraverseInstanceProxies()):
-                if not prim.IsA(UsdGeom.Boundable):continue
-                if 'trailer_side_rail' in prim.GetName():deck.UnionWith(cache.ComputeRelativeBound(prim,truck).ComputeAlignedRange())
-                if 'white_cab_body' in prim.GetName():cabs.append(cache.ComputeRelativeBound(prim,truck))
-            self.truck_geometry[path]=(deck,cabs)
+            deck,cabs=truck_contact_bounds(truck)
+            self.truck_geometry[path]=(deck,[bound for _,bound in cabs])
         return self.truck_geometry[path]
 
     @property
@@ -245,6 +281,7 @@ class DriverCargo:
             if attr(prim,TRUCK_OWNER):
                 current=self.geometry._read_record(prim) if prim.IsA(UsdGeom.Cube) else self.visual_record(prim)
                 if current:
+                    current['body']=record['body']
                     record.update(current)
                     record['bounds']=self.geometry._bounds(record)
 
@@ -396,8 +433,10 @@ class DriverCargo:
         if not self.held:return
         matrix=world(self.stage.GetPrimAtPath(HOIST_PATH))
         if matrix==self.last_matrix:return
+        placements=[]
         for path,relative in self.relative.items():
             prim=self.stage.GetPrimAtPath(path)
             if not prim:raise ValueError('闭锁箱体或外观已被重建，RTG停止操作')
-            write_world(self.stage,prim,relative*matrix)
+            placements.append((prim,relative*matrix))
+        write_world_transforms(self.stage,placements)
         self.last_matrix=matrix

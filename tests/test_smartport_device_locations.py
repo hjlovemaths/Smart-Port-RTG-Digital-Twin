@@ -187,12 +187,17 @@ def test_waterfront_trucks_are_empty_and_appear_on_map_as_21_to_26():
     prefix = "/World/WaterfrontCadTrucks/Truck_"
     devices = {d["id"]: d for d in device_map_state(stage, time)["devices"] if d["id"].startswith(prefix)}
     assert len(devices) == 6
+    transforms = UsdGeom.XformCache(time)
+    body_prototypes = set()
     for number in range(21, 27):
         path = prefix + str(number)
         truck = stage.GetPrimAtPath(path)
         assert truck.GetAttribute("vehicle:number").Get() == str(number)
+        body = truck.GetChild("Body")
+        assert body.IsInstance()
+        body_prototypes.add(body.GetPrototype().GetPath())
         for component in ("tn__201_w43Yhf5YgNduS", "tn__202_w43Yhf5YgNduS"):
-            box = stage.GetPrimAtPath(path + "/truck/tn__aaa0ab9/" + component)
+            box = stage.GetPrimAtPath(path + "/Body/truck/tn__aaa0ab9/" + component)
             assert box and UsdGeom.Imageable(box).ComputeVisibility() == UsdGeom.Tokens.invisible
         device = devices[path]
         assert device["name"] == f"{number} 号集卡"
@@ -200,7 +205,15 @@ def test_waterfront_trucks_are_empty_and_appear_on_map_as_21_to_26():
         expected = map_coordinates(138 + PARKING_SHIFT_X, 298.5 + (number - 21) * 7)
         assert device["position"]["longitude"] == pytest.approx(expected["longitude"], abs=1e-9)
         assert device["position"]["latitude"] == pytest.approx(expected["latitude"], abs=1e-9)
-        assert device_for_hit(stage, path + "/truck/tn__aaa0ab9", time) == device
+        assert device_for_hit(stage, path + "/Body/truck/tn__aaa0ab9", time) == device
+        for panel in ("Roof", "LeftDoor", "RightDoor"):
+            paint = UsdGeom.Mesh.Get(stage, path + "/Paint/" + panel)
+            assert paint.GetPointsAttr().Get()
+            assert paint.GetPrim().GetAttribute("vehicle:number").Get() == str(number)
+            assert paint.ComputeVisibility() == UsdGeom.Tokens.inherited
+            assert transforms.GetLocalToWorldTransform(paint.GetPrim()) == transforms.GetLocalToWorldTransform(truck)
+            assert device_for_hit(stage, str(paint.GetPath()), time) == device
+    assert len(body_prototypes) == 1
     owner = SceneRuntime(ROOT)
     owner.bind(stage)
     owner.set_view = lambda args, viewport: args
@@ -224,7 +237,7 @@ def test_waterfront_truck_wheel_geometry_contacts_the_parking_apron():
     ground = max(world_heights(apron))
     for number in range(21, 27):
         truck = stage.GetPrimAtPath(f"/World/WaterfrontCadTrucks/Truck_{number}")
-        assembly = truck.GetChild("truck").GetChild("tn__aaa0ab9")
+        assembly = truck.GetChild("Body").GetChild("truck").GetChild("tn__aaa0ab9")
         wheels = [wheel for wheel in assembly.GetChildren() if wheel.GetName().startswith("tn__1_4")]
         assert len(wheels) == 14
         for wheel in wheels:

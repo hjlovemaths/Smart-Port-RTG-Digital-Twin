@@ -34,7 +34,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
         <button class="iecs-primary" data-action="submit">提交一单</button>
         <button data-action="mixed">混合作业（5 单并行）</button>
         <button data-action="port_batch" hidden>基础联动（8 单）</button>
-        <button class="iecs-primary" data-action="port_full" hidden>全港联动（26 单）</button>
+        <button class="iecs-primary" data-action="port_full" hidden>全港联动（28 单）</button>
         <button data-action="focus">聚焦当前任务</button>
       </div>
     </section>
@@ -127,7 +127,17 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   const trafficStatus = host.querySelector('[data-traffic-status]');
   const trafficPayload = host.querySelector('[data-traffic-payload]');
   const feedback = host.querySelector('[data-feedback]');
+  const status = host.querySelector('[data-state]');
+  const checks = host.querySelector('[data-checks]');
   const orderList = host.querySelector('[data-orders]');
+  const eventList = host.querySelector('[data-events]');
+  const linkDetails = host.querySelector('[data-link-details]');
+  const modeButtons = host.querySelectorAll('[data-mode]');
+  const simulationSections = host.querySelectorAll('[data-simulation]');
+  const externalSection = host.querySelector('[data-external]');
+  const taskSection = host.querySelector('[data-task-section]');
+  const trafficSection = host.querySelector('[data-traffic-section]');
+  const eventSection = host.querySelector('[data-event-section]');
   const reviewSection = host.querySelector('[data-order-review]');
   const reviewForm = reviewSection.querySelector('form');
   const reviewRun = reviewSection.querySelector('#iecs-review-run');
@@ -156,6 +166,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   let trafficInFlight = false;
   let trafficList = '';
   let trafficEntry = '';
+  let linkDetailsKey = '[]';
   let reviewGeneration = 0;
   let selectedReview = null;
   async function api(path, payload) {
@@ -167,9 +178,14 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     if (!response.ok) throw Error(typeof data.detail === 'string' ? data.detail : 'IECS 请求失败');
     return data;
   }
-  function list(selector, items, empty) {
-    const target = host.querySelector(selector);
-    const nodes = (items.length ? items : [empty]).map(text => {
+  function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+  }
+  function list(target, items, empty) {
+    const lines = items.length ? items : [empty];
+    if (target.children.length === lines.length &&
+        lines.every((text, index) => target.children[index].textContent === text)) return;
+    const nodes = lines.map(text => {
       const li = document.createElement('li'); li.textContent = text; return li;
     });
     target.replaceChildren(...nodes);
@@ -187,35 +203,39 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   }
   function renderOrders(orders, allowFocus) {
     if (!orders.length) {
-      list('[data-orders]', [], '暂无订单');
+      list(orderList, [], '暂无订单');
       return;
     }
+    const vehicles = new Map((state.vehicles || []).map(vehicle => [vehicle.id, vehicle]));
+    const vessels = new Map((state.port_vessels || []).map(vessel => [vessel.path, vessel]));
+    const endpoint = item => {
+      if (item.yard) return `${item.yard} 号场 / ${item.equipment}`;
+      if (!item.equipment) return '闸口';
+      const ship = vessels.get(item.vessel);
+      return [ship?.name, item.equipment, `${item.lane} 号车道`].filter(Boolean).join(' / ');
+    };
     const rows = new Map(Array.from(orderList.children, row => [row.dataset.order, row]));
+    const hideFocus = !allowFocus;
     orders.forEach((order, index) => {
       let row = rows.get(order.id);
       if (!row) {
         row = document.createElement('li');
         row.dataset.order = order.id;
         row.innerHTML = '<div class="iecs-order-row"><span></span><button type="button" data-order-review-id>复盘</button><button type="button" data-order-focus>聚焦</button></div>';
+        const reviewButton = row.querySelector('[data-order-review-id]');
+        reviewButton.dataset.orderReviewId = order.id;
+        reviewButton.setAttribute('aria-label', `复盘订单 ${order.id}`);
+        row.querySelector('[data-order-focus]').dataset.orderFocus = order.id;
       }
-      const reviewButton = row.querySelector('[data-order-review-id]');
-      reviewButton.dataset.orderReviewId = order.id;
-      reviewButton.setAttribute('aria-label', `复盘订单 ${order.id}`);
       const button = row.querySelector('[data-order-focus]');
-      button.dataset.orderFocus = order.id;
-      button.setAttribute('aria-label', `聚焦第 ${index + 1} 条任务 ${order.id}`);
-      button.hidden = !allowFocus;
-      button.disabled = pending;
-      const vehicle = (state.vehicles || []).find(item => item.id === order.vehicle);
+      const focusLabel = `聚焦第 ${index + 1} 条任务 ${order.id}`;
+      if (button.getAttribute('aria-label') !== focusLabel) button.setAttribute('aria-label', focusLabel);
+      if (button.hidden !== hideFocus) button.hidden = hideFocus;
+      if (button.disabled !== pending) button.disabled = pending;
+      const vehicle = vehicles.get(order.vehicle);
       const truckLabel = vehicle?.id.startsWith('EXT-') && vehicle.number !== vehicle.id
         ? `${vehicle.id}（${vehicle.number}）` : order.vehicle || '待派车';
       let location = '';
-      const endpoint = item => {
-        if (item.yard) return `${item.yard} 号场 / ${item.equipment}`;
-        if (!item.equipment) return '闸口';
-        const ship = state.port_vessels?.find(vessel => vessel.path === item.vessel);
-        return [ship?.name, item.equipment, `${item.lane} 号车道`].filter(Boolean).join(' / ');
-      };
       const route = order.port ? ` · ${endpoint(order.source)} → ${endpoint(order.target)}` : '';
       if (order.flow === 'gate_out' && vehicle) {
         if (vehicle.status === 'waiting_gate') location = ' · 入口候场';
@@ -226,8 +246,10 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       const waitingFor = order.wait_reason?.replace('Collision wait:', '等待前方车辆');
       const summary = waitingFor || (Number.isFinite(order.elapsed_s) ? `耗时 ${order.elapsed_s.toFixed(1)} 仿真秒` : order.step_name || '');
       const text = `${order.id} · ${names[order.flow]} · ${statusNames[order.status] || order.status} · ${truckLabel}${route}${location} · ${summary}${vehicle?.load ? ' · 载箱 ' + vehicle.load : ''}`;
-      if (row.querySelector('span').textContent !== text) row.querySelector('span').textContent = text;
-      if (orderList.children[index] !== row) orderList.insertBefore(row, orderList.children[index] || null);
+      setText(row.querySelector('span'), text);
+      if (orderList.children[index] !== row) {
+        orderList.insertBefore(row, orderList.children[index] || null);
+      }
       rows.delete(order.id);
     });
     for (const row of rows.values()) row.remove();
@@ -426,21 +448,22 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     const completed = orders.filter(order => order.status === 'completed').length;
     const active = orders.filter(order => order.status === 'running').length;
     const waiting = orders.filter(order => order.status !== 'completed' && order.wait_reason).length;
-    for (const button of host.querySelectorAll('[data-mode]')) {
-      button.setAttribute('aria-pressed', String(button.dataset.mode === (mode || 'simulation')));
+    for (const button of modeButtons) {
+      const pressed = String(button.dataset.mode === (mode || 'simulation'));
+      if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
     }
-    for (const section of host.querySelectorAll('[data-simulation]')) section.hidden = externalTab;
-    host.querySelector('[data-external]').hidden = !externalTab;
-    host.querySelector('[data-task-section]').hidden = !matchesMode;
-    host.querySelector('[data-traffic-section]').hidden = !externalTab || !external;
-    host.querySelector('[data-event-section]').hidden = !matchesMode;
-    host.querySelector('[data-state]').textContent = externalTab
+    for (const section of simulationSections) section.toggleAttribute('hidden', externalTab);
+    externalSection.toggleAttribute('hidden', !externalTab);
+    taskSection.toggleAttribute('hidden', !matchesMode);
+    trafficSection.toggleAttribute('hidden', !externalTab || !external);
+    eventSection.toggleAttribute('hidden', !matchesMode);
+    setText(status, externalTab
       ? (external ? `${external.fault || external.phase} · ${state.speed}×` : '真实 IECS 接入尚未开启')
       : external ? '真实 IECS 正在接入，请在其页面关闭接入后启动模拟。'
       : state.running
       ? `${state.paused ? '已暂停' : '运行中'} · ${state.speed}× · ${Math.floor(state.simulation_time)} 秒 · 车辆 ${active}/${state.max_active_trucks || 5} · 等待 ${waiting} 单 · 完成 ${completed}/${orders.length} 单`
-      : '仿真尚未启动';
-    const details = external ? [
+      : '仿真尚未启动');
+    const details = externalTab && external ? [
       ['设备入口', external.listen + '/process'], ['IECS 回调', external.peer],
       ['设备', `${external.qc} / ${external.rtg}`],
       ['集卡', `${external.vehicle} · 场景 ${external.truck_number} 号`],
@@ -452,22 +475,22 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       ['源位 → 目标位', external.ship_slot ? `${external.ship_slot} → ${external.yard_slot || '待 IECS 指定'}` : ''],
       ['可用联调示例', external.sample.ship_slot + ' → ' + (external.sample.yard_slot || '暂无空位')],
     ] : [];
-    host.querySelector('[data-link-details]').replaceChildren(...details.filter(([,value]) => value).flatMap(([label,value]) => {
-      const term = document.createElement('dt'); term.textContent = label;
-      const description = document.createElement('dd'); description.textContent = value;
-      return [term, description];
-    }));
+    const detailsKey = JSON.stringify(details);
+    if (detailsKey !== linkDetailsKey) {
+      descriptionList(linkDetails, details);
+      linkDetailsKey = detailsKey;
+    }
     host.querySelector('[data-link="start"]').disabled = pending || !!external || activeOrders.some(order => order.status !== 'completed');
     host.querySelector('[data-link="focus"]').disabled = pending || !external || !orders.some(order => order.vehicle && order.status === 'running');
     const stopLink = host.querySelector('[data-link="stop"]');
     stopLink.disabled = pending || !external || (working && !external.fault);
-    stopLink.textContent = external?.fault && working ? '结束本轮并恢复场景' : '关闭接入';
-    host.querySelector('[data-checks]').textContent = state.scene_checks
-      ? (state.scene_checks.ok ? '场景检查通过' : state.scene_checks.errors.join(' / ')) : '';
+    setText(stopLink, external?.fault && working ? '结束本轮并恢复场景' : '关闭接入');
+    setText(checks, state.scene_checks
+      ? (state.scene_checks.ok ? '场景检查通过' : state.scene_checks.errors.join(' / ')) : '');
     renderOrders(orders, !externalTab);
     if (!browsingHistory) {
       const events = (state.events || []).slice(-8).reverse();
-      list('[data-events]', events.map(eventLine), '暂无事件');
+      list(eventList, events.map(eventLine), '暂无事件');
     }
     for (const button of host.querySelectorAll('button[data-action]')) {
       const action = button.dataset.action;
@@ -512,7 +535,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     host.querySelector('[data-history="older"]').disabled = pending || !state.running || !matchesMode;
   }
   async function refresh() {
-    if (pending || refreshInFlight) return;
+    if (document.hidden || pending || refreshInFlight) return;
     refreshInFlight = true;
     const generation = commandGeneration;
     try {
@@ -546,7 +569,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     return [timestamp,side,message.pid == null ? message.path : `PID ${message.pid}`,status].join(' · ');
   }
   async function refreshTraffic() {
-    if (trafficInFlight || !trafficPanel.open || mode !== 'external' || !state.external) return;
+    if (document.hidden || trafficInFlight || !trafficPanel.open || mode !== 'external' || !state.external) return;
     trafficInFlight = true;
     const revision = trafficRevision;
     try {
@@ -645,7 +668,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
         const page = await api('events' + (historyCursor === null ? '' : '?before=' + historyCursor));
         if (page.events.length) {
           browsingHistory = true; historyCursor = page.events.at(-1).id;
-          list('[data-events]', page.events.map(e => `#${e.id} · ${eventLine(e)}`), '');
+          list(eventList, page.events.map(e => `#${e.id} · ${eventLine(e)}`), '');
           feedback.textContent = '';
         } else feedback.textContent = '没有更早的事件';
       } catch (error) { feedback.textContent = error.message; }
@@ -662,6 +685,12 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     control.addEventListener('change', () => { resetTraffic(); refreshTraffic(); });
   }
   messageSelect.addEventListener('change', () => { trafficRevision++; refreshTraffic(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      refresh();
+      refreshTraffic();
+    }
+  });
   render();
   await refresh();
   setInterval(refresh, 900);

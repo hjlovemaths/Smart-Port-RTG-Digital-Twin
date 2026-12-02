@@ -7,6 +7,7 @@ from rtg_live_control import (
     SPREADER_TELESCOPE_TRAVEL_M,SPREADER_TELESCOPE_SPEED_M_S,
     SPREADER_LIVE_TELESCOPE_OP_SUFFIX,
 )
+from usd_motion_properties import attribute_spec
 from yard_coordinate_mapping import VISUAL_YARD_LAYOUT_CENTER_X_M, YARD_COLUMN_CENTERS_X
 
 PRIMARY_ROOT = GANTRY_PATH.rsplit('/', 1)[0]
@@ -96,33 +97,29 @@ class SessionProperties:
         self.backup=Sdf.Layer.CreateAnonymous('rtg_task_property_backup.usda')
         self.saved={};self.missing_prims=set()
 
-    def write(self,prim,name,kind,value):
-        path=prim.GetPath().AppendProperty(name)
+    def claim(self,path,kind,variability=Sdf.VariabilityVarying):
         if path not in self.saved:
             present=self.root.GetPropertyAtPath(path) is not None
             self.saved[path]=present
+            prim_path=path.GetPrimPath()
             if present:
-                Sdf.CreatePrimInLayer(self.backup,prim.GetPath())
+                Sdf.CreatePrimInLayer(self.backup,prim_path)
                 Sdf.CopySpec(self.root,path,self.backup,path)
-            parent=prim.GetPath()
+            parent=prim_path
             while parent!=Sdf.Path.absoluteRootPath:
                 if not self.root.GetPrimAtPath(parent):self.missing_prims.add(parent)
                 parent=parent.GetParentPath()
-        with Usd.EditContext(self.stage,self.root):
-            attribute=prim.CreateAttribute(name,kind,custom=False)
-            attribute.Set(value)
-        return attribute
+        return attribute_spec(self.root,path,kind,variability)
 
     def close(self):
-        for path,present in self.saved.items():
-            if present:Sdf.CopySpec(self.backup,path,self.root,path)
-            else:
-                with Usd.EditContext(self.stage,self.root):
-                    self.stage.GetPrimAtPath(path.GetPrimPath()).RemoveProperty(path.name)
-        for path in sorted(self.missing_prims,key=lambda p:p.pathElementCount,reverse=True):
-            spec=self.root.GetPrimAtPath(path)
-            if spec and not spec.properties and not spec.nameChildren and set(spec.ListInfoKeys())<={'specifier'}:
-                edit=Sdf.BatchNamespaceEdit();edit.Add(path,Sdf.Path.emptyPath);self.root.Apply(edit)
+        with Sdf.ChangeBlock():
+            for path,present in self.saved.items():
+                if present:Sdf.CopySpec(self.backup,path,self.root,path)
+                elif spec:=self.root.GetPropertyAtPath(path):spec.owner.RemoveProperty(spec)
+            for path in sorted(self.missing_prims,key=lambda p:p.pathElementCount,reverse=True):
+                spec=self.root.GetPrimAtPath(path)
+                if spec and not spec.properties and not spec.nameChildren and set(spec.ListInfoKeys())<={'specifier'}:
+                    edit=Sdf.BatchNamespaceEdit();edit.Add(path,Sdf.Path.emptyPath);self.root.Apply(edit)
         self.saved.clear();self.missing_prims.clear()
 
 
@@ -143,19 +140,32 @@ class VisualRTG:
         xf=UsdGeom.Xformable(prim)
         op=xf.AddTransformOp(UsdGeom.XformOp.PrecisionDouble,'shipTransfer');op.Set(base)
         order=[op.GetOpName()]
+        path=prim.GetPath()
         if live_name:
-            self.properties.write(prim,live_name,Sdf.ValueTypeNames.Double3,live_value)
+            live_spec=self.properties.claim(path.AppendProperty(live_name),Sdf.ValueTypeNames.Double3)
+            live_spec.default=live_value
             order.append(live_name)
         xf.SetXformOpOrder([op])
-        self.properties.write(prim,'xformOpOrder',Sdf.ValueTypeNames.TokenArray,Vt.TokenArray(order))
-        return op
+        self.properties.claim(path.AppendProperty('xformOpOrder'),Sdf.ValueTypeNames.TokenArray,
+                              Sdf.VariabilityUniform).default=Vt.TokenArray(order)
+        target=self.stage.GetEditTarget()
+        return target.GetLayer().GetAttributeAtPath(target.MapToSpecPath(op.GetAttr().GetPath()))
 
     def prepare(self):
         stage=self.stage
+        target=stage.GetEditTarget();layer=target.GetLayer()
+        defaults=[]
+        start_time=stage.GetStartTimeCode()
         for p in Usd.PrimRange(stage.GetPrimAtPath(self.root)):
             for op in UsdGeom.Xformable(p).GetOrderedXformOps():
                 a=op.GetAttr()
-                if a.Get() is None and a.GetTimeSamples():a.Set(a.Get(stage.GetStartTimeCode()))
+                if a.Get() is None and a.GetTimeSamples():
+                    defaults.append((target.MapToSpecPath(a.GetPath()),a.GetTypeName(),a.GetVariability(),
+                                     a.IsCustom(),a.Get(start_time)))
+        # Read the composed state first, then publish the frozen defaults in one notice.
+        with Sdf.ChangeBlock():
+            for path,kind,variability,custom,value in defaults:
+                attribute_spec(layer,path,kind,variability,custom).default=value
         cache=UsdGeom.XformCache()
         for path,axis in zip((self.gantry_path,self.trolley_path,self.hoist_path),((0,1,0),(1,0,0),(0,0,1))):
             prim=stage.GetPrimAtPath(path)
@@ -175,7 +185,8 @@ class VisualRTG:
             for old_op in UsdGeom.Xformable(prim).GetOrderedXformOps():
                 if old_op.GetOpName()!=live_name:base=old_op.GetOpTransform(Usd.TimeCode.Default())*base
             self.task_matrix(prim,base,live_name,value)
-            self.telescopes.append((prim,base,sign,live_name))
+            spec=self.properties.claim(prim.GetPath().AppendProperty(live_name),Sdf.ValueTypeNames.Double3)
+            self.telescopes.append((prim,base,sign,live_name,spec))
         if abs(values[0]-values[1])>.001:raise ValueError('RTG吊具前后端伸缩不同步，拒绝取箱')
         self.telescoping_offset=sum(values)/2
         cache=UsdGeom.XformCache();feet=[]
@@ -184,16 +195,18 @@ class VisualRTG:
                 b=box(stage,p.GetPath());feet.append(Gf.Vec3d(b.GetMidpoint()[0],b.GetMidpoint()[1],b.GetMin()[2]))
         if len(feet)!=4:raise ValueError('RTG吊具四角锁点不完整，拒绝使用包围盒猜测吊点')
         self.local=cache.GetLocalToWorldTransform(stage.GetPrimAtPath(self.hoist_path)).GetInverse().Transform(sum(feet,Gf.Vec3d(0))/4)
-        self.origin=self.contact();self.rope=UsdGeom.BasisCurves(stage.GetPrimAtPath(self.rope_path))
-        self.points=list(self.rope.GetPointsAttr().Get());self.lower=[];index=0
-        for count in self.rope.GetCurveVertexCountsAttr().Get():
+        self.origin=self.contact();rope=UsdGeom.BasisCurves(stage.GetPrimAtPath(self.rope_path))
+        points=rope.GetPointsAttr()
+        self.rope_property=(points.GetPath(),points.GetTypeName())
+        self.points=list(points.Get());self.lower=[];index=0
+        for count in rope.GetCurveVertexCountsAttr().Get():
             self.lower.append(min(range(index,index+count),key=lambda i:self.points[i][2]));index+=count
-        self.inverse=cache.GetLocalToWorldTransform(self.rope.GetPrim()).GetInverse()
+        self.inverse=cache.GetLocalToWorldTransform(rope.GetPrim()).GetInverse()
 
     @property
     def current_size_ft(self):
         values=[]
-        for prim,base,sign,name in self.telescopes:
+        for prim,base,sign,name,_ in self.telescopes:
             value=prim.GetAttribute(name).Get()
             if value is None:return None
             values.append(sign*value[1])
@@ -204,19 +217,21 @@ class VisualRTG:
     def spreader_ready(self):
         size=self.current_size_ft
         if size is None or abs(size-self.target_size_ft)>1e-4:return False
-        for prim,base,sign,name in self.telescopes:
+        for prim,base,sign,name,_ in self.telescopes:
             value=prim.GetAttribute(name).Get()
             expected=tr(value)*base
             actual=UsdGeom.Xformable(prim).GetLocalTransformation()
-            if any(abs(actual[i][j]-expected[i][j])>1e-5 for i in range(4) for j in range(4)):return False
+            if actual!=expected and any(abs(actual[i][j]-expected[i][j])>1e-5
+                                       for i in range(4) for j in range(4)):return False
         return True
 
     def tick_spreader(self,dt):
         target=SPREADER_TELESCOPE_TRAVEL_M if self.target_size_ft==20 else 0.
         delta=target-self.telescoping_offset
         self.telescoping_offset+=max(-SPREADER_TELESCOPE_SPEED_M_S*dt,min(SPREADER_TELESCOPE_SPEED_M_S*dt,delta))
-        for prim,base,sign,name in self.telescopes:
-            self.properties.write(prim,name,Sdf.ValueTypeNames.Double3,Gf.Vec3d(0,sign*self.telescoping_offset,0))
+        with Sdf.ChangeBlock():
+            for _,_,sign,_,spec in self.telescopes:
+                spec.default=Gf.Vec3d(0,sign*self.telescoping_offset,0)
         return self.spreader_ready
 
     def contact(self):
@@ -229,12 +244,18 @@ class VisualRTG:
         self.goal=goal
 
     def tick(self,dt):
-        for i,speed in enumerate((8.,1.3,.8)):
-            delta=self.goal[i]-self.offset[i];self.offset[i]+=max(-speed*dt,min(speed*dt,delta))
-            v=[0.,0.,0.];v[(1,0,2)[i]]=self.offset[i];self.ops[i].Set(self.bases[i]*tr(v))
-        delta=self.inverse.TransformDir(self.directions[2]*self.offset[2]);points=list(self.points)
-        for i in self.lower:points[i]=Gf.Vec3f(Gf.Vec3d(points[i])+delta)
-        self.properties.write(self.rope.GetPrim(),'points',self.rope.GetPointsAttr().GetTypeName(),Vt.Vec3fArray(points))
+        previous_hoist=self.offset[2]
+        with Sdf.ChangeBlock():
+            for i,speed in enumerate((8.,1.3,.8)):
+                previous=self.offset[i]
+                delta=self.goal[i]-previous
+                self.offset[i]=previous+max(-speed*dt,min(speed*dt,delta))
+                if self.offset[i]!=previous:
+                    v=[0.,0.,0.];v[(1,0,2)[i]]=self.offset[i];self.ops[i].default=self.bases[i]*tr(v)
+            if self.offset[2]!=previous_hoist:
+                delta=self.inverse.TransformDir(self.directions[2]*self.offset[2]);points=list(self.points)
+                for i in self.lower:points[i]=Gf.Vec3f(Gf.Vec3d(points[i])+delta)
+                self.properties.claim(*self.rope_property).default=Vt.Vec3fArray(points)
         return all(abs(a-b)<1e-5 for a,b in zip(self.offset,self.goal))
 
     def close(self):self.properties.close()

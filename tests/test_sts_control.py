@@ -139,6 +139,20 @@ class STSTest(unittest.TestCase):
         again = STSController(self.stage)
         again.close()
 
+    def test_detached_controller_keeps_weaker_pose_until_attached(self):
+        self.settle(gantry=3)
+        before = self.center('Gantry')
+        prepared = STSController(self.stage, 'STS_04', attach=False)
+        self.addCleanup(prepared.close)
+        paths = self.stage.GetSessionLayer().subLayerPaths
+        self.assertNotIn(prepared.layer.identifier, paths)
+        self.assertEqual(self.center('Gantry'), before)
+
+        paths.insert(0, prepared.layer.identifier)
+        self.assertLess((self.center('Gantry') - before + Gf.Vec3d(0, 3, 0)).GetLength(), 1e-5)
+        prepared.close()
+        self.assertEqual(self.center('Gantry'), before)
+
     def test_two_cranes_are_independent(self):
         other = STSController(self.stage, 'STS_05')
         before = UsdGeom.XformCache().GetLocalToWorldTransform(self.stage.GetPrimAtPath(other.path+'/Gantry'))

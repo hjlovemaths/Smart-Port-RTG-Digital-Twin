@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import parse_qs,urlsplit
 from starlette.requests import Request
 from starlette.responses import HTMLResponse,JSONResponse,RedirectResponse
-from spectator_stream import DRIVER_SIGNAL_PORTS, ROLE_SIGNAL_PORTS, SPECTATOR_SIGNAL_PORTS
+from spectator_stream import DRIVER_SIGNAL_PORTS, ROLE_SIGNAL_PORTS, SPECTATOR_SIGNAL_PORTS, spectator_stream_profile
 
 STORE=Path(__file__).resolve().parents[2]/'.cache/webrtc-auth/accounts.json'
 COOKIE='smartport_session'
@@ -193,7 +193,11 @@ class ViewerAuth:
             try:port=DRIVER_SIGNAL_PORTS.get(session['role']) or self.accounts.spectator_port(session)
             except ValueError as error:return JSONResponse({'detail':str(error)},409)
             index=ROLE_SIGNAL_PORTS.index(port)
-            return JSONResponse({'streams':[{'name':{'driver':'集卡司机独立画面','rtg_driver':'RTG司机独立画面','sts_driver':'STS司机独立画面'}.get(session['role'],'观众流 '+str(index+1)),'type':'spectator','port':port,'streamType':'webrtc','allowDynamicResize':False,'spectatorIndex':index}]})
+            stream = {'name':{'driver':'集卡司机独立画面','rtg_driver':'RTG司机独立画面','sts_driver':'STS司机独立画面'}.get(session['role'],'观众流 '+str(index+1)),
+                      'type':'spectator','port':port,'streamType':'webrtc','allowDynamicResize':False,'spectatorIndex':index}
+            if port in SPECTATOR_SIGNAL_PORTS:
+                stream.update(spectator_stream_profile(index))
+            return JSONResponse({'streams':[stream]})
         if path.startswith('/api/speech/'):
             if session['role']!='admin':return JSONResponse({'detail':'仅管理员可使用语音功能'},403)
             from speech_web import handle_speech

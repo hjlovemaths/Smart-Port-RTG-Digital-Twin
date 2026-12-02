@@ -96,7 +96,7 @@ TOOLS = (
           "block": enum("1C", "2C", "3C", "4C"), "reset_inventory": BOOL,
           "bay_min": number(1, 91, True), "bay_max": number(1, 91, True),
           "inventory_seed": number(0, 2147483647, True)}, ("action",)),
-    tool("control_iecs", "Schedule simulated unload/load/gate-in/gate-out/yard transfer. port_full queues 26 orders covering 24 yards and RTGs, 16 quay cranes and all 26 internal trucks. port_batch queues the eight baseline orders. Use submit with port=true and optional source_yard, target_yard, vessel, crane, lane, and truck_number for single orders. Uses reversible demo layers.",
+    tool("control_iecs", "Schedule simulated unload/load/gate-in/gate-out/yard transfer. port_full queues 28 orders covering 24 yards and RTGs, 16 quay cranes and all 26 internal trucks. port_batch queues the eight baseline orders. Use submit with port=true and optional source_yard, target_yard, vessel, crane, lane, and truck_number for single orders. Uses reversible demo layers.",
          {"action": enum("status", "start", "submit", "mixed", "port_batch", "port_full", "pause", "resume", "reset", "speed", "check_scene", "inventory_preview", "focus", "stop"),
           "flow": enum("unload", "load", "gate_in", "gate_out", "transfer"), "speed": {"type": "integer", "enum": [1, 5, 10, 20]},
           "port": BOOL, "source_yard": number(1, 24, True), "target_yard": number(1, 24, True),
