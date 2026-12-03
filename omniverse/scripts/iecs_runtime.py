@@ -52,6 +52,13 @@ STEP_LABELS = ['Drive to Pickup','Pickup / Handover','Loaded Transport',
                'Drop / Handover','Return / Exit','Completed']
 MAX_PORT_SIM_FRAME_DT = 1 / 20
 
+
+def require_rtg06_available(stage):
+    module = sys.modules.get('rtg06_driver_runtime')
+    if module and module.active_rtg06_driver(stage):
+        raise ValueError('ITK06 正在驾驶 RTG06，请退出驾驶后再派发涉及 6 号堆场的作业。')
+
+
 def ship_demo_slots(stage):
     """Choose a reachable top 6.6 structural box, with legacy scene support."""
     from pxr import Gf, UsdGeom
@@ -88,7 +95,7 @@ def ship_demo_slots(stage):
 
 class Runtime:
     def __init__(self,stage,port=48730,with_ui=True,subscribe=True,db_path=None,
-                 external_config=None,external_guard=None):
+                 external_config=None,external_guard=None,edge=False,edge_config=None):
         from pxr import Gf,Sdf,Usd,UsdGeom
         self.Gf,self.Usd,self.UsdGeom=Gf,Usd,UsdGeom
         self.stage=stage;self.closed=False;self.commands=queue.Queue();self.last_error=''
@@ -122,15 +129,25 @@ class Runtime:
         self.last_marker_refresh=0
         self.layer=Sdf.Layer.CreateAnonymous('iecs_demo.usda')
         self.rtg_layer=Sdf.Layer.CreateAnonymous('iecs_rtg_motion.usda')
-        missing=[f'/World/ParkedYardTrucks/Group{g}_Bay{b:02d}' for g in (1,2) for b in range(1,11)
-                 if not stage.GetPrimAtPath(f'/World/ParkedYardTrucks/Group{g}_Bay{b:02d}')]
-        if missing:raise ValueError('请先加载 parked_yard_trucks.usda：'+missing[0])
+        parking_centres = {}
+        transforms = UsdGeom.XformCache()
+        for number in range(1, 21):
+            identity = f'ITT-{number:03d}'
+            path = self.vehicle_path(identity)
+            truck = stage.GetPrimAtPath(path)
+            if not truck:
+                raise ValueError('请先加载 parked_yard_trucks.usda：' + path)
+            xform = UsdGeom.Xformable(truck)
+            if xform and xform.GetOrderedXformOps():
+                x, y, _ = transforms.GetLocalToWorldTransform(truck).ExtractTranslation()
+                parking_centres[identity] = (x, y)
         (PROJECT/'outputs/iecs').mkdir(parents=True,exist_ok=True)
-        database='external.sqlite3' if external_config else 'iecs.sqlite3'
+        database='external.sqlite3' if external_config or edge else 'iecs.sqlite3'
         from yard_extension_layout import EXTENSION_ROOT
         expansion=stage.GetPrimAtPath(EXTENSION_ROOT)
         shift=expansion.GetAttribute('yard:parkingShiftX').Get() if expansion else 0.
-        self.engine=IECS(db_path or PROJECT/'outputs/iecs'/database,parking_shift=shift or 0.)
+        self.engine=IECS(db_path or PROJECT/'outputs/iecs'/database,parking_shift=shift or 0.,
+                         parking_centres=parking_centres)
         self.waterfront_poses={}
         self.engine.transfer_adapter=self.real_ship_transfer
         from iecs_collision import swept_conflict
@@ -140,11 +157,16 @@ class Runtime:
         self.stage.GetSessionLayer().subLayerPaths.insert(0,self.layer.identifier)
         self.server=None;self.subscription=None;self.window=None
         try:
-            if not external_config:
+            if not external_config and not edge:
                 self.register_waterfront_trucks()
-            if external_config:
+            if edge:
+                from iecs_edge_device import load_edge_config
+                from iecs_edge_dispatch import EdgeDispatch
+                self.external=EdgeDispatch(self, edge_config or load_edge_config(), external_guard)
+            elif external_config:
                 from iecs_external import ExternalDispatch
                 self.external=ExternalDispatch(self,external_config,external_guard)
+            if self.external:
                 self.engine.step_gate=self.external.step_gate
             if port is not None:self.start_http(port)
             if with_ui:self.make_ui()
@@ -858,6 +880,8 @@ class Runtime:
         from iecs_port import PORT_YARD_OFFSETS, rtg_path
         from rtg_transfer_motion import VisualRTG
 
+        if number == 6:
+            require_rtg06_available(self.stage)
         if number not in self.port_rtgs:
             root=rtg_path(number)
             prim=self.stage.GetPrimAtPath(root)
@@ -941,6 +965,7 @@ class Runtime:
             self.submit_full_port()
         elif action=='port_batch':
             if self.engine.orders:raise ValueError('请先复位当前仿真再发布全港联动任务')
+            require_rtg06_available(self.stage)
             try:
                 for number in range(1,8):
                     self.submit_port_order('unload',target_yard=number,crane=f'STS_{number:02d}',lane=1+(number-1)%5)
@@ -987,6 +1012,7 @@ class Runtime:
             raise ValueError('全港演示需要 24 片堆场、16 台岸桥和 26 台集卡')
         if self.engine.orders:
             raise ValueError('请先复位当前仿真再发布全港联动任务')
+        require_rtg06_available(self.stage)
         try:
             for number, crane in enumerate(FULL_CRANES, 1):
                 # Lane 1 runs too close to the last crane's support at the end turn.
@@ -1036,6 +1062,9 @@ class Runtime:
         cranes = FULL_CRANES if self.full_port_available else CRANES
         if source_yard not in yards or target_yard not in yards or (crane and crane not in cranes):
             raise ValueError('所选场号或岸桥未配置在当前港区场景中')
+        if ((source_yard == 6 and flow in ('load','gate_out','transfer'))
+                or (target_yard == 6 and flow in ('unload','gate_in','transfer'))):
+            require_rtg06_available(self.stage)
         if vessel and (vessel not in VESSELS or flow not in ('load','unload')):
             raise ValueError('货船选项用于卸船入场或堆场装船')
         candidates=(crane,) if crane else (LEGACY_CRANES[self.engine.sequence%len(LEGACY_CRANES)],)

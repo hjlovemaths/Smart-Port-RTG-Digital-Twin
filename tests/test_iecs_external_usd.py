@@ -1,6 +1,7 @@
 """Exercise the documented HTTP handshakes against the actual port scene."""
 
 import json
+import re
 import sys
 import time
 import unittest
@@ -21,13 +22,19 @@ class ExternalUnloadTests(unittest.TestCase):
     def test_landing_refusal_holds_the_box(self):
         self.run_unload(allow=False)
 
-    def run_unload(self, allow):
+    def test_aiv01_dispatches_between_sts01_and_rtg05(self):
+        self.run_unload(allow=True, aiv=True)
+
+    def test_aiv01_dispatches_through_three_device_services(self):
+        self.run_unload(allow=True, aiv=True, separate_devices=True)
+
+    def run_unload(self, allow, aiv=False, separate_devices=False):
         try:
             from pxr import Usd, UsdGeom
         except ImportError:
             self.skipTest('Requires USD runtime')
         from iecs_external_http import ExternalConfig
-        from iecs_core import route
+        from iecs_core import quay_crossings, route
         from iecs_quay_clearance import quay_route_obstacle
         from iecs_runtime import Runtime
         from iecs_test_peer import TestPeer, unload
@@ -35,12 +42,33 @@ class ExternalUnloadTests(unittest.TestCase):
 
         stage = Usd.Stage.Open(str(ROOT/'omniverse/scenes/smart_port.usda'))
         layers = list(stage.GetSessionLayer().subLayerPaths)
-        peer = TestPeer(0, allow_landing=allow)
+        device_ports = {} if separate_devices else None
+        peer = TestPeer(0, allow_landing=allow, device_ports=device_ports)
         self.addCleanup(peer.close)
-        config = ExternalConfig(port=0,callback=f'http://127.0.0.1:{peer.port}',token='unit-test-token')
+        devices = dict(qc='STS01', rtg='RTG05', vehicle='AIV01', vehicle_type='AIV') if aiv else {}
+        config = ExternalConfig(port=0,callback=f'http://127.0.0.1:{peer.port}',
+                                token='unit-test-token', **devices)
         runtime = Runtime(stage,port=None,with_ui=False,subscribe=False,db_path=':memory:',
                           external_config=config)
         self.addCleanup(runtime.close)
+        if separate_devices:
+            from iecs_device_service import DEVICE_TYPES, DeviceService, forward_request
+
+            device_logs = {name: [] for name in DEVICE_TYPES}
+            for name, logs in device_logs.items():
+                device = DeviceService(name, port=0, twin_port=runtime.external.transport.port,
+                                       iecs_port=peer.port, log=logs.append)
+                self.addCleanup(device.close)
+                device_ports[name] = device.port
+            self.assertEqual(len({*device_ports.values(), peer.port, runtime.external.transport.port}), 5)
+            status, _, _ = forward_request(
+                peer.device_opener, f'http://127.0.0.1:{device_ports["RTG05"]}/process',
+                b'{"pid":114,"machType":"QC","machNo":"STS01"}',
+                {'Content-Type': 'application/json', 'X-IECS-Token': config.token}, timeout=1,
+            )
+            self.assertEqual(status, 400)
+            self.assertEqual(runtime.external.transport.traffic.read(), [])
+
         def set_speed(speed):
             with patch('smartport.agent_panel.project_interfaces.iecs_runtime',return_value=runtime):
                 external_iecs(SimpleNamespace(stage=stage),{'action':'speed','speed':speed})
@@ -57,7 +85,7 @@ class ExternalUnloadTests(unittest.TestCase):
         checked_approach = False
         with ThreadPoolExecutor(max_workers=1) as pool:
             job = pool.submit(unload,peer,runtime.external.snapshot()['listen'],config.token,22,
-                              log=lambda _: None)
+                              log=lambda _: None, pilot=aiv, verify_duplicate=True)
             deadline = time.monotonic()+26
             while time.monotonic()<deadline and (not job.done() or not allow and not runtime.external.fault):
                 runtime.advance(.1)
@@ -67,10 +95,18 @@ class ExternalUnloadTests(unittest.TestCase):
                     cargo = runtime.engine.containers[order['container']]
                     if order['step']==0 and order['path'] and not checked_approach:
                         source = order['source']
-                        direct = route(truck['home'],source['stop'],target=source,quay_cross=256.30)
-                        self.assertEqual(quay_route_obstacle(stage,direct),'STS_04')
+                        # The preferred clear approach depends on the current
+                        # quay crane footprint and relocated parking area.
+                        candidates = [
+                            route(truck['home'], source['stop'], target=source,
+                                  quay_cross=crossing, parking_shift=runtime.engine.parking_shift)
+                            for crossing in quay_crossings(truck['home'], source['stop'], None, source)
+                        ]
+                        first_clear = next((path for path in candidates
+                                            if not quay_route_obstacle(stage, path)), None)
+                        self.assertIsNotNone(first_clear)
+                        self.assertEqual(order['path'], first_clear)
                         self.assertIsNone(quay_route_obstacle(stage,order['path']))
-                        self.assertTrue(any(x<-215 and abs(y-127.90)<.01 for x,y,_ in order['path']))
                         checked_approach = True
                     if cargo['owner']=='ITT-001':
                         checkpoint = ('quay' if cargo['position'][0]<-200 else
@@ -85,7 +121,7 @@ class ExternalUnloadTests(unittest.TestCase):
                     if yard_rig and yard_rig.attached:
                         carried_y.add(yard_rig.contact()[1])
                 time.sleep(.003)
-            job.result(timeout=1)
+            finished = job.result(timeout=1)
 
         traffic = runtime.external.transport.traffic
         inbound = traffic.read(direction='received')
@@ -134,6 +170,10 @@ class ExternalUnloadTests(unittest.TestCase):
             self.assertEqual(packets.count(225),1)
             self.assertLess(packets.index(173),packets.index(212))
             self.assertLess(packets.index(234),packets.index(213))
+            if aiv:
+                self.assert_aiv_exchange(stage, runtime, peer.messages, finished, traffic)
+            if separate_devices:
+                self.assert_independent_device_exchange(device_logs, traffic)
         else:
             self.assertIn('未准许',runtime.external.fault)
             self.assertTrue(runtime.engine.paused)
@@ -143,6 +183,62 @@ class ExternalUnloadTests(unittest.TestCase):
             self.assertNotIn(225,[m['pid'] for m in peer.messages])
         runtime.close()
         self.assertEqual(list(stage.GetSessionLayer().subLayerPaths),layers)
+
+    def assert_aiv_exchange(self, stage, runtime, messages, finished, traffic):
+        self.assertEqual((finished['qc'], finished['rtg'], finished['vehicle']),
+                         ('STS01', 'RTG05', 'AIV01'))
+        self.assertEqual(finished['vehicle_type'], 'AIV')
+        self.assertTrue(finished['aiv_completion_confirmed'])
+        truck = stage.GetPrimAtPath(runtime.vehicle_path('ITT-001'))
+        self.assertEqual(truck.GetAttribute('vehicle:aivId').Get(), 'AIV 1')
+        vehicle = runtime.engine.vehicles['ITT-001']
+        self.assertEqual(vehicle['position'], vehicle['home'])
+
+        machine_for_type = {'QC': 'STS01', 'RTG': 'RTG05', 'AIV': 'AIV01'}
+        for message in messages:
+            self.assertEqual(message['machNo'], machine_for_type[message['machType']], message)
+        business = [message for message in messages
+                    if message['machType'] == 'AIV' and message['pid'] not in (411, 418)]
+        self.assertEqual([message['pid'] for message in business],
+                         [413, 425, 428, 425, 425, 428, 425, 417])
+        self.assertEqual(len({message['taskId'] for message in business}), 1)
+        self.assertEqual([(int(message['cmdIdx']), int(message['cmdStatus']))
+                          for message in business if message['pid'] == 425],
+                         [(1, 1), (2, 3), (1, 1), (2, 3)])
+        self.assertEqual(str(business[-1]['taskStatus']), '8')
+        self.assertTrue(any(message['pid'] == 411 for message in messages))
+        self.assertTrue(any(message['pid'] == 418 for message in messages))
+        receipt_payloads = [json.loads(traffic.read(entry['id'])['request'])
+                            for entry in traffic.read(direction='received') if entry['pid'] == 414]
+        self.assertCountEqual([int(payload['receiptType']) for payload in receipt_payloads], [0, 1])
+
+    def assert_independent_device_exchange(self, logs, traffic):
+        expected = {
+            'STS01': ('QC', {114, 120, 123}, {115, 117, 173}),
+            'RTG05': ('RTG', {211, 219, 220, 226}, {212, 213, 214, 225}),
+            'AIV01': ('AIV', {412, 414, 419, 427}, {413, 417, 425, 428}),
+        }
+        aggregate_received = traffic.read(direction='received')
+        aggregate_sent = traffic.read(direction='sent')
+        packet_line = re.compile(r'(?P<event>收到 .*?|发送 .*?)\s+PID \d+\s+/\S+\s+(?P<body>\{.*\})$')
+        for name, (kind, inbound, outbound) in expected.items():
+            device_received, device_sent = set(), set()
+            for line in logs[name]:
+                match = packet_line.search(line)
+                if not match:
+                    continue
+                event, packet = match['event'], json.loads(match['body'])
+                self.assertEqual((packet['machType'], packet['machNo']), (kind, name))
+                if event == f'收到 IECS → {name}':
+                    device_received.add(packet['pid'])
+                else:
+                    self.assertEqual(event, f'发送 {name} → IECS')
+                    device_sent.add(packet['pid'])
+
+            self.assertLessEqual(inbound, device_received, name)
+            self.assertLessEqual(outbound, device_sent, name)
+            self.assertLessEqual(inbound, {msg['pid'] for msg in aggregate_received if msg['machine'] == name})
+            self.assertLessEqual(outbound, {msg['pid'] for msg in aggregate_sent if msg['machine'] == name})
 
     def assert_front_slot(self,stage,runtime,vehicle,cargo):
         from pxr import Gf, Usd, UsdGeom

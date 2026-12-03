@@ -177,6 +177,54 @@ def test_extended_yards_form_a_continuous_row_and_keep_unique_stock():
         assert device_for_hit(stage, device["id"], time) == device
 
 
+def test_compact_aiv_parking_composes_24_labeled_vehicles_inside_the_markings():
+    pytest.importorskip("pxr")
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.Open(str(ROOT / "omniverse/scenes/smart_port.usda"))
+    fleet = stage.GetPrimAtPath("/World/ParkedYardTrucks")
+    pavement = stage.GetPrimAtPath("/World/AIVParkingLabels")
+    roof = stage.GetPrimAtPath("/World/ParkedTruckNumbers")
+    traffic = "/World/SMART_PORT_QUAY_YARD_TRAFFIC_LAYOUT/SMART_PORT_QUAY_YARD_TRAFFIC_"
+    stripes = UsdGeom.Mesh.Get(stage, traffic + "YELLOW_WAITING_BAYS")
+    transforms = UsdGeom.XformCache()
+    bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"])
+    transform = transforms.GetLocalToWorldTransform(stripes.GetPrim())
+    stripe_points = [transform.Transform(point) for point in stripes.GetPointsAttr().Get()]
+    roof_labels = {label.GetAttribute("vehicle:number").Get(): label for label in roof.GetChildren()}
+
+    assert fleet.GetAttribute("parking:vehicleCount").Get() == 24
+    assert len(fleet.GetChildren()) == len(pavement.GetChildren()) == len(roof_labels) == 24
+    assert list(stripes.GetFaceVertexCountsAttr().Get()) == [4] * 96
+    for index in range(24):
+        row, bay = divmod(index, 12)
+        number = f"AIV {index + 1}"
+        truck = fleet.GetChild(f"Group{row + 1}_Bay{bay + 1:02d}")
+        assert truck.IsInstance() and truck.GetDisplayName() == number
+        assert truck.GetAttribute("vehicle:aivId").Get() == number
+
+        outline = stripe_points[index * 16:(index + 1) * 16]
+        x_min, x_max = (limit(point[0] for point in outline) for limit in (min, max))
+        y_min, y_max = (limit(point[1] for point in outline) for limit in (min, max))
+        assert (x_min, x_max) == pytest.approx((465., 483.))
+        assert y_max - y_min == pytest.approx(4., abs=2e-5)
+        center_y = (y_min + y_max) / 2
+        assert center_y == pytest.approx((67.2, 162.2)[row] + bay * 4.4)
+        truck_box = bounds.ComputeWorldBound(truck).ComputeAlignedRange()
+        assert truck_box.GetMidpoint()[1] == pytest.approx(center_y)
+        assert y_min + .22 < truck_box.GetMin()[1] < truck_box.GetMax()[1] < y_max - .22
+
+        roof_label = roof_labels[number].GetChild("Digits")
+        floor_label = pavement.GetChild(f"AIV_{index + 1:02d}")
+        for label in (roof_label, floor_label):
+            assert label.GetAttribute("vehicle:number").Get() == number
+            assert UsdGeom.Mesh(label).GetPointsAttr().Get()
+        assert transforms.GetLocalToWorldTransform(roof_label) == transforms.GetLocalToWorldTransform(truck)
+        floor_box = bounds.ComputeWorldBound(floor_label).ComputeAlignedRange()
+        assert truck_box.GetMax()[0] < floor_box.GetMin()[0] < floor_box.GetMax()[0] < x_max - .22
+        assert y_min + .22 < floor_box.GetMin()[1] < floor_box.GetMax()[1] < y_max - .22
+
+
 def test_waterfront_trucks_are_empty_and_appear_on_map_as_21_to_26():
     pytest.importorskip("pxr")
     from pxr import Usd, UsdGeom

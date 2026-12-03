@@ -52,6 +52,8 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       <p>一车一箱卸船入场 · 数字桥吊与 RTG</p>
       <div class="iecs-toolbar">
         <button class="iecs-primary" data-link="start">开启接入</button>
+        <button data-link="start_edge">开启边缘设备接入</button>
+        <button class="iecs-primary" data-link="dispatch_edge" hidden>派发卸船任务</button>
         <button data-link="focus">聚焦作业</button>
         <button data-link="stop">关闭接入</button>
       </div>
@@ -441,10 +443,11 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   function render() {
     const externalTab = mode === 'external';
     const external = state.external;
+    const edge = external?.role === 'iecs';
     const matchesMode = externalTab === Boolean(external);
     const activeOrders = state.orders || [];
     const orders = matchesMode ? activeOrders : [];
-    const working = orders.some(order => order.status !== 'completed');
+    const working = orders.some(order => order.status !== 'completed') || external?.status === 'finalizing';
     const completed = orders.filter(order => order.status === 'completed').length;
     const active = orders.filter(order => order.status === 'running').length;
     const waiting = orders.filter(order => order.status !== 'completed' && order.wait_reason).length;
@@ -464,13 +467,17 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       ? `${state.paused ? '已暂停' : '运行中'} · ${state.speed}× · ${Math.floor(state.simulation_time)} 秒 · 车辆 ${active}/${state.max_active_trucks || 5} · 等待 ${waiting} 单 · 完成 ${completed}/${orders.length} 单`
       : '仿真尚未启动');
     const details = externalTab && external ? [
-      ['设备入口', external.listen + '/process'], ['IECS 回调', external.peer],
+      [edge ? 'IECS 回执入口' : '设备入口', external.listen + '/process'],
+      edge ? ['边缘服务', (external.edge_devices || []).map(device =>
+        `${device.name}:${device.port} ${device.online ? '在线' : '待连接'}`).join(' / ')] : ['IECS 回调', external.peer],
       ['设备', `${external.qc} / ${external.rtg}`],
-      ['集卡', `${external.vehicle} · 场景 ${external.truck_number} 号`],
-      ['回调状态', external.callback_error ? '暂未连通 · ' + external.callback_error :
+      [external.vehicle_type === 'AIV' ? 'AIV' : '集卡', `${external.vehicle} · 场景 ${external.truck_number} 号`],
+      [edge ? '设备响应' : '回调状态', external.callback_error ? '暂未连通 · ' + external.callback_error :
+        edge ? (external.last_callback ? '已收到设备响应' : '等待设备响应') :
         external.last_callback ? '已收到 IECS 响应' : '正在等待 IECS 响应'],
-      ['最近来报', external.last_seen ? new Date(external.last_seen * 1000).toLocaleTimeString() : '等待 IECS 消息'],
-      ['设备任务', [external.qc_task, external.rtg_task].filter(Boolean).join(' / ')],
+      ['最近来报', external.last_seen ? new Date(external.last_seen * 1000).toLocaleTimeString() :
+        edge ? '等待设备消息' : '等待 IECS 消息'],
+      ['设备任务', [external.qc_task, external.rtg_task, external.aiv_task].filter(Boolean).join(' / ')],
       ['箱号及归属', external.box ? `${external.box} · ${external.location}` : ''],
       ['源位 → 目标位', external.ship_slot ? `${external.ship_slot} → ${external.yard_slot || '待 IECS 指定'}` : ''],
       ['可用联调示例', external.sample.ship_slot + ' → ' + (external.sample.yard_slot || '暂无空位')],
@@ -481,6 +488,10 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       linkDetailsKey = detailsKey;
     }
     host.querySelector('[data-link="start"]').disabled = pending || !!external || activeOrders.some(order => order.status !== 'completed');
+    host.querySelector('[data-link="start_edge"]').disabled = host.querySelector('[data-link="start"]').disabled;
+    const edgeDispatch = host.querySelector('[data-link="dispatch_edge"]');
+    edgeDispatch.hidden = !edge;
+    edgeDispatch.disabled = pending || !edge || Boolean(external?.fault) || activeOrders.length > 0;
     host.querySelector('[data-link="focus"]').disabled = pending || !external || !orders.some(order => order.vehicle && order.status === 'running');
     const stopLink = host.querySelector('[data-link="stop"]');
     stopLink.disabled = pending || !external || (working && !external.fault);
@@ -596,8 +607,13 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       trafficStatus.textContent = [messageLine(message),message.path,message.machine,
         message.attempts > 1 ? `尝试 ${message.attempts} 次` : '',message.error].filter(Boolean).join(' · ');
       const received = message.direction === 'received';
-      host.querySelector('[data-request-label]').textContent = received ? 'IECS 发来的请求' : 'Twin 发出的请求';
-      host.querySelector('[data-response-label]').textContent = received ? 'Twin 返回的响应' : 'IECS 返回的响应';
+      const edge = state.external?.role === 'iecs';
+      host.querySelector('[data-request-label]').textContent = edge
+        ? (received ? '设备发来的请求' : 'IECS 发出的请求')
+        : (received ? 'IECS 发来的请求' : 'Twin 发出的请求');
+      host.querySelector('[data-response-label]').textContent = edge
+        ? (received ? 'IECS 返回的响应' : '设备返回的响应')
+        : (received ? 'Twin 返回的响应' : 'IECS 返回的响应');
       host.querySelector('[data-request]').textContent = message.request || '无报文正文';
       host.querySelector('[data-response]').textContent = message.pending ? '等待响应' : message.response || '无报文正文';
       trafficPayload.hidden = false;
@@ -625,7 +641,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     commandGeneration++; pending = true; feedback.textContent = ''; render();
     try {
       state = await api('external/command', {action, ...extra});
-      if (action === 'start' || action === 'stop') { browsingHistory = false; historyCursor = null; resetTraffic(); }
+      if (['start', 'start_edge', 'stop'].includes(action)) { browsingHistory = false; historyCursor = null; resetTraffic(); }
     } catch (error) { feedback.textContent = error.message; }
     finally { pending = false; render(); }
   }
@@ -639,9 +655,10 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       refreshTraffic();
     } else if (button.dataset.link) {
       const action = button.dataset.link;
-      const abort = action === 'stop' && Boolean(state.external?.fault && state.orders?.some(order => order.status !== 'completed'));
+      const abort = action === 'stop' && Boolean(state.external?.fault &&
+        (state.external.status === 'finalizing' || state.orders?.some(order => order.status !== 'completed')));
       if (abort && !window.confirm('结束本轮联调会恢复数字场景，IECS 上游任务需由调度员核对。继续吗？')) return;
-      if ((action === 'start' || action === 'stop') && !abort && state.orders?.length &&
+      if (['start', 'start_edge', 'stop'].includes(action) && !abort && state.orders?.length &&
           !window.confirm('此操作会恢复本轮数字场景，继续吗？')) return;
       await externalCommand(action, {abort});
     } else if (button.dataset.orderReviewId) {

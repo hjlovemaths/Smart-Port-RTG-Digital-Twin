@@ -203,8 +203,8 @@ class AgentWebBridge:
         importlib.reload(webrtc_auth).install_auth(app)
         prefix = "/api/smartport-agent"
         app.router.routes[:] = [r for r in app.router.routes
-                                if not getattr(r, "path", "").startswith((prefix,'/api/truck-driver/','/api/rtg-driver/','/api/sts-driver/','/api/iecs/','/api/sim/'))
-                                and getattr(r,'path','') not in ('/api/transfer-camera/state','/driver','/rtg-driver','/sts-driver','/iecs','/sim','/api/session/initial-view')
+                                if not getattr(r, "path", "").startswith((prefix,'/api/iecs/','/api/sim/',*webrtc_auth.DRIVER_API_ROLES))
+                                and getattr(r,'path','') not in ('/api/transfer-camera/state','/iecs','/sim','/api/session/initial-view',*webrtc_auth.DRIVER_HOME_PATHS)
                                 and not getattr(r,'path','').startswith('/static/smartport-')]
 
         async def execute(action, payload):
@@ -212,7 +212,7 @@ class AgentWebBridge:
                 raise HTTPException(503, "Agent is restarting")
             command = {"action": action, "payload": payload, "done": threading.Event(), "cancelled": False}
             self.commands.put(command)
-            if not await asyncio.to_thread(command["done"].wait, 45 if action in ('driver_acquire','rtg_driver_acquire','sts_driver_acquire') else 5):
+            if not await asyncio.to_thread(command["done"].wait, 45 if action.endswith('driver_acquire') else 5):
                 command["cancelled"] = True
                 raise HTTPException(503, "Kit is busy; please retry")
             if "error" in command:
@@ -433,6 +433,7 @@ class AgentWebBridge:
         for action in ('acquire','input','release','state'):
             app.add_api_route('/api/truck-driver/'+action,driver_endpoint(action),methods=['GET'] if action=='state' else ['POST'])
             app.add_api_route('/api/rtg-driver/'+action,driver_endpoint(action,'rtg_driver','rtg_driver_'),methods=['GET'] if action=='state' else ['POST'])
+            app.add_api_route('/api/rtg06-driver/'+action,driver_endpoint(action,'rtg06_driver','rtg06_driver_'),methods=['GET'] if action=='state' else ['POST'])
             app.add_api_route('/api/sts-driver/'+action,driver_endpoint(action,'sts_driver','sts_driver_'),methods=['GET'] if action=='state' else ['POST'])
         def driver_frame(role,attribute):
             async def endpoint(request:Request):
@@ -455,6 +456,7 @@ class AgentWebBridge:
         for path,role,attribute in (
                 ('truck-driver','driver','_smartport_truck_driver'),
                 ('rtg-driver','rtg_driver','_smartport_rtg_driver'),
+                ('rtg06-driver','rtg06_driver','_smartport_rtg06_driver'),
                 ('sts-driver','sts_driver','_smartport_sts_driver')):
             app.add_api_route('/api/'+path+'/frame',driver_frame(role,attribute),methods=['GET'])
         import rtg_webrtc_viewer
@@ -467,6 +469,7 @@ class AgentWebBridge:
             return HTMLResponse(build_viewer_page(stock),headers={'Cache-Control':'no-store'})
         app.router.routes.insert(0,Route('/driver',driver_page,methods=['GET']))
         app.router.routes.insert(0,Route('/rtg-driver',driver_page,methods=['GET']))
+        app.router.routes.insert(0,Route('/rtg06-driver',driver_page,methods=['GET']))
         app.router.routes.insert(0,Route('/sts-driver',driver_page,methods=['GET']))
         app.router.routes.insert(0,Route('/iecs',driver_page,methods=['GET']))
         app.router.routes.insert(0,Route('/sim',driver_page,methods=['GET']))
@@ -642,6 +645,21 @@ class AgentWebBridge:
                     import logging
                     rtg_driver.close();logging.getLogger(__name__).exception('RTG driver stopped')
         else:self._rtg_driver_last_tick=time.monotonic()
+        rtg06_module = sys.modules.get('rtg06_driver_runtime')
+        rtg06_driver = rtg06_module.active_rtg06_driver() if rtg06_module else None
+        now = time.monotonic()
+        previous = getattr(self, '_rtg06_driver_last_tick', now)
+        self._rtg06_driver_last_tick = now
+        if rtg06_driver:
+            if rtg06_driver.stage != stage:
+                rtg06_driver.close()
+            else:
+                try:
+                    rtg06_driver.tick(min(.1, max(0., now - previous)))
+                except Exception:
+                    import logging
+                    rtg06_driver.close()
+                    logging.getLogger(__name__).exception('RTG06 driver stopped')
         sts_module=sys.modules.get('sts_driver_runtime')
         sts_driver=sts_module.active_sts_driver() if sts_module else None
         if sts_driver:
@@ -796,6 +814,9 @@ class AgentWebBridge:
             viewport.camera_path=path
             stream._start_rtg_camera_follow()
             return {'ok':True,'camera_path':path}
+        if action.startswith(('driver_', 'rtg_driver_', 'rtg06_driver_', 'sts_driver_')):
+            if payload['session']['expires'] <= time.time():
+                raise ValueError('驾驶会话已失效，请重新登录')
         if action.startswith('sts_driver_'):
             import omni.usd
             from sts_driver_runtime import execute_sts_driver
@@ -805,6 +826,11 @@ class AgentWebBridge:
             from rtg_driver_runtime import execute_rtg_driver
             return execute_rtg_driver(panel,omni.usd.get_context().get_stage(),action[11:],
                                       payload['owner'],payload['session'],payload['data'])
+        if action.startswith('rtg06_driver_'):
+            import omni.usd
+            from rtg06_driver_runtime import execute_rtg06_driver
+            return execute_rtg06_driver(panel, omni.usd.get_context().get_stage(), action.removeprefix('rtg06_driver_'),
+                                        payload['owner'], payload['session'], payload['data'])
         if action.startswith('driver_'):
             import omni.usd
             from omni.kit.viewport.utility import get_active_viewport

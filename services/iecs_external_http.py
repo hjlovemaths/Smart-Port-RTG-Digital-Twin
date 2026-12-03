@@ -1,4 +1,4 @@
-"""HTTP transport for a Twin acting as a QC and an RTG on a configured IECS link."""
+"""HTTP transport for digital QC, RTG, and optional AIV devices on an IECS link."""
 
 import hmac
 import ipaddress
@@ -18,6 +18,10 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from uuid import uuid4
 
 
+OUTBOUND_TELEMETRY = frozenset({129, 215, 411, 418})
+TELEMETRY = OUTBOUND_TELEMETRY | {156, 243, 410}
+
+
 @dataclass(frozen=True)
 class ExternalConfig:
     bind: str = '127.0.0.1'
@@ -29,6 +33,11 @@ class ExternalConfig:
     vehicle: str = 'ITT-001'
     truck_number: int = 1
     token: str = ''
+    vehicle_type: str = 'ITK'
+
+    def __post_init__(self):
+        if self.vehicle_type not in ('ITK', 'AIV'):
+            raise ValueError('IECS 车辆类型必须为 ITK 或 AIV')
 
     @classmethod
     def environment(cls):
@@ -46,11 +55,13 @@ class ExternalConfig:
         truck = int(os.getenv('SMARTPORT_IECS_TRUCK_NUMBER', cls.truck_number))
         if not 1 <= port <= 65535 or not 1 <= truck <= 20:
             raise ValueError('IECS 端口应在 1–65535，场景集卡编号应在 1–20')
-        names = [os.getenv('SMARTPORT_IECS_'+key, default).strip()
-                 for key, default in (('QC', cls.qc), ('RTG', cls.rtg), ('VEHICLE', cls.vehicle))]
+        vehicle_type = os.getenv('SMARTPORT_IECS_VEHICLE_TYPE', cls.vehicle_type).strip().upper()
+        defaults = ('STS01', 'RTG05', 'AIV01') if vehicle_type == 'AIV' else (cls.qc, cls.rtg, cls.vehicle)
+        names = [os.getenv('SMARTPORT_IECS_' + key, default).strip()
+                 for key, default in zip(('QC', 'RTG', 'VEHICLE'), defaults)]
         if any(not name or len(name)>64 for name in names):
             raise ValueError('IECS 映射编号应为 1–64 个字符')
-        return cls(bind, port, callback, peer, *names, truck, os.getenv('SMARTPORT_IECS_TOKEN', ''))
+        return cls(bind, port, callback, peer, *names, truck, os.getenv('SMARTPORT_IECS_TOKEN', ''), vehicle_type)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -61,10 +72,11 @@ class _NoRedirect(HTTPRedirectHandler):
 class TrafficLog:
     """Bounded, per-link HTTP exchanges. Headers are kept out of the log."""
 
-    def __init__(self):
+    def __init__(self, on_exchange=None):
         self.lock = threading.Lock()
         self.business = deque(maxlen=100)
         self.telemetry = deque(maxlen=30)
+        self.on_exchange = on_exchange
 
     def begin(self, direction, path, request, payload):
         fields = payload if isinstance(payload, dict) else {}
@@ -74,13 +86,15 @@ class TrafficLog:
                    'status': None, 'error': '', 'pending': True, 'attempts': 0,
                    'request': request, 'response': None}
         with self.lock:
-            group = self.telemetry if pid in (129,156,215,243) else self.business
+            group = self.telemetry if pid in TELEMETRY else self.business
             group.append(message)
         return message
 
     def finish(self, message, status, response, error='', attempts=1):
         with self.lock:
             message.update(status=status,response=response,error=error,pending=False,attempts=attempts)
+        if self.on_exchange:
+            self.on_exchange(message)
 
     def read(self, message_id='', direction='', telemetry=False):
         with self.lock:
@@ -94,12 +108,15 @@ class TrafficLog:
 
 
 class ExternalHTTP:
-    def __init__(self, config, snapshot):
+    def __init__(self, config, snapshot, *, destination=None, receive_landing=False, on_exchange=None,
+                 business_timeout=2.):
         self.config = config
+        self.destination = destination or (lambda body: config.callback)
+        self.business_timeout = business_timeout
         self.incoming = queue.Queue(maxsize=32)
         self.outgoing = queue.Queue(maxsize=64)
         self.results = queue.SimpleQueue()
-        self.traffic = TrafficLog()
+        self.traffic = TrafficLog(on_exchange)
         self.stopping = threading.Event()
         self.opener = build_opener(ProxyHandler({}), _NoRedirect())
         transport = self
@@ -138,7 +155,7 @@ class ExternalHTTP:
             def do_POST(self):
                 if not self.authorized():
                     return self.reply(403, {'success': False})
-                if self.path != '/process':
+                if self.path != '/process' and not (receive_landing and self.path == '/landBoxApply'):
                     return self.reply(404, {'success': False})
                 raw = b''
                 payload = None
@@ -150,6 +167,8 @@ class ExternalHTTP:
                     payload = json.loads(raw)
                     if not isinstance(payload, dict):
                         raise ValueError('Expected a JSON object')
+                    if receive_landing and (self.path == '/landBoxApply') != (payload.get('pid') == 173):
+                        raise ValueError('PID 173 must use /landBoxApply')
                 except (ValueError, OSError, RecursionError) as exc:
                     self.exchange = transport.traffic.begin('received',self.path,raw.decode('utf-8','replace'),payload)
                     return self.reply(400, {'success': False, 'message': str(exc)})
@@ -185,17 +204,19 @@ class ExternalHTTP:
             if self.config.token:
                 headers['X-IECS-Token'] = self.config.token
             encoded = json.dumps(body, ensure_ascii=False)
-            request = Request(self.config.callback + path, encoded.encode(),
+            request = Request(self.destination(body) + path, encoded.encode(),
                               headers=headers, method='POST')
             exchange = self.traffic.begin('sent',path,encoded,body)
-            telemetry = body['pid'] in (129,215)
+            telemetry = body['pid'] in TELEMETRY
             attempts = 1 if telemetry else 3
             for attempt in range(attempts):
                 if self.stopping.is_set():
                     return
+                if body['machType'] == 'AIV':
+                    request.add_header('interSendNum', str(attempt + 1))
                 status, received = None, None
                 try:
-                    with self.opener.open(request, timeout=.7 if telemetry else 2) as reply:
+                    with self.opener.open(request, timeout=.7 if telemetry else self.business_timeout) as reply:
                         status = reply.status
                         raw = reply.read(65537)
                         received = raw[:65536].decode('utf-8','replace')

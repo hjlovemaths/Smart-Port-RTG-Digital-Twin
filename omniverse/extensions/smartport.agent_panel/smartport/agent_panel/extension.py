@@ -191,6 +191,10 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         if driver_module and driver_module.active_driver():driver_module.active_driver().close()
         rtg_driver_module=sys.modules.get('rtg_driver_runtime')
         if rtg_driver_module and rtg_driver_module.active_rtg_driver():rtg_driver_module.active_rtg_driver().close()
+        rtg06_driver_module = sys.modules.get('rtg06_driver_runtime')
+        rtg06_driver = rtg06_driver_module.active_rtg06_driver() if rtg06_driver_module else None
+        if rtg06_driver:
+            rtg06_driver.close()
         sts_driver_module=sys.modules.get('sts_driver_runtime')
         if sts_driver_module and sts_driver_module.active_sts_driver():sts_driver_module.active_sts_driver().close()
         self._cancel_pending_approval("panel_closed")

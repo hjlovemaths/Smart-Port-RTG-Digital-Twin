@@ -138,6 +138,7 @@ def relocate_service_apron(stage):
 
     paths = [
         "/World/WaterfrontAmenities", "/World/PortServiceAreas/ControlCenter",
+        "/World/AIVParkingLabels",
         f"{TRAFFIC_ROOT}/{PREFIX}YELLOW_WAITING_BAYS", f"{TRAFFIC_ROOT}/{PREFIX}SAFETY_HATCH_MARKINGS",
         *(f"{TRAFFIC_ROOT}/{PREFIX}RIGHT_EDGE_{name}" for name in ("GREEN_BELT", "TREE_TRUNKS", "TREE_CROWNS")),
         "/World/SupplementalLighting/Apron", "/World/SupplementalLighting/Outer",

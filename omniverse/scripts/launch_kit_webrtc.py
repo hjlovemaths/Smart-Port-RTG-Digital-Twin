@@ -110,9 +110,11 @@ def main() -> int:
     for path in (Path(command[0]), Path(command[1]), args.stage):
         if not path.is_file():
             parser.error(f"Required file does not exist: {path}")
+    iecs_vehicle_type = os.environ.get("SMARTPORT_IECS_VEHICLE_TYPE", "AIV")
     if args.dry_run:
         print(json.dumps({"command": command, "stage": str(args.stage.resolve()),
                           "render_profile": args.render_profile,
+                          "iecs_vehicle_type": iecs_vehicle_type,
                           "viewer_url": f"http://localhost:{args.http_port}"}, indent=2))
         return 0
     # Refuse to steal the existing stream or discard an open USD session.
@@ -136,7 +138,8 @@ def main() -> int:
               "render_profile": args.render_profile,
               "signal_port": args.signal_port, "stream_port": args.stream_port,
               "status_path": str(status_path)}
-    environment = dict(os.environ, SMARTPORT_HEADLESS_CONFIG=json.dumps(config))
+    environment = dict(os.environ, SMARTPORT_HEADLESS_CONFIG=json.dumps(config),
+                       SMARTPORT_IECS_VEHICLE_TYPE=iecs_vehicle_type)
     with (run_dir / "kit.log").open("wb") as log:
         process = subprocess.Popen(command, cwd=Path(command[0]).parents[1], env=environment,
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,

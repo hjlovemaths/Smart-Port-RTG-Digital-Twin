@@ -49,6 +49,43 @@ python services/iecs_test_peer.py
 保存在 `outputs/iecs/external.sqlite3`。在收到拒绝许可或通信故障时，画面
 停在当前状态，操作员可确认「结束本轮并恢复场景」，上游指令应独立核对。
 
+### 本机 AIV 单票联调
+
+用 `start_webrtc_balanced.cmd` 或 `start_webrtc_headless_2k.cmd` 启动 Kit 时默认启用 AIV 模式。
+若需使用 ITK，可在启动前设置 `$env:SMARTPORT_IECS_VEHICLE_TYPE = 'ITK'`。
+工作台「真实 IECS 调度」开启接入后，运行 `python services/iecs_test_peer.py --pilot`。
+脚本先核对三台设备编号，再走 AIV 报文流程。AIV 模式默认将 `STS01`、`RTG05`、
+`AIV01` 映射到场景的 STS_01、主 RTG（5 号场）和 AIV 1。默认 ITK 模式沿用原路径。
+
+首轮接一票 20 尺卸船入堆。车辆侧处理双向心跳 `410/411`、作业下发和回执
+`412/413/414`、状态上报 `418`、两端对位 `425/427/419/428` 与作业结果 `417/414`。
+本地联调端根据车辆的到位回报转发岸桥和 RTG 的对位确认，仍须等两台吊机各自放行。
+路线、速度与坐标沿用 Kit 数字场景。现场地图下发、交通管控和实体设备控制需要分别联调。
+
+### 工作台主动派单到边缘设备
+
+双击项目根目录的 `start_iecs_device_services.cmd`，会分别打开 STS01、RTG05 和 AIV01 三个窗口。
+也可以在三个 CMD 中分别运行以下命令。
+
+| 设备 | 本机端口 | 启动命令 |
+| --- | --- | --- |
+| STS01 | 48743 | `python -u services/iecs_device_service.py STS01` |
+| RTG05 | 48744 | `python -u services/iecs_device_service.py RTG05` |
+| AIV01 | 48745 | `python -u services/iecs_device_service.py AIV01` |
+
+三个窗口显示边缘设备已启动后，在网页「真实 IECS 调度」中点「开启边缘设备接入」，
+再点「派发卸船任务」。工作台 IECS 分别向三个设备的 `/process` 下发指令。设备进程
+维护各自的工单及状态，向工作台的 48736 端口主动回报。网页「IECS 收发报文」汇总两个
+方向，场景按回执推进一票 20 尺卸船入堆。每个 CMD 只显示本设备的报文和 HTTP 回执。
+
+在 `omniverse/config/iecs_edge_devices.json` 的 `devices` 中登记新编号和独立端口，
+即可用同一个命令启动更多 STS、RTG 或 AIV 实例，例如登记后运行
+`python -u services/iecs_device_service.py RTG06`。工作台下次开启边缘接入时读取清单，
+能汇总已登记设备的心跳。本轮卸船的场景映射使用 STS01、RTG05 和 AIV01。
+
+旧版外部 IECS 联调沿用「开启接入」和 `iecs_test_peer.py --pilot`。使用旧版独立报文
+转发窗口时，设备命令须带 `--relay`，再启动 `iecs_test_peer.py --pilot --device-services`。
+
 ### 配置实际联调端
 
 在启动 Kit 的 PowerShell 会话中配置，以下为变量名及含义。
@@ -62,6 +99,7 @@ python services/iecs_test_peer.py
 | `SMARTPORT_IECS_QC` | `STS_01` | 实际 IECS 使用的桥吊编号 |
 | `SMARTPORT_IECS_RTG` | `RTG` | 实际 IECS 使用的 RTG 编号 |
 | `SMARTPORT_IECS_VEHICLE` | `ITT-001` | 实际 IECS 使用的车辆编号 |
+| `SMARTPORT_IECS_VEHICLE_TYPE` | WebRTC 启动器为 `AIV`，其他启动方式为 `ITK` | 可选 `AIV` 或 `ITK`，AIV 模式的默认设备编号为 STS01、RTG05、AIV01 |
 | `SMARTPORT_IECS_TRUCK_NUMBER` | `1` | 车辆编号对应的场景集卡，1–20 |
 | `SMARTPORT_IECS_TOKEN` | 空 | 双方约定的可选 `X-IECS-Token` 请求头 |
 

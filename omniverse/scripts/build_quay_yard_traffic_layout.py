@@ -20,6 +20,10 @@ from yard_coordinate_mapping import (
     YARD_BLOCKS,
     YARD_LAYOUT_START_Y_M,
 )
+from waiting_bay_layout import (
+    BAY_MARKING_WIDTH_M, BAY_MARKING_Z_M, BAY_ROW_FIRST_CENTERS_Y,
+    BAY_WIDTH_M, BAY_X_RANGE, BAYS_PER_ROW, bay_center_y,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -277,18 +281,19 @@ def mesh_usda(
 
 def waiting_bay_quads() -> list[tuple]:
     quads = []
-    for group_start_y in (65.0, 160.0):
-        for index in range(10):
-            y_min = group_start_y + index * 5.4
-            y_max = y_min + 4.4
-            x_min = 129.0
-            x_max = 147.0
+    x_min, x_max = BAY_X_RANGE
+    line = BAY_MARKING_WIDTH_M
+    z = BAY_MARKING_Z_M
+    for row in range(len(BAY_ROW_FIRST_CENTERS_Y)):
+        for index in range(BAYS_PER_ROW):
+            center = bay_center_y(row, index)
+            y_min, y_max = center - BAY_WIDTH_M / 2, center + BAY_WIDTH_M / 2
             quads.extend(
                 (
-                    rect(x_min, y_min, x_max, y_min + 0.22, 0.155),
-                    rect(x_min, y_max - 0.22, x_max, y_max, 0.155),
-                    rect(x_min, y_min, x_min + 0.22, y_max, 0.155),
-                    rect(x_max - 0.22, y_min, x_max, y_max, 0.155),
+                    rect(x_min, y_min, x_max, y_min + line, z),
+                    rect(x_min, y_max - line, x_max, y_max, z),
+                    rect(x_min, y_min + line, x_min + line, y_max - line, z),
+                    rect(x_max - line, y_min + line, x_max, y_max - line, z),
                 )
             )
     return quads
@@ -798,7 +803,7 @@ def Xform "World"
     def Xform "{PREFIX}LAYOUT"
     {{
         custom string trafficCoordinateRange = "X=-101.75..150.00; Y=-10.25..500.00; longShoreline=positiveX"
-        custom string trafficLayoutRule = "Four straight quay-to-yard lanes use the clear approach space before bay 001 of 1C, 2C, 3C, and 4C; connected by the long-shore road and a full-width terminal cross-road; the former coastal yard is split evenly into a waterside green tree belt and a yard-side road; the far-right former narrow lane is a green tree belt beside the outer continuous road; seven inter-yard gaps are traffic lanes; two groups of ten waiting bays"
+        custom string trafficLayoutRule = "Four straight quay-to-yard lanes use the clear approach space before bay 001 of 1C, 2C, 3C, and 4C; connected by the long-shore road and a full-width terminal cross-road; the former coastal yard is split evenly into a waterside green tree belt and a yard-side road; the far-right former narrow lane is a green tree belt beside the outer continuous road; seven inter-yard gaps are traffic lanes; two groups of {BAYS_PER_ROW} waiting bays"
         custom string trafficPrimitiveRule = "Thirteen traffic meshes plus 112 unique instanceable three-head street lights and one merged night lamp-glow mesh; horizontal cross-roads remain lamp-free; no labels, collision, or runtime vehicles"
 {road_material_text}
 {mesh_text}

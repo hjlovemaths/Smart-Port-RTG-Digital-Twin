@@ -9,17 +9,19 @@ def Xform "World"
 {
     def Xform "ParkedYardTrucks"
     {
-        custom string parking:role = "Empty trucks matching the live yard vehicle; cab faces collector road"
-        custom int parking:vehicleCount = 20
+        custom string parking:role = "AIVs based on the empty yard truck model; cab faces collector road"
+        custom int parking:vehicleCount = 24
 
         def Xform "Group1_Bay01" (
+            displayName = "AIV 1"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 1"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 67.2, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 67.2, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -30,13 +32,15 @@ def Xform "World"
         }
 
         def Xform "Group1_Bay02" (
+            displayName = "AIV 2"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 2"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 72.60000000000001, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 71.60000000000001, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -47,13 +51,15 @@ def Xform "World"
         }
 
         def Xform "Group1_Bay03" (
+            displayName = "AIV 3"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 3"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 78, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 76, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -64,13 +70,15 @@ def Xform "World"
         }
 
         def Xform "Group1_Bay04" (
+            displayName = "AIV 4"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 4"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 83.4, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 80.4, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -81,13 +89,15 @@ def Xform "World"
         }
 
         def Xform "Group1_Bay05" (
+            displayName = "AIV 5"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 5"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 88.8, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 84.80000000000001, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -98,13 +108,15 @@ def Xform "World"
         }
 
         def Xform "Group1_Bay06" (
+            displayName = "AIV 6"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 6"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 94.2, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 89.2, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -115,13 +127,15 @@ def Xform "World"
         }
 
         def Xform "Group1_Bay07" (
+            displayName = "AIV 7"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 7"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 99.60000000000001, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 93.60000000000001, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -132,13 +146,15 @@ def Xform "World"
         }
 
         def Xform "Group1_Bay08" (
+            displayName = "AIV 8"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 8"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 105.00000000000001, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 98, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -149,13 +165,15 @@ def Xform "World"
         }
 
         def Xform "Group1_Bay09" (
+            displayName = "AIV 9"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 9"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 110.4, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 102.4, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -166,13 +184,53 @@ def Xform "World"
         }
 
         def Xform "Group1_Bay10" (
+            displayName = "AIV 10"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 10"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 115.8, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 106.80000000000001, -0.05500000059604866)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+
+            over "env_light" (
+                active = false
+            )
+            {
+            }
+        }
+
+        def Xform "Group1_Bay11" (
+            displayName = "AIV 11"
+            instanceable = true
+            prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
+        )
+        {
+            custom string vehicle:aivId = "AIV 11"
+            float xformOp:rotateZ = -90
+            float3 xformOp:scale = (1, 1.22, 1)
+            double3 xformOp:translate = (138.63897480555772, 111.2, -0.05500000059604866)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+
+            over "env_light" (
+                active = false
+            )
+            {
+            }
+        }
+
+        def Xform "Group1_Bay12" (
+            displayName = "AIV 12"
+            instanceable = true
+            prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
+        )
+        {
+            custom string vehicle:aivId = "AIV 12"
+            float xformOp:rotateZ = -90
+            float3 xformOp:scale = (1, 1.22, 1)
+            double3 xformOp:translate = (138.63897480555772, 115.60000000000001, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -183,13 +241,15 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay01" (
+            displayName = "AIV 13"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 13"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 162.2, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 162.2, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -200,13 +260,15 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay02" (
+            displayName = "AIV 14"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 14"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 167.6, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 166.6, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -217,13 +279,15 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay03" (
+            displayName = "AIV 15"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 15"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 173, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 171, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -234,13 +298,15 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay04" (
+            displayName = "AIV 16"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 16"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 178.39999999999998, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 175.39999999999998, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -251,13 +317,15 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay05" (
+            displayName = "AIV 17"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 17"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 183.79999999999998, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 179.79999999999998, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -268,13 +336,15 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay06" (
+            displayName = "AIV 18"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 18"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 189.2, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 184.2, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -285,13 +355,15 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay07" (
+            displayName = "AIV 19"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 19"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 194.6, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 188.6, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -302,13 +374,15 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay08" (
+            displayName = "AIV 20"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 20"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 200, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 193, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -319,13 +393,15 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay09" (
+            displayName = "AIV 21"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 21"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 205.39999999999998, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 197.39999999999998, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -336,13 +412,53 @@ def Xform "World"
         }
 
         def Xform "Group2_Bay10" (
+            displayName = "AIV 22"
             instanceable = true
             prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
         )
         {
+            custom string vehicle:aivId = "AIV 22"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 210.79999999999998, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 201.79999999999998, -0.05500000059604866)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+
+            over "env_light" (
+                active = false
+            )
+            {
+            }
+        }
+
+        def Xform "Group2_Bay11" (
+            displayName = "AIV 23"
+            instanceable = true
+            prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
+        )
+        {
+            custom string vehicle:aivId = "AIV 23"
+            float xformOp:rotateZ = -90
+            float3 xformOp:scale = (1, 1.22, 1)
+            double3 xformOp:translate = (138.63897480555772, 206.2, -0.05500000059604866)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+
+            over "env_light" (
+                active = false
+            )
+            {
+            }
+        }
+
+        def Xform "Group2_Bay12" (
+            displayName = "AIV 24"
+            instanceable = true
+            prepend references = @../assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
+        )
+        {
+            custom string vehicle:aivId = "AIV 24"
+            float xformOp:rotateZ = -90
+            float3 xformOp:scale = (1, 1.22, 1)
+            double3 xformOp:translate = (138.63897480555772, 210.6, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             over "env_light" (
@@ -353,385 +469,800 @@ def Xform "World"
         }
     }
 
+    def Xform "AIVParkingLabels"
+    {
+        def Mesh "AIV_01"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3, 65.8701, 0.155), (146.3, 68.5299, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]
+            point3f[] points = [(146.3, 65.8701, 0.155), (146.3, 66.016495, 0.155), (145.3, 66.18969, 0.155), (145.3, 66.06598, 0.155), (146.3, 66.22062, 0.155), (146.3, 66.36495, 0.155), (145.3, 66.169075, 0.155), (145.3, 66.045364, 0.155), (145.99072, 65.97732, 0.155), (145.99072, 66.25773, 0.155), (145.88144, 66.25773, 0.155), (145.88144, 65.97732, 0.155), (145.40927, 66.53196, 0.155), (145.40927, 66.981445, 0.155), (145.3, 66.981445, 0.155), (145.3, 66.53196, 0.155), (146.19072, 66.69485, 0.155), (146.19072, 66.81856, 0.155), (145.40927, 66.81856, 0.155), (145.40927, 66.69485, 0.155), (146.3, 66.53196, 0.155), (146.3, 66.981445, 0.155), (146.19072, 66.981445, 0.155), (146.19072, 66.53196, 0.155), (145.3, 67.14845, 0.155), (145.3, 67.28866, 0.155), (146.3, 67.46392, 0.155), (146.3, 67.33814, 0.155), (145.3, 67.50309, 0.155), (145.3, 67.643295, 0.155), (146.3, 67.453606, 0.155), (146.3, 67.327835, 0.155), (145.84639, 68.43711, 0.155), (145.84639, 68.5299, 0.155), (145.3, 68.5299, 0.155), (145.3, 68.43711, 0.155), (146.3, 68.43711, 0.155), (146.3, 68.5299, 0.155), (145.7536, 68.5299, 0.155), (145.7536, 68.43711, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 1"
+        }
+
+        def Mesh "AIV_02"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3, 70.2701, 0.155), (146.3, 72.92989, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+            point3f[] points = [(146.3, 70.2701, 0.155), (146.3, 70.4165, 0.155), (145.3, 70.58969, 0.155), (145.3, 70.46598, 0.155), (146.3, 70.62062, 0.155), (146.3, 70.764946, 0.155), (145.3, 70.56907, 0.155), (145.3, 70.44536, 0.155), (145.99072, 70.37732, 0.155), (145.99072, 70.65773, 0.155), (145.88144, 70.65773, 0.155), (145.88144, 70.37732, 0.155), (145.40927, 70.93196, 0.155), (145.40927, 71.38145, 0.155), (145.3, 71.38145, 0.155), (145.3, 70.93196, 0.155), (146.19072, 71.09485, 0.155), (146.19072, 71.21856, 0.155), (145.40927, 71.21856, 0.155), (145.40927, 71.09485, 0.155), (146.3, 70.93196, 0.155), (146.3, 71.38145, 0.155), (146.19072, 71.38145, 0.155), (146.19072, 70.93196, 0.155), (145.3, 71.548454, 0.155), (145.3, 71.68866, 0.155), (146.3, 71.863914, 0.155), (146.3, 71.738144, 0.155), (145.3, 71.90309, 0.155), (145.3, 72.0433, 0.155), (146.3, 71.85361, 0.155), (146.3, 71.72784, 0.155), (145.39278, 72.43505, 0.155), (145.39278, 72.92989, 0.155), (145.3, 72.92989, 0.155), (145.3, 72.43505, 0.155), (145.84639, 72.83711, 0.155), (145.84639, 72.92989, 0.155), (145.3, 72.92989, 0.155), (145.3, 72.83711, 0.155), (145.84639, 72.43505, 0.155), (145.84639, 72.92989, 0.155), (145.7536, 72.92989, 0.155), (145.7536, 72.43505, 0.155), (146.3, 72.43505, 0.155), (146.3, 72.52783, 0.155), (145.7536, 72.52783, 0.155), (145.7536, 72.43505, 0.155), (146.3, 72.43505, 0.155), (146.3, 72.92989, 0.155), (146.20721, 72.92989, 0.155), (146.20721, 72.43505, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 2"
+        }
+
+        def Mesh "AIV_03"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3, 74.670105, 0.155), (146.3, 77.329895, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+            point3f[] points = [(146.3, 74.670105, 0.155), (146.3, 74.8165, 0.155), (145.3, 74.98969, 0.155), (145.3, 74.86598, 0.155), (146.3, 75.02062, 0.155), (146.3, 75.16495, 0.155), (145.3, 74.96907, 0.155), (145.3, 74.84536, 0.155), (145.99072, 74.77732, 0.155), (145.99072, 75.05773, 0.155), (145.88144, 75.05773, 0.155), (145.88144, 74.77732, 0.155), (145.40927, 75.331955, 0.155), (145.40927, 75.78144, 0.155), (145.3, 75.78144, 0.155), (145.3, 75.331955, 0.155), (146.19072, 75.49484, 0.155), (146.19072, 75.61855, 0.155), (145.40927, 75.61855, 0.155), (145.40927, 75.49484, 0.155), (146.3, 75.331955, 0.155), (146.3, 75.78144, 0.155), (146.19072, 75.78144, 0.155), (146.19072, 75.331955, 0.155), (145.3, 75.948456, 0.155), (145.3, 76.08866, 0.155), (146.3, 76.263916, 0.155), (146.3, 76.138145, 0.155), (145.3, 76.30309, 0.155), (145.3, 76.4433, 0.155), (146.3, 76.25361, 0.155), (146.3, 76.12784, 0.155), (145.39278, 76.83505, 0.155), (145.39278, 77.329895, 0.155), (145.3, 77.329895, 0.155), (145.3, 76.83505, 0.155), (145.84639, 77.237114, 0.155), (145.84639, 77.329895, 0.155), (145.3, 77.329895, 0.155), (145.3, 77.237114, 0.155), (145.84639, 76.83505, 0.155), (145.84639, 77.329895, 0.155), (145.7536, 77.329895, 0.155), (145.7536, 76.83505, 0.155), (146.3, 77.237114, 0.155), (146.3, 77.329895, 0.155), (145.7536, 77.329895, 0.155), (145.7536, 77.237114, 0.155), (146.3, 76.83505, 0.155), (146.3, 77.329895, 0.155), (146.20721, 77.329895, 0.155), (146.20721, 76.83505, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 3"
+        }
+
+        def Mesh "AIV_04"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3, 79.07011, 0.155), (146.3, 81.7299, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
+            point3f[] points = [(146.3, 79.07011, 0.155), (146.3, 79.21649, 0.155), (145.3, 79.389694, 0.155), (145.3, 79.265976, 0.155), (146.3, 79.420616, 0.155), (146.3, 79.56495, 0.155), (145.3, 79.36907, 0.155), (145.3, 79.24536, 0.155), (145.99072, 79.17732, 0.155), (145.99072, 79.45773, 0.155), (145.88144, 79.45773, 0.155), (145.88144, 79.17732, 0.155), (145.40927, 79.73196, 0.155), (145.40927, 80.18144, 0.155), (145.3, 80.18144, 0.155), (145.3, 79.73196, 0.155), (146.19072, 79.894844, 0.155), (146.19072, 80.018555, 0.155), (145.40927, 80.018555, 0.155), (145.40927, 79.894844, 0.155), (146.3, 79.73196, 0.155), (146.3, 80.18144, 0.155), (146.19072, 80.18144, 0.155), (146.19072, 79.73196, 0.155), (145.3, 80.34846, 0.155), (145.3, 80.48866, 0.155), (146.3, 80.66392, 0.155), (146.3, 80.53815, 0.155), (145.3, 80.703094, 0.155), (145.3, 80.8433, 0.155), (146.3, 80.65361, 0.155), (146.3, 80.52783, 0.155), (145.84639, 81.235054, 0.155), (145.84639, 81.327835, 0.155), (145.3, 81.327835, 0.155), (145.3, 81.235054, 0.155), (145.84639, 81.235054, 0.155), (145.84639, 81.7299, 0.155), (145.7536, 81.7299, 0.155), (145.7536, 81.235054, 0.155), (145.84639, 81.637115, 0.155), (145.84639, 81.7299, 0.155), (145.3, 81.7299, 0.155), (145.3, 81.637115, 0.155), (146.3, 81.637115, 0.155), (146.3, 81.7299, 0.155), (145.7536, 81.7299, 0.155), (145.7536, 81.637115, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 4"
+        }
+
+        def Mesh "AIV_05"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3, 83.4701, 0.155), (146.3, 86.1299, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+            point3f[] points = [(146.3, 83.4701, 0.155), (146.3, 83.61649, 0.155), (145.3, 83.78969, 0.155), (145.3, 83.66598, 0.155), (146.3, 83.82062, 0.155), (146.3, 83.96495, 0.155), (145.3, 83.76907, 0.155), (145.3, 83.64536, 0.155), (145.99072, 83.57732, 0.155), (145.99072, 83.857735, 0.155), (145.88144, 83.857735, 0.155), (145.88144, 83.57732, 0.155), (145.40927, 84.13196, 0.155), (145.40927, 84.58144, 0.155), (145.3, 84.58144, 0.155), (145.3, 84.13196, 0.155), (146.19072, 84.294846, 0.155), (146.19072, 84.41856, 0.155), (145.40927, 84.41856, 0.155), (145.40927, 84.294846, 0.155), (146.3, 84.13196, 0.155), (146.3, 84.58144, 0.155), (146.19072, 84.58144, 0.155), (146.19072, 84.13196, 0.155), (145.3, 84.74845, 0.155), (145.3, 84.88866, 0.155), (146.3, 85.06392, 0.155), (146.3, 84.93814, 0.155), (145.3, 85.103096, 0.155), (145.3, 85.2433, 0.155), (146.3, 85.05361, 0.155), (146.3, 84.92783, 0.155), (145.39278, 85.63505, 0.155), (145.39278, 86.1299, 0.155), (145.3, 86.1299, 0.155), (145.3, 85.63505, 0.155), (145.84639, 85.63505, 0.155), (145.84639, 85.72784, 0.155), (145.3, 85.72784, 0.155), (145.3, 85.63505, 0.155), (145.84639, 85.63505, 0.155), (145.84639, 86.1299, 0.155), (145.7536, 86.1299, 0.155), (145.7536, 85.63505, 0.155), (146.3, 86.03712, 0.155), (146.3, 86.1299, 0.155), (145.7536, 86.1299, 0.155), (145.7536, 86.03712, 0.155), (146.3, 85.63505, 0.155), (146.3, 86.1299, 0.155), (146.20721, 86.1299, 0.155), (146.20721, 85.63505, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 5"
+        }
+
+        def Mesh "AIV_06"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3, 87.8701, 0.155), (146.3, 90.5299, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55]
+            point3f[] points = [(146.3, 87.8701, 0.155), (146.3, 88.016495, 0.155), (145.3, 88.18969, 0.155), (145.3, 88.06598, 0.155), (146.3, 88.22062, 0.155), (146.3, 88.36495, 0.155), (145.3, 88.169075, 0.155), (145.3, 88.045364, 0.155), (145.99072, 87.97732, 0.155), (145.99072, 88.25773, 0.155), (145.88144, 88.25773, 0.155), (145.88144, 87.97732, 0.155), (145.40927, 88.53196, 0.155), (145.40927, 88.981445, 0.155), (145.3, 88.981445, 0.155), (145.3, 88.53196, 0.155), (146.19072, 88.69485, 0.155), (146.19072, 88.81856, 0.155), (145.40927, 88.81856, 0.155), (145.40927, 88.69485, 0.155), (146.3, 88.53196, 0.155), (146.3, 88.981445, 0.155), (146.19072, 88.981445, 0.155), (146.19072, 88.53196, 0.155), (145.3, 89.14845, 0.155), (145.3, 89.28866, 0.155), (146.3, 89.46392, 0.155), (146.3, 89.33814, 0.155), (145.3, 89.50309, 0.155), (145.3, 89.643295, 0.155), (146.3, 89.453606, 0.155), (146.3, 89.327835, 0.155), (145.39278, 90.03505, 0.155), (145.39278, 90.5299, 0.155), (145.3, 90.5299, 0.155), (145.3, 90.03505, 0.155), (145.84639, 90.03505, 0.155), (145.84639, 90.12784, 0.155), (145.3, 90.12784, 0.155), (145.3, 90.03505, 0.155), (145.84639, 90.03505, 0.155), (145.84639, 90.5299, 0.155), (145.7536, 90.5299, 0.155), (145.7536, 90.03505, 0.155), (146.3, 90.03505, 0.155), (146.3, 90.12784, 0.155), (145.7536, 90.12784, 0.155), (145.7536, 90.03505, 0.155), (146.3, 90.43711, 0.155), (146.3, 90.5299, 0.155), (145.7536, 90.5299, 0.155), (145.7536, 90.43711, 0.155), (146.3, 90.03505, 0.155), (146.3, 90.5299, 0.155), (146.20721, 90.5299, 0.155), (146.20721, 90.03505, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 6"
+        }
+
+        def Mesh "AIV_07"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3, 92.2701, 0.155), (146.3, 94.92989, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]
+            point3f[] points = [(146.3, 92.2701, 0.155), (146.3, 92.4165, 0.155), (145.3, 92.58969, 0.155), (145.3, 92.46598, 0.155), (146.3, 92.62062, 0.155), (146.3, 92.764946, 0.155), (145.3, 92.56907, 0.155), (145.3, 92.44536, 0.155), (145.99072, 92.37732, 0.155), (145.99072, 92.65773, 0.155), (145.88144, 92.65773, 0.155), (145.88144, 92.37732, 0.155), (145.40927, 92.93196, 0.155), (145.40927, 93.38145, 0.155), (145.3, 93.38145, 0.155), (145.3, 92.93196, 0.155), (146.19072, 93.09485, 0.155), (146.19072, 93.21856, 0.155), (145.40927, 93.21856, 0.155), (145.40927, 93.09485, 0.155), (146.3, 92.93196, 0.155), (146.3, 93.38145, 0.155), (146.19072, 93.38145, 0.155), (146.19072, 92.93196, 0.155), (145.3, 93.548454, 0.155), (145.3, 93.68866, 0.155), (146.3, 93.863914, 0.155), (146.3, 93.738144, 0.155), (145.3, 93.90309, 0.155), (145.3, 94.0433, 0.155), (146.3, 93.85361, 0.155), (146.3, 93.72784, 0.155), (145.39278, 94.43505, 0.155), (145.39278, 94.92989, 0.155), (145.3, 94.92989, 0.155), (145.3, 94.43505, 0.155), (145.84639, 94.83711, 0.155), (145.84639, 94.92989, 0.155), (145.3, 94.92989, 0.155), (145.3, 94.83711, 0.155), (146.3, 94.83711, 0.155), (146.3, 94.92989, 0.155), (145.7536, 94.92989, 0.155), (145.7536, 94.83711, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 7"
+        }
+
+        def Mesh "AIV_08"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3, 96.670105, 0.155), (146.3, 99.329895, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+            point3f[] points = [(146.3, 96.670105, 0.155), (146.3, 96.8165, 0.155), (145.3, 96.98969, 0.155), (145.3, 96.86598, 0.155), (146.3, 97.02062, 0.155), (146.3, 97.16495, 0.155), (145.3, 96.96907, 0.155), (145.3, 96.84536, 0.155), (145.99072, 96.77732, 0.155), (145.99072, 97.05773, 0.155), (145.88144, 97.05773, 0.155), (145.88144, 96.77732, 0.155), (145.40927, 97.331955, 0.155), (145.40927, 97.78144, 0.155), (145.3, 97.78144, 0.155), (145.3, 97.331955, 0.155), (146.19072, 97.49484, 0.155), (146.19072, 97.61855, 0.155), (145.40927, 97.61855, 0.155), (145.40927, 97.49484, 0.155), (146.3, 97.331955, 0.155), (146.3, 97.78144, 0.155), (146.19072, 97.78144, 0.155), (146.19072, 97.331955, 0.155), (145.3, 97.948456, 0.155), (145.3, 98.08866, 0.155), (146.3, 98.263916, 0.155), (146.3, 98.138145, 0.155), (145.3, 98.30309, 0.155), (145.3, 98.4433, 0.155), (146.3, 98.25361, 0.155), (146.3, 98.12784, 0.155), (145.39278, 98.83505, 0.155), (145.39278, 99.329895, 0.155), (145.3, 99.329895, 0.155), (145.3, 98.83505, 0.155), (145.84639, 99.237114, 0.155), (145.84639, 99.329895, 0.155), (145.3, 99.329895, 0.155), (145.3, 99.237114, 0.155), (146.3, 99.237114, 0.155), (146.3, 99.329895, 0.155), (145.7536, 99.329895, 0.155), (145.7536, 99.237114, 0.155), (146.3, 98.83505, 0.155), (146.3, 99.329895, 0.155), (146.20721, 99.329895, 0.155), (146.20721, 98.83505, 0.155), (146.3, 98.83505, 0.155), (146.3, 98.92783, 0.155), (145.7536, 98.92783, 0.155), (145.7536, 98.83505, 0.155), (145.84639, 98.83505, 0.155), (145.84639, 98.92783, 0.155), (145.3, 98.92783, 0.155), (145.3, 98.83505, 0.155), (145.84639, 98.83505, 0.155), (145.84639, 99.329895, 0.155), (145.7536, 99.329895, 0.155), (145.7536, 98.83505, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 8"
+        }
+
+        def Mesh "AIV_09"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3, 101.07011, 0.155), (146.3, 103.7299, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55]
+            point3f[] points = [(146.3, 101.07011, 0.155), (146.3, 101.21649, 0.155), (145.3, 101.389694, 0.155), (145.3, 101.265976, 0.155), (146.3, 101.420616, 0.155), (146.3, 101.56495, 0.155), (145.3, 101.36907, 0.155), (145.3, 101.24536, 0.155), (145.99072, 101.17732, 0.155), (145.99072, 101.45773, 0.155), (145.88144, 101.45773, 0.155), (145.88144, 101.17732, 0.155), (145.40927, 101.73196, 0.155), (145.40927, 102.18144, 0.155), (145.3, 102.18144, 0.155), (145.3, 101.73196, 0.155), (146.19072, 101.894844, 0.155), (146.19072, 102.018555, 0.155), (145.40927, 102.018555, 0.155), (145.40927, 101.894844, 0.155), (146.3, 101.73196, 0.155), (146.3, 102.18144, 0.155), (146.19072, 102.18144, 0.155), (146.19072, 101.73196, 0.155), (145.3, 102.34846, 0.155), (145.3, 102.48866, 0.155), (146.3, 102.66392, 0.155), (146.3, 102.53815, 0.155), (145.3, 102.703094, 0.155), (145.3, 102.8433, 0.155), (146.3, 102.65361, 0.155), (146.3, 102.52783, 0.155), (145.39278, 103.235054, 0.155), (145.39278, 103.7299, 0.155), (145.3, 103.7299, 0.155), (145.3, 103.235054, 0.155), (145.84639, 103.637115, 0.155), (145.84639, 103.7299, 0.155), (145.3, 103.7299, 0.155), (145.3, 103.637115, 0.155), (145.84639, 103.235054, 0.155), (145.84639, 103.327835, 0.155), (145.3, 103.327835, 0.155), (145.3, 103.235054, 0.155), (145.84639, 103.235054, 0.155), (145.84639, 103.7299, 0.155), (145.7536, 103.7299, 0.155), (145.7536, 103.235054, 0.155), (146.3, 103.637115, 0.155), (146.3, 103.7299, 0.155), (145.7536, 103.7299, 0.155), (145.7536, 103.637115, 0.155), (146.3, 103.235054, 0.155), (146.3, 103.7299, 0.155), (146.20721, 103.7299, 0.155), (146.20721, 103.235054, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 9"
+        }
+
+        def Mesh "AIV_10"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 105.175, 0.155), (146.2865, 108.425, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+            point3f[] points = [(146.2865, 105.175, 0.155), (146.2865, 105.31744, 0.155), (145.3135, 105.485954, 0.155), (145.3135, 105.365585, 0.155), (146.2865, 105.51605, 0.155), (146.2865, 105.65648, 0.155), (145.3135, 105.4659, 0.155), (145.3135, 105.34553, 0.155), (145.98557, 105.27932, 0.155), (145.98557, 105.55216, 0.155), (145.87924, 105.55216, 0.155), (145.87924, 105.27932, 0.155), (145.41983, 105.818985, 0.155), (145.41983, 106.256325, 0.155), (145.3135, 106.256325, 0.155), (145.3135, 105.818985, 0.155), (146.18018, 105.97747, 0.155), (146.18018, 106.09784, 0.155), (145.41983, 106.09784, 0.155), (145.41983, 105.97747, 0.155), (146.2865, 105.818985, 0.155), (146.2865, 106.256325, 0.155), (146.18018, 106.256325, 0.155), (146.18018, 105.818985, 0.155), (145.3135, 106.41883, 0.155), (145.3135, 106.555244, 0.155), (146.2865, 106.72577, 0.155), (146.2865, 106.60339, 0.155), (145.3135, 106.763885, 0.155), (145.3135, 106.90031, 0.155), (146.2865, 106.715744, 0.155), (146.2865, 106.59336, 0.155), (145.84514, 107.67268, 0.155), (145.84514, 107.76296, 0.155), (145.3135, 107.76296, 0.155), (145.3135, 107.67268, 0.155), (146.2865, 107.67268, 0.155), (146.2865, 107.76296, 0.155), (145.75487, 107.76296, 0.155), (145.75487, 107.67268, 0.155), (145.40378, 107.94352, 0.155), (145.40378, 108.425, 0.155), (145.3135, 108.425, 0.155), (145.3135, 107.94352, 0.155), (145.84514, 108.334724, 0.155), (145.84514, 108.425, 0.155), (145.3135, 108.425, 0.155), (145.3135, 108.334724, 0.155), (146.2865, 108.334724, 0.155), (146.2865, 108.425, 0.155), (145.75487, 108.425, 0.155), (145.75487, 108.334724, 0.155), (146.2865, 107.94352, 0.155), (146.2865, 108.425, 0.155), (146.19621, 108.425, 0.155), (146.19621, 107.94352, 0.155), (146.2865, 107.94352, 0.155), (146.2865, 108.0338, 0.155), (145.75487, 108.0338, 0.155), (145.75487, 107.94352, 0.155), (145.84514, 107.94352, 0.155), (145.84514, 108.0338, 0.155), (145.3135, 108.0338, 0.155), (145.3135, 107.94352, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 10"
+        }
+
+        def Mesh "AIV_11"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 109.575, 0.155), (146.2865, 112.825, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
+            point3f[] points = [(146.2865, 109.575, 0.155), (146.2865, 109.71744, 0.155), (145.3135, 109.885956, 0.155), (145.3135, 109.76559, 0.155), (146.2865, 109.916046, 0.155), (146.2865, 110.05648, 0.155), (145.3135, 109.8659, 0.155), (145.3135, 109.74552, 0.155), (145.98557, 109.67932, 0.155), (145.98557, 109.95216, 0.155), (145.87924, 109.95216, 0.155), (145.87924, 109.67932, 0.155), (145.41983, 110.21898, 0.155), (145.41983, 110.65633, 0.155), (145.3135, 110.65633, 0.155), (145.3135, 110.21898, 0.155), (146.18018, 110.37747, 0.155), (146.18018, 110.49784, 0.155), (145.41983, 110.49784, 0.155), (145.41983, 110.37747, 0.155), (146.2865, 110.21898, 0.155), (146.2865, 110.65633, 0.155), (146.18018, 110.65633, 0.155), (146.18018, 110.21898, 0.155), (145.3135, 110.818825, 0.155), (145.3135, 110.955246, 0.155), (146.2865, 111.12577, 0.155), (146.2865, 111.003395, 0.155), (145.3135, 111.16389, 0.155), (145.3135, 111.30031, 0.155), (146.2865, 111.11574, 0.155), (146.2865, 110.99336, 0.155), (145.84514, 112.072685, 0.155), (145.84514, 112.162964, 0.155), (145.3135, 112.162964, 0.155), (145.3135, 112.072685, 0.155), (146.2865, 112.072685, 0.155), (146.2865, 112.162964, 0.155), (145.75487, 112.162964, 0.155), (145.75487, 112.072685, 0.155), (145.84514, 112.734726, 0.155), (145.84514, 112.825, 0.155), (145.3135, 112.825, 0.155), (145.3135, 112.734726, 0.155), (146.2865, 112.734726, 0.155), (146.2865, 112.825, 0.155), (145.75487, 112.825, 0.155), (145.75487, 112.734726, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 11"
+        }
+
+        def Mesh "AIV_12"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 113.975, 0.155), (146.2865, 117.225, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+            point3f[] points = [(146.2865, 113.975, 0.155), (146.2865, 114.11744, 0.155), (145.3135, 114.28596, 0.155), (145.3135, 114.16559, 0.155), (146.2865, 114.31605, 0.155), (146.2865, 114.45648, 0.155), (145.3135, 114.26589, 0.155), (145.3135, 114.14552, 0.155), (145.98557, 114.07932, 0.155), (145.98557, 114.35216, 0.155), (145.87924, 114.35216, 0.155), (145.87924, 114.07932, 0.155), (145.41983, 114.61898, 0.155), (145.41983, 115.05633, 0.155), (145.3135, 115.05633, 0.155), (145.3135, 114.61898, 0.155), (146.18018, 114.777466, 0.155), (146.18018, 114.89784, 0.155), (145.41983, 114.89784, 0.155), (145.41983, 114.777466, 0.155), (146.2865, 114.61898, 0.155), (146.2865, 115.05633, 0.155), (146.18018, 115.05633, 0.155), (146.18018, 114.61898, 0.155), (145.3135, 115.21883, 0.155), (145.3135, 115.35525, 0.155), (146.2865, 115.52577, 0.155), (146.2865, 115.4034, 0.155), (145.3135, 115.56389, 0.155), (145.3135, 115.70031, 0.155), (146.2865, 115.51574, 0.155), (146.2865, 115.393364, 0.155), (145.84514, 116.47269, 0.155), (145.84514, 116.562965, 0.155), (145.3135, 116.562965, 0.155), (145.3135, 116.47269, 0.155), (146.2865, 116.47269, 0.155), (146.2865, 116.562965, 0.155), (145.75487, 116.562965, 0.155), (145.75487, 116.47269, 0.155), (145.40378, 116.743515, 0.155), (145.40378, 117.225, 0.155), (145.3135, 117.225, 0.155), (145.3135, 116.743515, 0.155), (145.84514, 117.13472, 0.155), (145.84514, 117.225, 0.155), (145.3135, 117.225, 0.155), (145.3135, 117.13472, 0.155), (145.84514, 116.743515, 0.155), (145.84514, 117.225, 0.155), (145.75487, 117.225, 0.155), (145.75487, 116.743515, 0.155), (146.2865, 116.743515, 0.155), (146.2865, 116.83379, 0.155), (145.75487, 116.83379, 0.155), (145.75487, 116.743515, 0.155), (146.2865, 116.743515, 0.155), (146.2865, 117.225, 0.155), (146.19621, 117.225, 0.155), (146.19621, 116.743515, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 12"
+        }
+
+        def Mesh "AIV_13"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 160.575, 0.155), (146.2865, 163.825, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+            point3f[] points = [(146.2865, 160.575, 0.155), (146.2865, 160.71744, 0.155), (145.3135, 160.88596, 0.155), (145.3135, 160.76558, 0.155), (146.2865, 160.91605, 0.155), (146.2865, 161.05649, 0.155), (145.3135, 160.86589, 0.155), (145.3135, 160.74553, 0.155), (145.98557, 160.67932, 0.155), (145.98557, 160.95216, 0.155), (145.87924, 160.95216, 0.155), (145.87924, 160.67932, 0.155), (145.41983, 161.21898, 0.155), (145.41983, 161.65633, 0.155), (145.3135, 161.65633, 0.155), (145.3135, 161.21898, 0.155), (146.18018, 161.37747, 0.155), (146.18018, 161.49783, 0.155), (145.41983, 161.49783, 0.155), (145.41983, 161.37747, 0.155), (146.2865, 161.21898, 0.155), (146.2865, 161.65633, 0.155), (146.18018, 161.65633, 0.155), (146.18018, 161.21898, 0.155), (145.3135, 161.81883, 0.155), (145.3135, 161.95525, 0.155), (146.2865, 162.12578, 0.155), (146.2865, 162.00339, 0.155), (145.3135, 162.1639, 0.155), (145.3135, 162.30031, 0.155), (146.2865, 162.11574, 0.155), (146.2865, 161.99336, 0.155), (145.84514, 163.07268, 0.155), (145.84514, 163.16296, 0.155), (145.3135, 163.16296, 0.155), (145.3135, 163.07268, 0.155), (146.2865, 163.07268, 0.155), (146.2865, 163.16296, 0.155), (145.75487, 163.16296, 0.155), (145.75487, 163.07268, 0.155), (145.40378, 163.34352, 0.155), (145.40378, 163.825, 0.155), (145.3135, 163.825, 0.155), (145.3135, 163.34352, 0.155), (145.84514, 163.73473, 0.155), (145.84514, 163.825, 0.155), (145.3135, 163.825, 0.155), (145.3135, 163.73473, 0.155), (145.84514, 163.34352, 0.155), (145.84514, 163.825, 0.155), (145.75487, 163.825, 0.155), (145.75487, 163.34352, 0.155), (146.2865, 163.73473, 0.155), (146.2865, 163.825, 0.155), (145.75487, 163.825, 0.155), (145.75487, 163.73473, 0.155), (146.2865, 163.34352, 0.155), (146.2865, 163.825, 0.155), (146.19621, 163.825, 0.155), (146.19621, 163.34352, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 13"
+        }
+
+        def Mesh "AIV_14"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 164.975, 0.155), (146.2865, 168.225, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55]
+            point3f[] points = [(146.2865, 164.975, 0.155), (146.2865, 165.11743, 0.155), (145.3135, 165.28595, 0.155), (145.3135, 165.16559, 0.155), (146.2865, 165.31606, 0.155), (146.2865, 165.45648, 0.155), (145.3135, 165.2659, 0.155), (145.3135, 165.14552, 0.155), (145.98557, 165.07932, 0.155), (145.98557, 165.35216, 0.155), (145.87924, 165.35216, 0.155), (145.87924, 165.07932, 0.155), (145.41983, 165.61899, 0.155), (145.41983, 166.05632, 0.155), (145.3135, 166.05632, 0.155), (145.3135, 165.61899, 0.155), (146.18018, 165.77747, 0.155), (146.18018, 165.89784, 0.155), (145.41983, 165.89784, 0.155), (145.41983, 165.77747, 0.155), (146.2865, 165.61899, 0.155), (146.2865, 166.05632, 0.155), (146.18018, 166.05632, 0.155), (146.18018, 165.61899, 0.155), (145.3135, 166.21883, 0.155), (145.3135, 166.35524, 0.155), (146.2865, 166.52577, 0.155), (146.2865, 166.4034, 0.155), (145.3135, 166.56389, 0.155), (145.3135, 166.7003, 0.155), (146.2865, 166.51575, 0.155), (146.2865, 166.39337, 0.155), (145.84514, 167.47269, 0.155), (145.84514, 167.56296, 0.155), (145.3135, 167.56296, 0.155), (145.3135, 167.47269, 0.155), (146.2865, 167.47269, 0.155), (146.2865, 167.56296, 0.155), (145.75487, 167.56296, 0.155), (145.75487, 167.47269, 0.155), (145.84514, 167.74352, 0.155), (145.84514, 167.8338, 0.155), (145.3135, 167.8338, 0.155), (145.3135, 167.74352, 0.155), (145.84514, 167.74352, 0.155), (145.84514, 168.225, 0.155), (145.75487, 168.225, 0.155), (145.75487, 167.74352, 0.155), (145.84514, 168.13472, 0.155), (145.84514, 168.225, 0.155), (145.3135, 168.225, 0.155), (145.3135, 168.13472, 0.155), (146.2865, 168.13472, 0.155), (146.2865, 168.225, 0.155), (145.75487, 168.225, 0.155), (145.75487, 168.13472, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 14"
+        }
+
+        def Mesh "AIV_15"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 169.375, 0.155), (146.2865, 172.625, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+            point3f[] points = [(146.2865, 169.375, 0.155), (146.2865, 169.51744, 0.155), (145.3135, 169.68596, 0.155), (145.3135, 169.56558, 0.155), (146.2865, 169.71605, 0.155), (146.2865, 169.85648, 0.155), (145.3135, 169.6659, 0.155), (145.3135, 169.54553, 0.155), (145.98557, 169.47932, 0.155), (145.98557, 169.75217, 0.155), (145.87924, 169.75217, 0.155), (145.87924, 169.47932, 0.155), (145.41983, 170.01898, 0.155), (145.41983, 170.45633, 0.155), (145.3135, 170.45633, 0.155), (145.3135, 170.01898, 0.155), (146.18018, 170.17747, 0.155), (146.18018, 170.29784, 0.155), (145.41983, 170.29784, 0.155), (145.41983, 170.17747, 0.155), (146.2865, 170.01898, 0.155), (146.2865, 170.45633, 0.155), (146.18018, 170.45633, 0.155), (146.18018, 170.01898, 0.155), (145.3135, 170.61882, 0.155), (145.3135, 170.75525, 0.155), (146.2865, 170.92577, 0.155), (146.2865, 170.80339, 0.155), (145.3135, 170.96388, 0.155), (145.3135, 171.10031, 0.155), (146.2865, 170.91574, 0.155), (146.2865, 170.79337, 0.155), (145.84514, 171.87268, 0.155), (145.84514, 171.96297, 0.155), (145.3135, 171.96297, 0.155), (145.3135, 171.87268, 0.155), (146.2865, 171.87268, 0.155), (146.2865, 171.96297, 0.155), (145.75487, 171.96297, 0.155), (145.75487, 171.87268, 0.155), (145.40378, 172.14352, 0.155), (145.40378, 172.625, 0.155), (145.3135, 172.625, 0.155), (145.3135, 172.14352, 0.155), (145.84514, 172.14352, 0.155), (145.84514, 172.2338, 0.155), (145.3135, 172.2338, 0.155), (145.3135, 172.14352, 0.155), (145.84514, 172.14352, 0.155), (145.84514, 172.625, 0.155), (145.75487, 172.625, 0.155), (145.75487, 172.14352, 0.155), (146.2865, 172.53473, 0.155), (146.2865, 172.625, 0.155), (145.75487, 172.625, 0.155), (145.75487, 172.53473, 0.155), (146.2865, 172.14352, 0.155), (146.2865, 172.625, 0.155), (146.19621, 172.625, 0.155), (146.19621, 172.14352, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 15"
+        }
+
+        def Mesh "AIV_16"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 173.775, 0.155), (146.2865, 177.025, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+            point3f[] points = [(146.2865, 173.775, 0.155), (146.2865, 173.91743, 0.155), (145.3135, 174.08595, 0.155), (145.3135, 173.96559, 0.155), (146.2865, 174.11604, 0.155), (146.2865, 174.25648, 0.155), (145.3135, 174.06589, 0.155), (145.3135, 173.94553, 0.155), (145.98557, 173.87932, 0.155), (145.98557, 174.15216, 0.155), (145.87924, 174.15216, 0.155), (145.87924, 173.87932, 0.155), (145.41983, 174.41898, 0.155), (145.41983, 174.85632, 0.155), (145.3135, 174.85632, 0.155), (145.3135, 174.41898, 0.155), (146.18018, 174.57747, 0.155), (146.18018, 174.69785, 0.155), (145.41983, 174.69785, 0.155), (145.41983, 174.57747, 0.155), (146.2865, 174.41898, 0.155), (146.2865, 174.85632, 0.155), (146.18018, 174.85632, 0.155), (146.18018, 174.41898, 0.155), (145.3135, 175.01883, 0.155), (145.3135, 175.15524, 0.155), (146.2865, 175.32578, 0.155), (146.2865, 175.2034, 0.155), (145.3135, 175.36389, 0.155), (145.3135, 175.5003, 0.155), (146.2865, 175.31573, 0.155), (146.2865, 175.19336, 0.155), (145.84514, 176.27269, 0.155), (145.84514, 176.36296, 0.155), (145.3135, 176.36296, 0.155), (145.3135, 176.27269, 0.155), (146.2865, 176.27269, 0.155), (146.2865, 176.36296, 0.155), (145.75487, 176.36296, 0.155), (145.75487, 176.27269, 0.155), (145.40378, 176.54352, 0.155), (145.40378, 177.025, 0.155), (145.3135, 177.025, 0.155), (145.3135, 176.54352, 0.155), (145.84514, 176.54352, 0.155), (145.84514, 176.63379, 0.155), (145.3135, 176.63379, 0.155), (145.3135, 176.54352, 0.155), (145.84514, 176.54352, 0.155), (145.84514, 177.025, 0.155), (145.75487, 177.025, 0.155), (145.75487, 176.54352, 0.155), (146.2865, 176.54352, 0.155), (146.2865, 176.63379, 0.155), (145.75487, 176.63379, 0.155), (145.75487, 176.54352, 0.155), (146.2865, 176.93472, 0.155), (146.2865, 177.025, 0.155), (145.75487, 177.025, 0.155), (145.75487, 176.93472, 0.155), (146.2865, 176.54352, 0.155), (146.2865, 177.025, 0.155), (146.19621, 177.025, 0.155), (146.19621, 176.54352, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 16"
+        }
+
+        def Mesh "AIV_17"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 178.175, 0.155), (146.2865, 181.425, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+            point3f[] points = [(146.2865, 178.175, 0.155), (146.2865, 178.31744, 0.155), (145.3135, 178.48596, 0.155), (145.3135, 178.36559, 0.155), (146.2865, 178.51605, 0.155), (146.2865, 178.65648, 0.155), (145.3135, 178.4659, 0.155), (145.3135, 178.34552, 0.155), (145.98557, 178.27933, 0.155), (145.98557, 178.55215, 0.155), (145.87924, 178.55215, 0.155), (145.87924, 178.27933, 0.155), (145.41983, 178.81898, 0.155), (145.41983, 179.25633, 0.155), (145.3135, 179.25633, 0.155), (145.3135, 178.81898, 0.155), (146.18018, 178.97746, 0.155), (146.18018, 179.09784, 0.155), (145.41983, 179.09784, 0.155), (145.41983, 178.97746, 0.155), (146.2865, 178.81898, 0.155), (146.2865, 179.25633, 0.155), (146.18018, 179.25633, 0.155), (146.18018, 178.81898, 0.155), (145.3135, 179.41882, 0.155), (145.3135, 179.55525, 0.155), (146.2865, 179.72577, 0.155), (146.2865, 179.6034, 0.155), (145.3135, 179.76389, 0.155), (145.3135, 179.90031, 0.155), (146.2865, 179.71574, 0.155), (146.2865, 179.59337, 0.155), (145.84514, 180.67268, 0.155), (145.84514, 180.76297, 0.155), (145.3135, 180.76297, 0.155), (145.3135, 180.67268, 0.155), (146.2865, 180.67268, 0.155), (146.2865, 180.76297, 0.155), (145.75487, 180.76297, 0.155), (145.75487, 180.67268, 0.155), (145.40378, 180.94351, 0.155), (145.40378, 181.425, 0.155), (145.3135, 181.425, 0.155), (145.3135, 180.94351, 0.155), (145.84514, 181.33472, 0.155), (145.84514, 181.425, 0.155), (145.3135, 181.425, 0.155), (145.3135, 181.33472, 0.155), (146.2865, 181.33472, 0.155), (146.2865, 181.425, 0.155), (145.75487, 181.425, 0.155), (145.75487, 181.33472, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 17"
+        }
+
+        def Mesh "AIV_18"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 182.575, 0.155), (146.2865, 185.825, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67]
+            point3f[] points = [(146.2865, 182.575, 0.155), (146.2865, 182.71744, 0.155), (145.3135, 182.88596, 0.155), (145.3135, 182.76558, 0.155), (146.2865, 182.91605, 0.155), (146.2865, 183.05649, 0.155), (145.3135, 182.86589, 0.155), (145.3135, 182.74553, 0.155), (145.98557, 182.67932, 0.155), (145.98557, 182.95216, 0.155), (145.87924, 182.95216, 0.155), (145.87924, 182.67932, 0.155), (145.41983, 183.21898, 0.155), (145.41983, 183.65633, 0.155), (145.3135, 183.65633, 0.155), (145.3135, 183.21898, 0.155), (146.18018, 183.37747, 0.155), (146.18018, 183.49783, 0.155), (145.41983, 183.49783, 0.155), (145.41983, 183.37747, 0.155), (146.2865, 183.21898, 0.155), (146.2865, 183.65633, 0.155), (146.18018, 183.65633, 0.155), (146.18018, 183.21898, 0.155), (145.3135, 183.81883, 0.155), (145.3135, 183.95525, 0.155), (146.2865, 184.12578, 0.155), (146.2865, 184.00339, 0.155), (145.3135, 184.1639, 0.155), (145.3135, 184.30031, 0.155), (146.2865, 184.11574, 0.155), (146.2865, 183.99336, 0.155), (145.84514, 185.07268, 0.155), (145.84514, 185.16296, 0.155), (145.3135, 185.16296, 0.155), (145.3135, 185.07268, 0.155), (146.2865, 185.07268, 0.155), (146.2865, 185.16296, 0.155), (145.75487, 185.16296, 0.155), (145.75487, 185.07268, 0.155), (145.40378, 185.34352, 0.155), (145.40378, 185.825, 0.155), (145.3135, 185.825, 0.155), (145.3135, 185.34352, 0.155), (145.84514, 185.73473, 0.155), (145.84514, 185.825, 0.155), (145.3135, 185.825, 0.155), (145.3135, 185.73473, 0.155), (146.2865, 185.73473, 0.155), (146.2865, 185.825, 0.155), (145.75487, 185.825, 0.155), (145.75487, 185.73473, 0.155), (146.2865, 185.34352, 0.155), (146.2865, 185.825, 0.155), (146.19621, 185.825, 0.155), (146.19621, 185.34352, 0.155), (146.2865, 185.34352, 0.155), (146.2865, 185.43379, 0.155), (145.75487, 185.43379, 0.155), (145.75487, 185.34352, 0.155), (145.84514, 185.34352, 0.155), (145.84514, 185.43379, 0.155), (145.3135, 185.43379, 0.155), (145.3135, 185.34352, 0.155), (145.84514, 185.34352, 0.155), (145.84514, 185.825, 0.155), (145.75487, 185.825, 0.155), (145.75487, 185.34352, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 18"
+        }
+
+        def Mesh "AIV_19"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 186.975, 0.155), (146.2865, 190.225, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+            point3f[] points = [(146.2865, 186.975, 0.155), (146.2865, 187.11743, 0.155), (145.3135, 187.28595, 0.155), (145.3135, 187.16559, 0.155), (146.2865, 187.31606, 0.155), (146.2865, 187.45648, 0.155), (145.3135, 187.2659, 0.155), (145.3135, 187.14552, 0.155), (145.98557, 187.07932, 0.155), (145.98557, 187.35216, 0.155), (145.87924, 187.35216, 0.155), (145.87924, 187.07932, 0.155), (145.41983, 187.61899, 0.155), (145.41983, 188.05632, 0.155), (145.3135, 188.05632, 0.155), (145.3135, 187.61899, 0.155), (146.18018, 187.77747, 0.155), (146.18018, 187.89784, 0.155), (145.41983, 187.89784, 0.155), (145.41983, 187.77747, 0.155), (146.2865, 187.61899, 0.155), (146.2865, 188.05632, 0.155), (146.18018, 188.05632, 0.155), (146.18018, 187.61899, 0.155), (145.3135, 188.21883, 0.155), (145.3135, 188.35524, 0.155), (146.2865, 188.52577, 0.155), (146.2865, 188.4034, 0.155), (145.3135, 188.56389, 0.155), (145.3135, 188.7003, 0.155), (146.2865, 188.51575, 0.155), (146.2865, 188.39337, 0.155), (145.84514, 189.47269, 0.155), (145.84514, 189.56296, 0.155), (145.3135, 189.56296, 0.155), (145.3135, 189.47269, 0.155), (146.2865, 189.47269, 0.155), (146.2865, 189.56296, 0.155), (145.75487, 189.56296, 0.155), (145.75487, 189.47269, 0.155), (145.40378, 189.74352, 0.155), (145.40378, 190.225, 0.155), (145.3135, 190.225, 0.155), (145.3135, 189.74352, 0.155), (145.84514, 190.13472, 0.155), (145.84514, 190.225, 0.155), (145.3135, 190.225, 0.155), (145.3135, 190.13472, 0.155), (145.84514, 189.74352, 0.155), (145.84514, 189.8338, 0.155), (145.3135, 189.8338, 0.155), (145.3135, 189.74352, 0.155), (145.84514, 189.74352, 0.155), (145.84514, 190.225, 0.155), (145.75487, 190.225, 0.155), (145.75487, 189.74352, 0.155), (146.2865, 190.13472, 0.155), (146.2865, 190.225, 0.155), (145.75487, 190.225, 0.155), (145.75487, 190.13472, 0.155), (146.2865, 189.74352, 0.155), (146.2865, 190.225, 0.155), (146.19621, 190.225, 0.155), (146.19621, 189.74352, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 19"
+        }
+
+        def Mesh "AIV_20"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 191.375, 0.155), (146.2865, 194.625, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]
+            point3f[] points = [(146.2865, 191.375, 0.155), (146.2865, 191.51744, 0.155), (145.3135, 191.68596, 0.155), (145.3135, 191.56558, 0.155), (146.2865, 191.71605, 0.155), (146.2865, 191.85648, 0.155), (145.3135, 191.6659, 0.155), (145.3135, 191.54553, 0.155), (145.98557, 191.47932, 0.155), (145.98557, 191.75217, 0.155), (145.87924, 191.75217, 0.155), (145.87924, 191.47932, 0.155), (145.41983, 192.01898, 0.155), (145.41983, 192.45633, 0.155), (145.3135, 192.45633, 0.155), (145.3135, 192.01898, 0.155), (146.18018, 192.17747, 0.155), (146.18018, 192.29784, 0.155), (145.41983, 192.29784, 0.155), (145.41983, 192.17747, 0.155), (146.2865, 192.01898, 0.155), (146.2865, 192.45633, 0.155), (146.18018, 192.45633, 0.155), (146.18018, 192.01898, 0.155), (145.3135, 192.61882, 0.155), (145.3135, 192.75525, 0.155), (146.2865, 192.92577, 0.155), (146.2865, 192.80339, 0.155), (145.3135, 192.96388, 0.155), (145.3135, 193.10031, 0.155), (146.2865, 192.91574, 0.155), (146.2865, 192.79337, 0.155), (145.40378, 193.48148, 0.155), (145.40378, 193.96297, 0.155), (145.3135, 193.96297, 0.155), (145.3135, 193.48148, 0.155), (145.84514, 193.87268, 0.155), (145.84514, 193.96297, 0.155), (145.3135, 193.96297, 0.155), (145.3135, 193.87268, 0.155), (145.84514, 193.48148, 0.155), (145.84514, 193.96297, 0.155), (145.75487, 193.96297, 0.155), (145.75487, 193.48148, 0.155), (146.2865, 193.48148, 0.155), (146.2865, 193.57176, 0.155), (145.75487, 193.57176, 0.155), (145.75487, 193.48148, 0.155), (146.2865, 193.48148, 0.155), (146.2865, 193.96297, 0.155), (146.19621, 193.96297, 0.155), (146.19621, 193.48148, 0.155), (145.40378, 194.14352, 0.155), (145.40378, 194.625, 0.155), (145.3135, 194.625, 0.155), (145.3135, 194.14352, 0.155), (145.84514, 194.53473, 0.155), (145.84514, 194.625, 0.155), (145.3135, 194.625, 0.155), (145.3135, 194.53473, 0.155), (146.2865, 194.53473, 0.155), (146.2865, 194.625, 0.155), (145.75487, 194.625, 0.155), (145.75487, 194.53473, 0.155), (146.2865, 194.14352, 0.155), (146.2865, 194.625, 0.155), (146.19621, 194.625, 0.155), (146.19621, 194.14352, 0.155), (146.2865, 194.14352, 0.155), (146.2865, 194.2338, 0.155), (145.75487, 194.2338, 0.155), (145.75487, 194.14352, 0.155), (145.84514, 194.14352, 0.155), (145.84514, 194.2338, 0.155), (145.3135, 194.2338, 0.155), (145.3135, 194.14352, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 20"
+        }
+
+        def Mesh "AIV_21"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 195.775, 0.155), (146.2865, 199.025, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+            point3f[] points = [(146.2865, 195.775, 0.155), (146.2865, 195.91743, 0.155), (145.3135, 196.08595, 0.155), (145.3135, 195.96559, 0.155), (146.2865, 196.11604, 0.155), (146.2865, 196.25648, 0.155), (145.3135, 196.06589, 0.155), (145.3135, 195.94553, 0.155), (145.98557, 195.87932, 0.155), (145.98557, 196.15216, 0.155), (145.87924, 196.15216, 0.155), (145.87924, 195.87932, 0.155), (145.41983, 196.41898, 0.155), (145.41983, 196.85632, 0.155), (145.3135, 196.85632, 0.155), (145.3135, 196.41898, 0.155), (146.18018, 196.57747, 0.155), (146.18018, 196.69785, 0.155), (145.41983, 196.69785, 0.155), (145.41983, 196.57747, 0.155), (146.2865, 196.41898, 0.155), (146.2865, 196.85632, 0.155), (146.18018, 196.85632, 0.155), (146.18018, 196.41898, 0.155), (145.3135, 197.01883, 0.155), (145.3135, 197.15524, 0.155), (146.2865, 197.32578, 0.155), (146.2865, 197.2034, 0.155), (145.3135, 197.36389, 0.155), (145.3135, 197.5003, 0.155), (146.2865, 197.31573, 0.155), (146.2865, 197.19336, 0.155), (145.40378, 197.88148, 0.155), (145.40378, 198.36296, 0.155), (145.3135, 198.36296, 0.155), (145.3135, 197.88148, 0.155), (145.84514, 198.27269, 0.155), (145.84514, 198.36296, 0.155), (145.3135, 198.36296, 0.155), (145.3135, 198.27269, 0.155), (145.84514, 197.88148, 0.155), (145.84514, 198.36296, 0.155), (145.75487, 198.36296, 0.155), (145.75487, 197.88148, 0.155), (146.2865, 197.88148, 0.155), (146.2865, 197.97176, 0.155), (145.75487, 197.97176, 0.155), (145.75487, 197.88148, 0.155), (146.2865, 197.88148, 0.155), (146.2865, 198.36296, 0.155), (146.19621, 198.36296, 0.155), (146.19621, 197.88148, 0.155), (145.84514, 198.93472, 0.155), (145.84514, 199.025, 0.155), (145.3135, 199.025, 0.155), (145.3135, 198.93472, 0.155), (146.2865, 198.93472, 0.155), (146.2865, 199.025, 0.155), (145.75487, 199.025, 0.155), (145.75487, 198.93472, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 21"
+        }
+
+        def Mesh "AIV_22"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 200.175, 0.155), (146.2865, 203.425, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]
+            point3f[] points = [(146.2865, 200.175, 0.155), (146.2865, 200.31744, 0.155), (145.3135, 200.48596, 0.155), (145.3135, 200.36559, 0.155), (146.2865, 200.51605, 0.155), (146.2865, 200.65648, 0.155), (145.3135, 200.4659, 0.155), (145.3135, 200.34552, 0.155), (145.98557, 200.27933, 0.155), (145.98557, 200.55215, 0.155), (145.87924, 200.55215, 0.155), (145.87924, 200.27933, 0.155), (145.41983, 200.81898, 0.155), (145.41983, 201.25633, 0.155), (145.3135, 201.25633, 0.155), (145.3135, 200.81898, 0.155), (146.18018, 200.97746, 0.155), (146.18018, 201.09784, 0.155), (145.41983, 201.09784, 0.155), (145.41983, 200.97746, 0.155), (146.2865, 200.81898, 0.155), (146.2865, 201.25633, 0.155), (146.18018, 201.25633, 0.155), (146.18018, 200.81898, 0.155), (145.3135, 201.41882, 0.155), (145.3135, 201.55525, 0.155), (146.2865, 201.72577, 0.155), (146.2865, 201.6034, 0.155), (145.3135, 201.76389, 0.155), (145.3135, 201.90031, 0.155), (146.2865, 201.71574, 0.155), (146.2865, 201.59337, 0.155), (145.40378, 202.28148, 0.155), (145.40378, 202.76297, 0.155), (145.3135, 202.76297, 0.155), (145.3135, 202.28148, 0.155), (145.84514, 202.67268, 0.155), (145.84514, 202.76297, 0.155), (145.3135, 202.76297, 0.155), (145.3135, 202.67268, 0.155), (145.84514, 202.28148, 0.155), (145.84514, 202.76297, 0.155), (145.75487, 202.76297, 0.155), (145.75487, 202.28148, 0.155), (146.2865, 202.28148, 0.155), (146.2865, 202.37177, 0.155), (145.75487, 202.37177, 0.155), (145.75487, 202.28148, 0.155), (146.2865, 202.28148, 0.155), (146.2865, 202.76297, 0.155), (146.19621, 202.76297, 0.155), (146.19621, 202.28148, 0.155), (145.40378, 202.94351, 0.155), (145.40378, 203.425, 0.155), (145.3135, 203.425, 0.155), (145.3135, 202.94351, 0.155), (145.84514, 203.33472, 0.155), (145.84514, 203.425, 0.155), (145.3135, 203.425, 0.155), (145.3135, 203.33472, 0.155), (145.84514, 202.94351, 0.155), (145.84514, 203.425, 0.155), (145.75487, 203.425, 0.155), (145.75487, 202.94351, 0.155), (146.2865, 202.94351, 0.155), (146.2865, 203.0338, 0.155), (145.75487, 203.0338, 0.155), (145.75487, 202.94351, 0.155), (146.2865, 202.94351, 0.155), (146.2865, 203.425, 0.155), (146.19621, 203.425, 0.155), (146.19621, 202.94351, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 22"
+        }
+
+        def Mesh "AIV_23"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 204.575, 0.155), (146.2865, 207.825, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]
+            point3f[] points = [(146.2865, 204.575, 0.155), (146.2865, 204.71744, 0.155), (145.3135, 204.88596, 0.155), (145.3135, 204.76558, 0.155), (146.2865, 204.91605, 0.155), (146.2865, 205.05649, 0.155), (145.3135, 204.86589, 0.155), (145.3135, 204.74553, 0.155), (145.98557, 204.67932, 0.155), (145.98557, 204.95216, 0.155), (145.87924, 204.95216, 0.155), (145.87924, 204.67932, 0.155), (145.41983, 205.21898, 0.155), (145.41983, 205.65633, 0.155), (145.3135, 205.65633, 0.155), (145.3135, 205.21898, 0.155), (146.18018, 205.37747, 0.155), (146.18018, 205.49783, 0.155), (145.41983, 205.49783, 0.155), (145.41983, 205.37747, 0.155), (146.2865, 205.21898, 0.155), (146.2865, 205.65633, 0.155), (146.18018, 205.65633, 0.155), (146.18018, 205.21898, 0.155), (145.3135, 205.81883, 0.155), (145.3135, 205.95525, 0.155), (146.2865, 206.12578, 0.155), (146.2865, 206.00339, 0.155), (145.3135, 206.1639, 0.155), (145.3135, 206.30031, 0.155), (146.2865, 206.11574, 0.155), (146.2865, 205.99336, 0.155), (145.40378, 206.68149, 0.155), (145.40378, 207.16296, 0.155), (145.3135, 207.16296, 0.155), (145.3135, 206.68149, 0.155), (145.84514, 207.07268, 0.155), (145.84514, 207.16296, 0.155), (145.3135, 207.16296, 0.155), (145.3135, 207.07268, 0.155), (145.84514, 206.68149, 0.155), (145.84514, 207.16296, 0.155), (145.75487, 207.16296, 0.155), (145.75487, 206.68149, 0.155), (146.2865, 206.68149, 0.155), (146.2865, 206.77176, 0.155), (145.75487, 206.77176, 0.155), (145.75487, 206.68149, 0.155), (146.2865, 206.68149, 0.155), (146.2865, 207.16296, 0.155), (146.19621, 207.16296, 0.155), (146.19621, 206.68149, 0.155), (145.40378, 207.34352, 0.155), (145.40378, 207.825, 0.155), (145.3135, 207.825, 0.155), (145.3135, 207.34352, 0.155), (145.84514, 207.73473, 0.155), (145.84514, 207.825, 0.155), (145.3135, 207.825, 0.155), (145.3135, 207.73473, 0.155), (145.84514, 207.34352, 0.155), (145.84514, 207.825, 0.155), (145.75487, 207.825, 0.155), (145.75487, 207.34352, 0.155), (146.2865, 207.73473, 0.155), (146.2865, 207.825, 0.155), (145.75487, 207.825, 0.155), (145.75487, 207.73473, 0.155), (146.2865, 207.34352, 0.155), (146.2865, 207.825, 0.155), (146.19621, 207.825, 0.155), (146.19621, 207.34352, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 23"
+        }
+
+        def Mesh "AIV_24"
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(145.3135, 208.975, 0.155), (146.2865, 212.225, 0.155)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67]
+            point3f[] points = [(146.2865, 208.975, 0.155), (146.2865, 209.11743, 0.155), (145.3135, 209.28595, 0.155), (145.3135, 209.16559, 0.155), (146.2865, 209.31606, 0.155), (146.2865, 209.45648, 0.155), (145.3135, 209.2659, 0.155), (145.3135, 209.14552, 0.155), (145.98557, 209.07932, 0.155), (145.98557, 209.35216, 0.155), (145.87924, 209.35216, 0.155), (145.87924, 209.07932, 0.155), (145.41983, 209.61899, 0.155), (145.41983, 210.05632, 0.155), (145.3135, 210.05632, 0.155), (145.3135, 209.61899, 0.155), (146.18018, 209.77747, 0.155), (146.18018, 209.89784, 0.155), (145.41983, 209.89784, 0.155), (145.41983, 209.77747, 0.155), (146.2865, 209.61899, 0.155), (146.2865, 210.05632, 0.155), (146.18018, 210.05632, 0.155), (146.18018, 209.61899, 0.155), (145.3135, 210.21883, 0.155), (145.3135, 210.35524, 0.155), (146.2865, 210.52577, 0.155), (146.2865, 210.4034, 0.155), (145.3135, 210.56389, 0.155), (145.3135, 210.7003, 0.155), (146.2865, 210.51575, 0.155), (146.2865, 210.39337, 0.155), (145.40378, 211.08148, 0.155), (145.40378, 211.56296, 0.155), (145.3135, 211.56296, 0.155), (145.3135, 211.08148, 0.155), (145.84514, 211.47269, 0.155), (145.84514, 211.56296, 0.155), (145.3135, 211.56296, 0.155), (145.3135, 211.47269, 0.155), (145.84514, 211.08148, 0.155), (145.84514, 211.56296, 0.155), (145.75487, 211.56296, 0.155), (145.75487, 211.08148, 0.155), (146.2865, 211.08148, 0.155), (146.2865, 211.17175, 0.155), (145.75487, 211.17175, 0.155), (145.75487, 211.08148, 0.155), (146.2865, 211.08148, 0.155), (146.2865, 211.56296, 0.155), (146.19621, 211.56296, 0.155), (146.19621, 211.08148, 0.155), (145.84514, 211.74352, 0.155), (145.84514, 211.8338, 0.155), (145.3135, 211.8338, 0.155), (145.3135, 211.74352, 0.155), (145.84514, 211.74352, 0.155), (145.84514, 212.225, 0.155), (145.75487, 212.225, 0.155), (145.75487, 211.74352, 0.155), (145.84514, 212.13472, 0.155), (145.84514, 212.225, 0.155), (145.3135, 212.225, 0.155), (145.3135, 212.13472, 0.155), (146.2865, 212.13472, 0.155), (146.2865, 212.225, 0.155), (145.75487, 212.225, 0.155), (145.75487, 212.13472, 0.155)]
+            color3f[] primvars:displayColor = [(0.9, 0.91, 0.86)]
+            uniform token subdivisionScheme = "none"
+            custom string vehicle:number = "AIV 24"
+        }
+    }
+
     def "ParkedTruckNumbers"
     {
         def Xform "Truck01"
         {
-            custom string vehicle:number = "01"
+            custom string vehicle:number = "AIV 1"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 67.2, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 67.2, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.68, 1.066), (-0.24, -2.68, 1.066), (-0.24, -2.415, 1.066), (-0.285, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066)]
+                float3[] extent = [(-0.45, -2.8266861, 1.066), (0.45, -2.488314, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]
+                point3f[] points = [(0.45, -2.488314, 1.066), (0.40046513, -2.488314, 1.066), (0.34186047, -2.8266861, 1.066), (0.38372093, -2.8266861, 1.066), (0.33139536, -2.488314, 1.066), (0.28255814, -2.488314, 1.066), (0.3488372, -2.8266861, 1.066), (0.3906977, -2.8266861, 1.066), (0.41372094, -2.5929651, 1.066), (0.3188372, -2.5929651, 1.066), (0.3188372, -2.629942, 1.066), (0.41372094, -2.629942, 1.066), (0.22604652, -2.7897093, 1.066), (0.07395349, -2.7897093, 1.066), (0.07395349, -2.8266861, 1.066), (0.22604652, -2.8266861, 1.066), (0.17093024, -2.5252907, 1.066), (0.12906976, -2.5252907, 1.066), (0.12906976, -2.7897093, 1.066), (0.17093024, -2.7897093, 1.066), (0.22604652, -2.488314, 1.066), (0.07395349, -2.488314, 1.066), (0.07395349, -2.5252907, 1.066), (0.22604652, -2.5252907, 1.066), (0.017441861, -2.8266861, 1.066), (-0.03, -2.8266861, 1.066), (-0.089302324, -2.488314, 1.066), (-0.046744186, -2.488314, 1.066), (-0.102558136, -2.8266861, 1.066), (-0.15, -2.8266861, 1.066), (-0.085813954, -2.488314, 1.066), (-0.043255813, -2.488314, 1.066), (-0.41860464, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.8266861, 1.066), (-0.41860464, -2.8266861, 1.066), (-0.41860464, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.6731977, 1.066), (-0.41860464, -2.6731977, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 1"
             }
         }
 
         def Xform "Truck02"
         {
-            custom string vehicle:number = "02"
+            custom string vehicle:number = "AIV 2"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 72.60000000000001, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 71.60000000000001, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.68, 1.066), (-0.24, -2.68, 1.066), (-0.24, -2.415, 1.066), (-0.285, -2.415, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.9, 1.066), (0.09, -2.9, 1.066), (0.09, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.8266861, 1.066), (0.45, -2.488314, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+                point3f[] points = [(0.45, -2.488314, 1.066), (0.40046513, -2.488314, 1.066), (0.34186047, -2.8266861, 1.066), (0.38372093, -2.8266861, 1.066), (0.33139536, -2.488314, 1.066), (0.28255814, -2.488314, 1.066), (0.3488372, -2.8266861, 1.066), (0.3906977, -2.8266861, 1.066), (0.41372094, -2.5929651, 1.066), (0.3188372, -2.5929651, 1.066), (0.3188372, -2.629942, 1.066), (0.41372094, -2.629942, 1.066), (0.22604652, -2.7897093, 1.066), (0.07395349, -2.7897093, 1.066), (0.07395349, -2.8266861, 1.066), (0.22604652, -2.8266861, 1.066), (0.17093024, -2.5252907, 1.066), (0.12906976, -2.5252907, 1.066), (0.12906976, -2.7897093, 1.066), (0.17093024, -2.7897093, 1.066), (0.22604652, -2.488314, 1.066), (0.07395349, -2.488314, 1.066), (0.07395349, -2.5252907, 1.066), (0.22604652, -2.5252907, 1.066), (0.017441861, -2.8266861, 1.066), (-0.03, -2.8266861, 1.066), (-0.089302324, -2.488314, 1.066), (-0.046744186, -2.488314, 1.066), (-0.102558136, -2.8266861, 1.066), (-0.15, -2.8266861, 1.066), (-0.085813954, -2.488314, 1.066), (-0.043255813, -2.488314, 1.066), (-0.28255814, -2.7952907, 1.066), (-0.45, -2.7952907, 1.066), (-0.45, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.41860464, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.8266861, 1.066), (-0.41860464, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066), (-0.28255814, -2.488314, 1.066), (-0.3139535, -2.488314, 1.066), (-0.3139535, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066), (-0.28255814, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.5197093, 1.066), (-0.28255814, -2.5197093, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 2"
             }
         }
 
         def Xform "Truck03"
         {
-            custom string vehicle:number = "03"
+            custom string vehicle:number = "AIV 3"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 78, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 76, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.68, 1.066), (-0.24, -2.68, 1.066), (-0.24, -2.415, 1.066), (-0.285, -2.415, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.8266861, 1.066), (0.45, -2.488314, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+                point3f[] points = [(0.45, -2.488314, 1.066), (0.40046513, -2.488314, 1.066), (0.34186047, -2.8266861, 1.066), (0.38372093, -2.8266861, 1.066), (0.33139536, -2.488314, 1.066), (0.28255814, -2.488314, 1.066), (0.3488372, -2.8266861, 1.066), (0.3906977, -2.8266861, 1.066), (0.41372094, -2.5929651, 1.066), (0.3188372, -2.5929651, 1.066), (0.3188372, -2.629942, 1.066), (0.41372094, -2.629942, 1.066), (0.22604652, -2.7897093, 1.066), (0.07395349, -2.7897093, 1.066), (0.07395349, -2.8266861, 1.066), (0.22604652, -2.8266861, 1.066), (0.17093024, -2.5252907, 1.066), (0.12906976, -2.5252907, 1.066), (0.12906976, -2.7897093, 1.066), (0.17093024, -2.7897093, 1.066), (0.22604652, -2.488314, 1.066), (0.07395349, -2.488314, 1.066), (0.07395349, -2.5252907, 1.066), (0.22604652, -2.5252907, 1.066), (0.017441861, -2.8266861, 1.066), (-0.03, -2.8266861, 1.066), (-0.089302324, -2.488314, 1.066), (-0.046744186, -2.488314, 1.066), (-0.102558136, -2.8266861, 1.066), (-0.15, -2.8266861, 1.066), (-0.085813954, -2.488314, 1.066), (-0.043255813, -2.488314, 1.066), (-0.28255814, -2.7952907, 1.066), (-0.45, -2.7952907, 1.066), (-0.45, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.41860464, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.8266861, 1.066), (-0.41860464, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066), (-0.41860464, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.6731977, 1.066), (-0.41860464, -2.6731977, 1.066), (-0.28255814, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.5197093, 1.066), (-0.28255814, -2.5197093, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 3"
             }
         }
 
         def Xform "Truck04"
         {
-            custom string vehicle:number = "04"
+            custom string vehicle:number = "AIV 4"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 83.4, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 80.4, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.68, 1.066), (-0.24, -2.68, 1.066), (-0.24, -2.415, 1.066), (-0.285, -2.415, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066)]
+                float3[] extent = [(-0.45, -2.8266861, 1.066), (0.45, -2.488314, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
+                point3f[] points = [(0.45, -2.488314, 1.066), (0.40046513, -2.488314, 1.066), (0.34186047, -2.8266861, 1.066), (0.38372093, -2.8266861, 1.066), (0.33139536, -2.488314, 1.066), (0.28255814, -2.488314, 1.066), (0.3488372, -2.8266861, 1.066), (0.3906977, -2.8266861, 1.066), (0.41372094, -2.5929651, 1.066), (0.3188372, -2.5929651, 1.066), (0.3188372, -2.629942, 1.066), (0.41372094, -2.629942, 1.066), (0.22604652, -2.7897093, 1.066), (0.07395349, -2.7897093, 1.066), (0.07395349, -2.8266861, 1.066), (0.22604652, -2.8266861, 1.066), (0.17093024, -2.5252907, 1.066), (0.12906976, -2.5252907, 1.066), (0.12906976, -2.7897093, 1.066), (0.17093024, -2.7897093, 1.066), (0.22604652, -2.488314, 1.066), (0.07395349, -2.488314, 1.066), (0.07395349, -2.5252907, 1.066), (0.22604652, -2.5252907, 1.066), (0.017441861, -2.8266861, 1.066), (-0.03, -2.8266861, 1.066), (-0.089302324, -2.488314, 1.066), (-0.046744186, -2.488314, 1.066), (-0.102558136, -2.8266861, 1.066), (-0.15, -2.8266861, 1.066), (-0.085813954, -2.488314, 1.066), (-0.043255813, -2.488314, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.3139535, -2.6418023, 1.066), (-0.3139535, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066), (-0.41860464, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.8266861, 1.066), (-0.41860464, -2.8266861, 1.066), (-0.41860464, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.6731977, 1.066), (-0.41860464, -2.6731977, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 4"
             }
         }
 
         def Xform "Truck05"
         {
-            custom string vehicle:number = "05"
+            custom string vehicle:number = "AIV 5"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 88.8, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 84.80000000000001, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.68, 1.066), (-0.24, -2.68, 1.066), (-0.24, -2.415, 1.066), (-0.285, -2.415, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.8266861, 1.066), (0.45, -2.488314, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+                point3f[] points = [(0.45, -2.488314, 1.066), (0.40046513, -2.488314, 1.066), (0.34186047, -2.8266861, 1.066), (0.38372093, -2.8266861, 1.066), (0.33139536, -2.488314, 1.066), (0.28255814, -2.488314, 1.066), (0.3488372, -2.8266861, 1.066), (0.3906977, -2.8266861, 1.066), (0.41372094, -2.5929651, 1.066), (0.3188372, -2.5929651, 1.066), (0.3188372, -2.629942, 1.066), (0.41372094, -2.629942, 1.066), (0.22604652, -2.7897093, 1.066), (0.07395349, -2.7897093, 1.066), (0.07395349, -2.8266861, 1.066), (0.22604652, -2.8266861, 1.066), (0.17093024, -2.5252907, 1.066), (0.12906976, -2.5252907, 1.066), (0.12906976, -2.7897093, 1.066), (0.17093024, -2.7897093, 1.066), (0.22604652, -2.488314, 1.066), (0.07395349, -2.488314, 1.066), (0.07395349, -2.5252907, 1.066), (0.22604652, -2.5252907, 1.066), (0.017441861, -2.8266861, 1.066), (-0.03, -2.8266861, 1.066), (-0.089302324, -2.488314, 1.066), (-0.046744186, -2.488314, 1.066), (-0.102558136, -2.8266861, 1.066), (-0.15, -2.8266861, 1.066), (-0.085813954, -2.488314, 1.066), (-0.043255813, -2.488314, 1.066), (-0.28255814, -2.7952907, 1.066), (-0.45, -2.7952907, 1.066), (-0.45, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.3139535, -2.6418023, 1.066), (-0.3139535, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066), (-0.41860464, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.6731977, 1.066), (-0.41860464, -2.6731977, 1.066), (-0.28255814, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.5197093, 1.066), (-0.28255814, -2.5197093, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 5"
             }
         }
 
         def Xform "Truck06"
         {
-            custom string vehicle:number = "06"
+            custom string vehicle:number = "AIV 6"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 94.2, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 89.2, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.68, 1.066), (-0.24, -2.68, 1.066), (-0.24, -2.415, 1.066), (-0.285, -2.415, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.9, 1.066), (0.09, -2.9, 1.066), (0.09, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.8266861, 1.066), (0.45, -2.488314, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55]
+                point3f[] points = [(0.45, -2.488314, 1.066), (0.40046513, -2.488314, 1.066), (0.34186047, -2.8266861, 1.066), (0.38372093, -2.8266861, 1.066), (0.33139536, -2.488314, 1.066), (0.28255814, -2.488314, 1.066), (0.3488372, -2.8266861, 1.066), (0.3906977, -2.8266861, 1.066), (0.41372094, -2.5929651, 1.066), (0.3188372, -2.5929651, 1.066), (0.3188372, -2.629942, 1.066), (0.41372094, -2.629942, 1.066), (0.22604652, -2.7897093, 1.066), (0.07395349, -2.7897093, 1.066), (0.07395349, -2.8266861, 1.066), (0.22604652, -2.8266861, 1.066), (0.17093024, -2.5252907, 1.066), (0.12906976, -2.5252907, 1.066), (0.12906976, -2.7897093, 1.066), (0.17093024, -2.7897093, 1.066), (0.22604652, -2.488314, 1.066), (0.07395349, -2.488314, 1.066), (0.07395349, -2.5252907, 1.066), (0.22604652, -2.5252907, 1.066), (0.017441861, -2.8266861, 1.066), (-0.03, -2.8266861, 1.066), (-0.089302324, -2.488314, 1.066), (-0.046744186, -2.488314, 1.066), (-0.102558136, -2.8266861, 1.066), (-0.15, -2.8266861, 1.066), (-0.085813954, -2.488314, 1.066), (-0.043255813, -2.488314, 1.066), (-0.28255814, -2.7952907, 1.066), (-0.45, -2.7952907, 1.066), (-0.45, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.3139535, -2.6418023, 1.066), (-0.3139535, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066), (-0.28255814, -2.488314, 1.066), (-0.3139535, -2.488314, 1.066), (-0.3139535, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066), (-0.41860464, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.6731977, 1.066), (-0.41860464, -2.6731977, 1.066), (-0.28255814, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.5197093, 1.066), (-0.28255814, -2.5197093, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 6"
             }
         }
 
         def Xform "Truck07"
         {
-            custom string vehicle:number = "07"
+            custom string vehicle:number = "AIV 7"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 99.60000000000001, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 93.60000000000001, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.68, 1.066), (-0.24, -2.68, 1.066), (-0.24, -2.415, 1.066), (-0.285, -2.415, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066)]
+                float3[] extent = [(-0.45, -2.8266861, 1.066), (0.45, -2.488314, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]
+                point3f[] points = [(0.45, -2.488314, 1.066), (0.40046513, -2.488314, 1.066), (0.34186047, -2.8266861, 1.066), (0.38372093, -2.8266861, 1.066), (0.33139536, -2.488314, 1.066), (0.28255814, -2.488314, 1.066), (0.3488372, -2.8266861, 1.066), (0.3906977, -2.8266861, 1.066), (0.41372094, -2.5929651, 1.066), (0.3188372, -2.5929651, 1.066), (0.3188372, -2.629942, 1.066), (0.41372094, -2.629942, 1.066), (0.22604652, -2.7897093, 1.066), (0.07395349, -2.7897093, 1.066), (0.07395349, -2.8266861, 1.066), (0.22604652, -2.8266861, 1.066), (0.17093024, -2.5252907, 1.066), (0.12906976, -2.5252907, 1.066), (0.12906976, -2.7897093, 1.066), (0.17093024, -2.7897093, 1.066), (0.22604652, -2.488314, 1.066), (0.07395349, -2.488314, 1.066), (0.07395349, -2.5252907, 1.066), (0.22604652, -2.5252907, 1.066), (0.017441861, -2.8266861, 1.066), (-0.03, -2.8266861, 1.066), (-0.089302324, -2.488314, 1.066), (-0.046744186, -2.488314, 1.066), (-0.102558136, -2.8266861, 1.066), (-0.15, -2.8266861, 1.066), (-0.085813954, -2.488314, 1.066), (-0.043255813, -2.488314, 1.066), (-0.28255814, -2.7952907, 1.066), (-0.45, -2.7952907, 1.066), (-0.45, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.41860464, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.8266861, 1.066), (-0.41860464, -2.8266861, 1.066), (-0.41860464, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.6731977, 1.066), (-0.41860464, -2.6731977, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 7"
             }
         }
 
         def Xform "Truck08"
         {
-            custom string vehicle:number = "08"
+            custom string vehicle:number = "AIV 8"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 105.00000000000001, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 98, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.68, 1.066), (-0.24, -2.68, 1.066), (-0.24, -2.415, 1.066), (-0.285, -2.415, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066), (0.045, -2.9, 1.066), (0.09, -2.9, 1.066), (0.09, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066)]
+                float3[] extent = [(-0.45, -2.8266861, 1.066), (0.45, -2.488314, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+                point3f[] points = [(0.45, -2.488314, 1.066), (0.40046513, -2.488314, 1.066), (0.34186047, -2.8266861, 1.066), (0.38372093, -2.8266861, 1.066), (0.33139536, -2.488314, 1.066), (0.28255814, -2.488314, 1.066), (0.3488372, -2.8266861, 1.066), (0.3906977, -2.8266861, 1.066), (0.41372094, -2.5929651, 1.066), (0.3188372, -2.5929651, 1.066), (0.3188372, -2.629942, 1.066), (0.41372094, -2.629942, 1.066), (0.22604652, -2.7897093, 1.066), (0.07395349, -2.7897093, 1.066), (0.07395349, -2.8266861, 1.066), (0.22604652, -2.8266861, 1.066), (0.17093024, -2.5252907, 1.066), (0.12906976, -2.5252907, 1.066), (0.12906976, -2.7897093, 1.066), (0.17093024, -2.7897093, 1.066), (0.22604652, -2.488314, 1.066), (0.07395349, -2.488314, 1.066), (0.07395349, -2.5252907, 1.066), (0.22604652, -2.5252907, 1.066), (0.017441861, -2.8266861, 1.066), (-0.03, -2.8266861, 1.066), (-0.089302324, -2.488314, 1.066), (-0.046744186, -2.488314, 1.066), (-0.102558136, -2.8266861, 1.066), (-0.15, -2.8266861, 1.066), (-0.085813954, -2.488314, 1.066), (-0.043255813, -2.488314, 1.066), (-0.28255814, -2.7952907, 1.066), (-0.45, -2.7952907, 1.066), (-0.45, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.41860464, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.8266861, 1.066), (-0.41860464, -2.8266861, 1.066), (-0.41860464, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.6731977, 1.066), (-0.41860464, -2.6731977, 1.066), (-0.28255814, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.5197093, 1.066), (-0.28255814, -2.5197093, 1.066), (-0.28255814, -2.488314, 1.066), (-0.3139535, -2.488314, 1.066), (-0.3139535, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.3139535, -2.6418023, 1.066), (-0.3139535, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 8"
             }
         }
 
         def Xform "Truck09"
         {
-            custom string vehicle:number = "09"
+            custom string vehicle:number = "AIV 9"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 110.4, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 102.4, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.68, 1.066), (-0.24, -2.68, 1.066), (-0.24, -2.415, 1.066), (-0.285, -2.415, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.8266861, 1.066), (0.45, -2.488314, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55]
+                point3f[] points = [(0.45, -2.488314, 1.066), (0.40046513, -2.488314, 1.066), (0.34186047, -2.8266861, 1.066), (0.38372093, -2.8266861, 1.066), (0.33139536, -2.488314, 1.066), (0.28255814, -2.488314, 1.066), (0.3488372, -2.8266861, 1.066), (0.3906977, -2.8266861, 1.066), (0.41372094, -2.5929651, 1.066), (0.3188372, -2.5929651, 1.066), (0.3188372, -2.629942, 1.066), (0.41372094, -2.629942, 1.066), (0.22604652, -2.7897093, 1.066), (0.07395349, -2.7897093, 1.066), (0.07395349, -2.8266861, 1.066), (0.22604652, -2.8266861, 1.066), (0.17093024, -2.5252907, 1.066), (0.12906976, -2.5252907, 1.066), (0.12906976, -2.7897093, 1.066), (0.17093024, -2.7897093, 1.066), (0.22604652, -2.488314, 1.066), (0.07395349, -2.488314, 1.066), (0.07395349, -2.5252907, 1.066), (0.22604652, -2.5252907, 1.066), (0.017441861, -2.8266861, 1.066), (-0.03, -2.8266861, 1.066), (-0.089302324, -2.488314, 1.066), (-0.046744186, -2.488314, 1.066), (-0.102558136, -2.8266861, 1.066), (-0.15, -2.8266861, 1.066), (-0.085813954, -2.488314, 1.066), (-0.043255813, -2.488314, 1.066), (-0.28255814, -2.7952907, 1.066), (-0.45, -2.7952907, 1.066), (-0.45, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.41860464, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.8266861, 1.066), (-0.41860464, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.3139535, -2.6418023, 1.066), (-0.3139535, -2.8266861, 1.066), (-0.28255814, -2.8266861, 1.066), (-0.28255814, -2.6418023, 1.066), (-0.45, -2.6418023, 1.066), (-0.45, -2.6731977, 1.066), (-0.28255814, -2.6731977, 1.066), (-0.41860464, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.6731977, 1.066), (-0.41860464, -2.6731977, 1.066), (-0.28255814, -2.488314, 1.066), (-0.45, -2.488314, 1.066), (-0.45, -2.5197093, 1.066), (-0.28255814, -2.5197093, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 9"
             }
         }
 
         def Xform "Truck10"
         {
-            custom string vehicle:number = "10"
+            custom string vehicle:number = "AIV 10"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 115.8, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 106.80000000000001, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066), (0.045, -2.9, 1.066), (0.09, -2.9, 1.066), (0.09, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.34166667, -2.5227778, 1.066), (-0.34166667, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.31666666, -2.645, 1.066), (-0.34166667, -2.645, 1.066), (-0.34166667, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 10"
+            }
+        }
+
+        def Xform "Truck21"
+        {
+            custom string vehicle:number = "AIV 11"
+            float xformOp:rotateZ = -90
+            float3 xformOp:scale = (1, 1.22, 1)
+            double3 xformOp:translate = (138.63897480555772, 111.2, -0.05500000059604866)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+
+            def Mesh "Digits"
+            {
+                uniform bool doubleSided = 1
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066)]
+                color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
+                uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 11"
+            }
+        }
+
+        def Xform "Truck22"
+        {
+            custom string vehicle:number = "AIV 12"
+            float xformOp:rotateZ = -90
+            float3 xformOp:scale = (1, 1.22, 1)
+            double3 xformOp:translate = (138.63897480555772, 115.60000000000001, -0.05500000059604866)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+
+            def Mesh "Digits"
+            {
+                uniform bool doubleSided = 1
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.34166667, -2.5227778, 1.066), (-0.34166667, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066)]
+                color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
+                uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 12"
             }
         }
 
         def Xform "Truck11"
         {
-            custom string vehicle:number = "11"
+            custom string vehicle:number = "AIV 13"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 162.2, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 162.2, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 13"
             }
         }
 
         def Xform "Truck12"
         {
-            custom string vehicle:number = "12"
+            custom string vehicle:number = "AIV 14"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 167.6, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 166.6, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.9, 1.066), (0.09, -2.9, 1.066), (0.09, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.31666666, -2.645, 1.066), (-0.34166667, -2.645, 1.066), (-0.34166667, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 14"
             }
         }
 
         def Xform "Truck13"
         {
-            custom string vehicle:number = "13"
+            custom string vehicle:number = "AIV 15"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 173, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 171, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.34166667, -2.645, 1.066), (-0.34166667, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 15"
             }
         }
 
         def Xform "Truck14"
         {
-            custom string vehicle:number = "14"
+            custom string vehicle:number = "AIV 16"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 178.39999999999998, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 175.39999999999998, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.34166667, -2.645, 1.066), (-0.34166667, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.34166667, -2.5227778, 1.066), (-0.34166667, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 16"
             }
         }
 
         def Xform "Truck15"
         {
-            custom string vehicle:number = "15"
+            custom string vehicle:number = "AIV 17"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 183.79999999999998, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 179.79999999999998, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 17"
             }
         }
 
         def Xform "Truck16"
         {
-            custom string vehicle:number = "16"
+            custom string vehicle:number = "AIV 18"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 189.2, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 184.2, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.9, 1.066), (0.09, -2.9, 1.066), (0.09, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.34166667, -2.5227778, 1.066), (-0.34166667, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.31666666, -2.645, 1.066), (-0.34166667, -2.645, 1.066), (-0.34166667, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 18"
             }
         }
 
         def Xform "Truck17"
         {
-            custom string vehicle:number = "17"
+            custom string vehicle:number = "AIV 19"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 194.6, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 188.6, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.24166666, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.67, 1.066), (-0.24166666, -2.67, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.34166667, -2.645, 1.066), (-0.34166667, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 19"
             }
         }
 
         def Xform "Truck18"
         {
-            custom string vehicle:number = "18"
+            custom string vehicle:number = "AIV 20"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 200, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 193, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066), (0.045, -2.9, 1.066), (0.09, -2.9, 1.066), (0.09, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.13333334, -2.7672222, 1.066), (-0.26666668, -2.7672222, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.13333334, -2.7922223, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.13333334, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.15833333, -2.5227778, 1.066), (-0.15833333, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.547778, 1.066), (-0.13333334, -2.547778, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.34166667, -2.5227778, 1.066), (-0.34166667, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.31666666, -2.645, 1.066), (-0.34166667, -2.645, 1.066), (-0.34166667, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 20"
             }
         }
 
         def Xform "Truck19"
         {
-            custom string vehicle:number = "19"
+            custom string vehicle:number = "AIV 21"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 205.39999999999998, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 197.39999999999998, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
-                point3f[] points = [(-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.09, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.635, 1.066), (-0.09, -2.635, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066), (0.045, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.635, 1.066), (0.045, -2.635, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.13333334, -2.7672222, 1.066), (-0.26666668, -2.7672222, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.13333334, -2.7922223, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.13333334, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.15833333, -2.5227778, 1.066), (-0.15833333, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.547778, 1.066), (-0.13333334, -2.547778, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 21"
             }
         }
 
         def Xform "Truck20"
         {
-            custom string vehicle:number = "20"
+            custom string vehicle:number = "AIV 22"
             float xformOp:rotateZ = -90
             float3 xformOp:scale = (1, 1.22, 1)
-            double3 xformOp:translate = (138.63897479057312, 210.79999999999998, -0.05500000059604866)
+            double3 xformOp:translate = (138.63897480555772, 201.79999999999998, -0.05500000059604866)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
 
             def Mesh "Digits"
             {
                 uniform bool doubleSided = 1
-                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
-                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]
-                point3f[] points = [(-0.285, -2.46, 1.066), (-0.045, -2.46, 1.066), (-0.045, -2.415, 1.066), (-0.285, -2.415, 1.066), (-0.09, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.415, 1.066), (-0.09, -2.415, 1.066), (-0.285, -2.68, 1.066), (-0.045, -2.68, 1.066), (-0.045, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.24, -2.9, 1.066), (-0.24, -2.635, 1.066), (-0.285, -2.635, 1.066), (-0.285, -2.9, 1.066), (-0.045, -2.9, 1.066), (-0.045, -2.855, 1.066), (-0.285, -2.855, 1.066), (0.045, -2.46, 1.066), (0.285, -2.46, 1.066), (0.285, -2.415, 1.066), (0.045, -2.415, 1.066), (0.24, -2.68, 1.066), (0.285, -2.68, 1.066), (0.285, -2.415, 1.066), (0.24, -2.415, 1.066), (0.24, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.635, 1.066), (0.24, -2.635, 1.066), (0.045, -2.9, 1.066), (0.285, -2.9, 1.066), (0.285, -2.855, 1.066), (0.045, -2.855, 1.066), (0.045, -2.9, 1.066), (0.09, -2.9, 1.066), (0.09, -2.635, 1.066), (0.045, -2.635, 1.066), (0.045, -2.68, 1.066), (0.09, -2.68, 1.066), (0.09, -2.415, 1.066), (0.045, -2.415, 1.066)]
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.13333334, -2.7672222, 1.066), (-0.26666668, -2.7672222, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.13333334, -2.7922223, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.13333334, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.15833333, -2.5227778, 1.066), (-0.15833333, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.547778, 1.066), (-0.13333334, -2.547778, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.34166667, -2.5227778, 1.066), (-0.34166667, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066)]
                 color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
                 uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 22"
+            }
+        }
+
+        def Xform "Truck23"
+        {
+            custom string vehicle:number = "AIV 23"
+            float xformOp:rotateZ = -90
+            float3 xformOp:scale = (1, 1.22, 1)
+            double3 xformOp:translate = (138.63897480555772, 206.2, -0.05500000059604866)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+
+            def Mesh "Digits"
+            {
+                uniform bool doubleSided = 1
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.13333334, -2.7672222, 1.066), (-0.26666668, -2.7672222, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.13333334, -2.7922223, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.13333334, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.15833333, -2.5227778, 1.066), (-0.15833333, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.547778, 1.066), (-0.13333334, -2.547778, 1.066), (-0.31666666, -2.7672222, 1.066), (-0.45, -2.7672222, 1.066), (-0.45, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066), (-0.31666666, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.547778, 1.066), (-0.31666666, -2.547778, 1.066)]
+                color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
+                uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 23"
+            }
+        }
+
+        def Xform "Truck24"
+        {
+            custom string vehicle:number = "AIV 24"
+            float xformOp:rotateZ = -90
+            float3 xformOp:scale = (1, 1.22, 1)
+            double3 xformOp:translate = (138.63897480555772, 210.6, -0.05500000059604866)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+
+            def Mesh "Digits"
+            {
+                uniform bool doubleSided = 1
+                float3[] extent = [(-0.45, -2.7922223, 1.066), (0.45, -2.5227778, 1.066)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67]
+                point3f[] points = [(0.45, -2.5227778, 1.066), (0.41055554, -2.5227778, 1.066), (0.3638889, -2.7922223, 1.066), (0.39722222, -2.7922223, 1.066), (0.35555556, -2.5227778, 1.066), (0.31666666, -2.5227778, 1.066), (0.36944443, -2.7922223, 1.066), (0.4027778, -2.7922223, 1.066), (0.4211111, -2.606111, 1.066), (0.34555554, -2.606111, 1.066), (0.34555554, -2.6355555, 1.066), (0.4211111, -2.6355555, 1.066), (0.27166668, -2.7627778, 1.066), (0.15055555, -2.7627778, 1.066), (0.15055555, -2.7922223, 1.066), (0.27166668, -2.7922223, 1.066), (0.22777778, -2.5522223, 1.066), (0.19444445, -2.5522223, 1.066), (0.19444445, -2.7627778, 1.066), (0.22777778, -2.7627778, 1.066), (0.27166668, -2.5227778, 1.066), (0.15055555, -2.5227778, 1.066), (0.15055555, -2.5522223, 1.066), (0.27166668, -2.5522223, 1.066), (0.10555556, -2.7922223, 1.066), (0.067777775, -2.7922223, 1.066), (0.020555556, -2.5227778, 1.066), (0.054444443, -2.5227778, 1.066), (0.01, -2.7922223, 1.066), (-0.027777778, -2.7922223, 1.066), (0.023333333, -2.5227778, 1.066), (0.05722222, -2.5227778, 1.066), (-0.13333334, -2.7672222, 1.066), (-0.26666668, -2.7672222, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.13333334, -2.7922223, 1.066), (-0.24166666, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.7922223, 1.066), (-0.24166666, -2.7922223, 1.066), (-0.13333334, -2.645, 1.066), (-0.26666668, -2.645, 1.066), (-0.26666668, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.15833333, -2.5227778, 1.066), (-0.15833333, -2.67, 1.066), (-0.13333334, -2.67, 1.066), (-0.13333334, -2.5227778, 1.066), (-0.26666668, -2.5227778, 1.066), (-0.26666668, -2.547778, 1.066), (-0.13333334, -2.547778, 1.066), (-0.31666666, -2.645, 1.066), (-0.34166667, -2.645, 1.066), (-0.34166667, -2.7922223, 1.066), (-0.31666666, -2.7922223, 1.066), (-0.31666666, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.67, 1.066), (-0.31666666, -2.67, 1.066), (-0.425, -2.645, 1.066), (-0.45, -2.645, 1.066), (-0.45, -2.7922223, 1.066), (-0.425, -2.7922223, 1.066), (-0.425, -2.5227778, 1.066), (-0.45, -2.5227778, 1.066), (-0.45, -2.67, 1.066), (-0.425, -2.67, 1.066)]
+                color3f[] primvars:displayColor = [(0.012, 0.018, 0.025)]
+                uniform token subdivisionScheme = "none"
+                custom string vehicle:number = "AIV 24"
             }
         }
     }

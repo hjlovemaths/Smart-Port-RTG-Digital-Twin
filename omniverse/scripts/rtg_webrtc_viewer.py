@@ -15,10 +15,11 @@ VIEWER_HEAD = """
 <!-- smartport-video-only-viewer-v1 -->
 <script>
   if (location.pathname === '/rtg-driver') document.documentElement.classList.add('smartport-rtg-driver');
+  if (location.pathname === '/rtg06-driver') document.documentElement.classList.add('smartport-rtg-driver','smartport-rtg06-driver');
   if (location.pathname === '/sts-driver') document.documentElement.classList.add('smartport-sts-driver');
   if (location.pathname === '/iecs') document.documentElement.classList.add('smartport-iecs');
   if (location.pathname === '/sim') document.documentElement.classList.add('smartport-sim');
-  if (['/driver','/rtg-driver','/sts-driver'].includes(location.pathname)) {
+  if (['/driver','/rtg-driver','/rtg06-driver','/sts-driver'].includes(location.pathname)) {
     document.documentElement.classList.add('smartport-driver','smartport-video-only');
   }
   if (new URLSearchParams(location.search).get('controls') !== '1') {
@@ -84,7 +85,7 @@ VIEWER_HEAD = """
   }
 </script>
 <link rel="stylesheet" href="/static/smartport-agent.css?v=30">
-<script type="module" src="/static/smartport-session.js?v=5"></script>
+<script type="module" src="/static/smartport-session.js?v=7"></script>
 <link rel="stylesheet" href="/static/smartport-iecs.css?v=8">
 <script type="module" src="/static/smartport-iecs.js?v=11"></script>
 <link rel="stylesheet" href="/static/smartport-sim.css?v=4">
@@ -93,7 +94,7 @@ VIEWER_HEAD = """
 <script type="module" src="/static/smartport-navigation.js?v=17"></script>
 <script type="module" src="/static/smartport-cinema.js?v=2"></script>
 <script type="module" src="/static/smartport-driver.js?v=7"></script>
-<script type="module" src="/static/smartport-rtg-driver.js?v=7"></script>
+<script type="module" src="/static/smartport-rtg-driver.js?v=8"></script>
 <script type="module" src="/static/smartport-sts-driver.js?v=4"></script>
 """
 

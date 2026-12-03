@@ -1,69 +1,125 @@
 """Account login and role enforcement for the HTTP WebRTC viewer service."""
-import hashlib,hmac,html,json,secrets,socket,time,threading
+import hashlib,hmac,html,secrets,socket,sqlite3,time,threading
 from pathlib import Path
-from urllib.parse import parse_qs,urlsplit
+from urllib.parse import parse_qs,urlencode,urlsplit
 from starlette.requests import Request
 from starlette.responses import HTMLResponse,JSONResponse,RedirectResponse
 from spectator_stream import DRIVER_SIGNAL_PORTS, ROLE_SIGNAL_PORTS, SPECTATOR_SIGNAL_PORTS, spectator_stream_profile
+from webrtc_account_catalog import ACCOUNT_PROFILES
+from webrtc_account_page import account_management_page
+from webrtc_account_store import AccountStore
 
-STORE=Path(__file__).resolve().parents[2]/'.cache/webrtc-auth/accounts.json'
+STORE=Path(__file__).resolve().parents[2]/'.cache/webrtc-auth/accounts.sqlite3'
 COOKIE='smartport_session'
 TTL=8*3600
 HOME={'admin':'/','viewer':'/?spectator=1','driver':'/driver','rtg_driver':'/rtg-driver',
-      'sts_driver':'/sts-driver','iecs':'/iecs?spectator=1','sim':'/sim?spectator=1'}
+      'rtg06_driver':'/rtg06-driver','sts_driver':'/sts-driver','iecs':'/iecs?spectator=1','sim':'/sim?spectator=1'}
 ACCOUNT_ROLES={'/auth/driver-account':'driver','/auth/rtg-driver-account':'rtg_driver',
-               '/auth/sts-driver-account':'sts_driver','/auth/iecs-account':'iecs','/auth/sim-account':'sim'}
+               '/auth/rtg06-driver-account':'rtg06_driver','/auth/sts-driver-account':'sts_driver',
+               '/auth/iecs-account':'iecs','/auth/sim-account':'sim'}
+DRIVER_API_ROLES={'/api/truck-driver/':'driver','/api/rtg-driver/':'rtg_driver',
+                  '/api/rtg06-driver/':'rtg06_driver','/api/sts-driver/':'sts_driver'}
+DRIVER_HOME_PATHS={HOME[role] for role in DRIVER_SIGNAL_PORTS}
 
 def password_hash(password,salt):
     return hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),310000).hex()
 
+
+def new_credentials(password):
+    if not 10 <= len(password) <= 128:
+        raise ValueError('密码长度须为10–128位')
+    salt = secrets.token_hex(16)
+    return {'salt': salt, 'hash': password_hash(password, salt)}
+
+
 class Accounts:
     def __init__(self,path=STORE,available_ports=None):
         self.path=Path(path);self.sessions={};self.attempts={};self.lock=threading.Lock();self.available_ports=available_ports
+        self.open_store()
+
+    def open_store(self):
+        legacy = self.path.with_suffix('.json')
+        if self.path.suffix.lower() == '.json':
+            self.path = self.path.with_suffix('.sqlite3')
+        self.store = AccountStore(self.path, legacy)
+        self._configured = False
+
+    def configured(self):
+        if not self._configured:
+            self._configured = self.store.configured()
+        return self._configured
+
     def read(self):
-        return json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else None
+        return self.store.read()
+
+    def list_accounts(self):
+        return [dict(username=name, role=record['role'], device_id=record['device_id'], enabled=record['enabled'])
+                for name, record in (self.read() or {}).items()]
+
     def initialize(self,admin,admin_password,viewer,viewer_password):
+        if admin == viewer:
+            raise ValueError('管理员与观众账号不能相同')
         with self.lock:
-            if self.path.exists():raise ValueError('账号已初始化')
-            if admin==viewer:raise ValueError('管理员与观众账号不能相同')
-            records={}
-            for name,password,role in ((admin,admin_password,'admin'),(viewer,viewer_password,'viewer')):
-                if not 1<=len(name)<=64 or not name.isascii() or not all(c.isalnum() or c in '_-.' for c in name):raise ValueError('账号限1–64位英文字母、数字、下划线、点或短横线')
-                if not 10<=len(password)<=128:raise ValueError('密码长度须为10–128位')
-                salt=secrets.token_hex(16)
-                records[name]={'role':role,'salt':salt,'hash':password_hash(password,salt)}
-            self.path.parent.mkdir(parents=True,exist_ok=True)
-            with self.path.open('x',encoding='utf-8') as f:json.dump(records,f)
+            if self.configured():
+                raise ValueError('账号已初始化')
+            self.store.initialize({
+                admin: dict(role='admin', **new_credentials(admin_password)),
+                viewer: dict(role='viewer', **new_credentials(viewer_password)),
+            })
+            self._configured = True
+
     def login(self,username,password,ip):
-        now=time.monotonic()
-        attempts=[t for t in self.attempts.get(ip,[]) if now-t<60]
-        if len(attempts)>=8:raise ValueError('尝试次数过多，请一分钟后重试')
-        attempts.append(now);self.attempts[ip]=attempts
-        record=(self.read() or {}).get(username)
-        salt=record['salt'] if record else '00'*16
-        digest=password_hash(password,salt)
-        if not record or not hmac.compare_digest(digest,record['hash']):raise ValueError('账号或密码错误')
-        self.attempts.pop(ip,None)
-        self.sessions={k:v for k,v in self.sessions.items() if v['expires']>time.time()}
-        token=secrets.token_urlsafe(32)
-        self.sessions[token]={'username':username,'role':record['role'],'expires':time.time()+TTL,
-                              'initial_view_pending':record['role']=='admin'}
-        return token
-    def set_driver(self,username,password,role='driver'):
-        if role not in ACCOUNT_ROLES.values():raise ValueError('无效作业角色')
-        if not 1<=len(username)<=64 or not username.isascii() or not all(c.isalnum() or c in '_-.' for c in username):
-            raise ValueError('账号限1–64位英文字母、数字、下划线、点或短横线')
-        if not 10<=len(password)<=128:raise ValueError('密码长度须为10–128位')
         with self.lock:
-            records=self.read()
-            if not records:raise ValueError('请先初始化管理员账号')
-            if username in records and records[username]['role']!=role:raise ValueError('不能覆盖其他权限账号')
-            if any(r['role']==role and name!=username for name,r in records.items()):raise ValueError('该角色已有账号，请使用已有账号名')
-            salt=secrets.token_hex(16)
-            records[username]=dict(role=role,salt=salt,hash=password_hash(password,salt))
-            temporary=self.path.with_suffix('.tmp');temporary.write_text(json.dumps(records),encoding='utf-8');temporary.replace(self.path)
-            for session in self.sessions.values():
-                if session['username']==username:session.update(expires=0,driver_released=True)
+            now = time.monotonic()
+            attempts = [t for t in self.attempts.get(ip, []) if now - t < 60]
+            if len(attempts) >= 8:
+                raise ValueError('尝试次数过多，请一分钟后重试')
+            self.attempts[ip] = attempts + [now]
+            record = self.store.get(username)
+            digest = password_hash(password, record['salt'] if record else '00'*16)
+            if not record or not hmac.compare_digest(digest, record['hash']) or not record['enabled']:
+                raise ValueError('账号或密码错误')
+            role, device_id = record['role'], record['device_id']
+            if role not in HOME or device_id != ACCOUNT_PROFILES[role]['device_id']:
+                raise ValueError('账号设备配置无效')
+            self.attempts.pop(ip, None)
+            now = time.time()
+            self.sessions = {key: value for key, value in self.sessions.items() if value['expires'] > now}
+            token = secrets.token_urlsafe(32)
+            self.sessions[token] = dict(username=username, role=role, device_id=device_id, expires=now+TTL,
+                                        initial_view_pending=role=='admin')
+            return token
+
+    def revoke(self, username):
+        for session in self.sessions.values():
+            if session['username'] == username:
+                session.update(expires=0, driver_released=True)
+
+    def save_account(self, username, role, device_id, password, enabled, create, actor):
+        profile = ACCOUNT_PROFILES.get(role)
+        if profile is None:
+            raise ValueError('请选择有效的账号类型')
+        if device_id and device_id != profile['device_id']:
+            raise ValueError('账号类型与设备绑定不匹配')
+        credentials = new_credentials(password) if create or password else None
+        with self.lock:
+            previous = self.store.get(username) if not create else None
+            updated = self.store.save(username, role=role, device_id=profile['device_id'], enabled=enabled,
+                                      credentials=credentials, create=create, protected_username=actor)
+            if previous and updated != previous:
+                self.revoke(username)
+
+    def set_driver(self, username, password, role='driver', actor=None):
+        if role not in ACCOUNT_ROLES.values():
+            raise ValueError('无效作业角色')
+        credentials = new_credentials(password)
+        with self.lock:
+            record = self.store.get(username)
+            self.store.save(username, role=role, device_id=ACCOUNT_PROFILES[role]['device_id'],
+                            enabled=record['enabled'] if record else True, credentials=credentials,
+                            create=record is None, exclusive_role=True, protected_username=actor)
+            self.revoke(username)
+
     def spectator_port(self,session):
         now=time.time()
         available=tuple(self.available_ports()) if self.available_ports else ROLE_SIGNAL_PORTS
@@ -96,6 +152,7 @@ class ViewerAuth:
         request=Request(scope,receive);path=request.url.path
         try:response=await self.handle(request,path)
         except ValueError as error:response=page(path=='/auth/setup',str(error))
+        except sqlite3.Error:response=JSONResponse({'detail':'账号数据库暂不可用，请稍后重试'},503)
         if response is None:return await self.app(scope,receive,send)
         response.headers['Cache-Control']='no-store'
         response.headers['X-Frame-Options']='DENY'
@@ -103,7 +160,10 @@ class ViewerAuth:
     async def handle(self,r,path):
         host=r.url.hostname
         local=r.client and r.client.host in ('127.0.0.1','::1') and host in ('localhost','127.0.0.1','::1')
-        configured=self.accounts.path.exists()
+        try:
+            configured = self.accounts.configured()
+        except (OSError, ValueError, sqlite3.Error):
+            return JSONResponse({'detail':'账号配置不可用'}, 503)
         if r.method not in ('GET','HEAD','OPTIONS'):
             origin=r.headers.get('origin')
             if not origin or urlsplit(origin).netloc!=r.headers.get('host'):return JSONResponse({'detail':'请求来源不匹配'},403)
@@ -134,21 +194,12 @@ class ViewerAuth:
         r.scope['smartport_session']=session
         r.scope['smartport_session_token']=r.cookies.get(COOKIE)
         home=HOME[session['role']]
-        if path in ('/driver','/rtg-driver','/sts-driver') and path!=home:
+        if path in DRIVER_HOME_PATHS and path!=home:
             return RedirectResponse(home,303)
-        if path in ACCOUNT_ROLES:
-            if session['role']!='admin':return JSONResponse({'detail':'仅管理员可设置作业账号'},403)
-            account_role=ACCOUNT_ROLES[path]
-            equipment={'sts_driver':'STS司机','rtg_driver':'RTG司机','driver':'01号集卡驾驶员','iecs':'IECS 作业账号','sim':'SIM 调试账号'}[account_role]
-            error='';saved=False
-            if r.method=='POST':
-                data=await self.form(r)
-                try:self.accounts.set_driver(data.get('username','').strip(),data.get('password',''),account_role);saved=True
-                except ValueError as exc:error=str(exc)
-            elif r.method!='GET':return JSONResponse({},405)
-            username=next((name for name,record in (self.accounts.read() or {}).items() if record['role']==account_role),{'sts_driver':'STS01','rtg_driver':'RTG01','driver':'driver','iecs':'iecs','sim':'sim'}[account_role])
-            description={'iecs':'登录后打开 IECS 作业工作台。','sim':'登录后打开数字 RTG 调试工作台。'}.get(account_role,'登录后进入对应设备的驾驶视角。')
-            return HTMLResponse('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>作业账号</title><style>body{background:#0b1722;color:#e5edf5;font:16px system-ui;max-width:440px;margin:8vh auto;padding:24px}label{display:grid;gap:8px;margin:20px 0}input,button{font:inherit;padding:12px}a{color:#80c7ff}</style><h1>'+equipment+'</h1><p>'+description+'</p><p role="status">'+html.escape(error or ('账号已保存。' if saved else '密码至少10位，保存会使该账号的旧会话失效。'))+'</p><form method="post"><label>账号<input name="username" value="'+html.escape(username,quote=True)+'" maxlength="64" required></label><label>密码<input name="password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><button>保存账号</button></form><p><a href="/">返回港区</a></p></html>',status_code=400 if error else 200)
+        if path == '/auth/accounts' or path in ACCOUNT_ROLES:
+            if session['role'] != 'admin':
+                return JSONResponse({'detail':'仅管理员可管理账号'},403)
+            return await self.manage_accounts(r, session, ACCOUNT_ROLES.get(path))
         if path=='/auth/logout':
             if r.method!='POST':return JSONResponse({},405)
             session.update(driver_released=True,expires=0);self.accounts.sessions.pop(r.cookies.get(COOKIE),None)
@@ -160,7 +211,7 @@ class ViewerAuth:
             return JSONResponse({'ok':True})
         if path=='/auth/me':
             if session.get('spectator_port'):session['lease_until']=time.time()+90
-            return JSONResponse({'username':session['username'],'role':session['role'],
+            return JSONResponse({'username':session['username'],'role':session['role'],'device_id':session.get('device_id'),
                                  'initial_view_pending':session.get('initial_view_pending',False)})
         if path.startswith(('/api/iecs/','/api/sim/')):
             role='iecs' if path.startswith('/api/iecs/') else 'sim'
@@ -175,25 +226,28 @@ class ViewerAuth:
             if path in ('/','/index.html'):return RedirectResponse(home,303)
             if not (r.method in ('GET','HEAD') and (path=='/api/stream-config' or path.startswith('/static/'))):
                 return JSONResponse({'detail':f'{session["role"].upper()} 账号仅可操作对应工作台'},403)
-        if path.startswith(('/api/truck-driver/','/api/rtg-driver/','/api/sts-driver/')):
-            required_role='sts_driver' if path.startswith('/api/sts-driver/') else 'rtg_driver' if path.startswith('/api/rtg-driver/') else 'driver'
-            if session['role']!=required_role:return JSONResponse({'detail':'仅对应设备驾驶员账号可操作'},403)
+        required_role=next((role for prefix,role in DRIVER_API_ROLES.items() if path.startswith(prefix)),None)
+        if required_role:
+            if (session['role'] != required_role
+                    or session.get('device_id') != ACCOUNT_PROFILES[required_role]['device_id']):
+                return JSONResponse({'detail':'仅对应设备驾驶员账号可操作'},403)
             if session.get('spectator_port'):session['lease_until']=time.time()+90
             method='GET' if path.endswith(('/state','/frame')) else 'POST'
             if r.method!=method:return JSONResponse({},405,headers={'Allow':method})
             return None
-        if session['role'] in ('driver','rtg_driver','sts_driver'):
+        if session['role'] in DRIVER_SIGNAL_PORTS:
             if path in ('/','/index.html'):return RedirectResponse(home,303)
             if path==home and r.method=='GET':return None
             if not ((path=='/api/stream-config' and r.method=='GET') or (path.startswith('/static/') and r.method in ('GET','HEAD'))):
                 return JSONResponse({'detail':'驾驶员仅可操作对应设备，无管理员操作权限'},403)
-        if path=='/api/stream-config' and (session['role'] in ('viewer','driver','rtg_driver','sts_driver','iecs','sim') or r.query_params.get('spectator')=='1'):
+        if path=='/api/stream-config' and (session['role'] in DRIVER_SIGNAL_PORTS or session['role'] in ('viewer','iecs','sim') or r.query_params.get('spectator')=='1'):
             # Config is fetched before /driver acquires its viewport. Connect
             # is deferred by the browser until that dedicated server is ready.
             try:port=DRIVER_SIGNAL_PORTS.get(session['role']) or self.accounts.spectator_port(session)
             except ValueError as error:return JSONResponse({'detail':str(error)},409)
             index=ROLE_SIGNAL_PORTS.index(port)
-            stream = {'name':{'driver':'集卡司机独立画面','rtg_driver':'RTG司机独立画面','sts_driver':'STS司机独立画面'}.get(session['role'],'观众流 '+str(index+1)),
+            stream = {'name':{'driver':'集卡司机独立画面','rtg_driver':'RTG司机独立画面',
+                              'rtg06_driver':'RTG06 司机独立画面','sts_driver':'STS司机独立画面'}.get(session['role'],'观众流 '+str(index+1)),
                       'type':'spectator','port':port,'streamType':'webrtc','allowDynamicResize':False,'spectatorIndex':index}
             if port in SPECTATOR_SIGNAL_PORTS:
                 stream.update(spectator_stream_profile(index))
@@ -212,6 +266,50 @@ class ViewerAuth:
             if not path.startswith('/static/'):return JSONResponse({'detail':'观众账号没有操作权限'},403)
             if r.method not in ('GET','HEAD'):return JSONResponse({},403)
         return None
+    async def manage_accounts(self, request, session, legacy_role):
+        actor = session['username']
+        selected = request.query_params.get('username')
+        saved = request.query_params.get('saved') == '1'
+        error = ''
+        form = None
+        if request.method == 'POST':
+            try:
+                data = await self.form(request)
+                if self.accounts.session(request.cookies.get(COOKIE)) is not session:
+                    return RedirectResponse('/login', 303)
+                username = data.get('username', '').strip()
+                password = data.get('password', '')
+                if legacy_role:
+                    self.accounts.set_driver(username, password, legacy_role, actor=actor)
+                    selected, saved = username, True
+                else:
+                    action = data.get('action', '')
+                    role = data.get('role', '')
+                    enabled = data.get('enabled') == '1'
+                    form = dict(action=action, username=username, role=role, enabled=enabled)
+                    if action not in ('create', 'update'):
+                        raise ValueError('无效的账号管理操作')
+                    if action == 'update':
+                        selected = username
+                    self.accounts.save_account(username, role, data.get('device_id'), password,
+                                               enabled, action == 'create', actor)
+                    if username == actor and password:
+                        return RedirectResponse('/login', 303)
+                    query = urlencode({'saved': 1, 'username': username})
+                    return RedirectResponse('/auth/accounts?' + query, 303)
+            except ValueError as exc:
+                error = str(exc)
+        elif request.method != 'GET':
+            return JSONResponse({}, 405, headers={'Allow': 'GET, POST'})
+
+        accounts = self.accounts.list_accounts()
+        if legacy_role and not selected:
+            selected = next((item['username'] for item in accounts if item['role'] == legacy_role), None)
+            if selected is None:
+                form = dict(action='create', role=legacy_role, enabled=True)
+        return account_management_page(accounts, list(ACCOUNT_PROFILES.values()), actor,
+                                       selected_username=selected, error=error, saved=saved, form=form)
+
     async def form(self,r):
         body=bytearray()
         async for part in r.stream():
@@ -221,36 +319,27 @@ class ViewerAuth:
 
 def activate_pending_sts_account(accounts):
     """Activate a pre-provisioned role only after the new auth code is loaded."""
-    pending=accounts.path.with_name('pending-sts-account.json')
-    if not pending.exists():return
-    data=json.loads(pending.read_text(encoding='utf-8'))
-    name=data.get('username');record=data.get('record')
-    if (not isinstance(name,str) or not 1<=len(name)<=64 or not name.isascii()
-        or not all(c.isalnum() or c in '_-.' for c in name)
-        or not isinstance(record,dict) or record.get('role')!='sts_driver'
-        or set(record)!={'role','salt','hash'}
-        or not isinstance(record['salt'],str) or len(record['salt'])!=32
-        or not isinstance(record['hash'],str) or len(record['hash'])!=64
-        or any(c not in '0123456789abcdef' for c in record['salt']+record['hash'])):
-        raise ValueError('待启用的STS账号记录无效')
     with accounts.lock:
-        records=accounts.read()
-        if not records:raise ValueError('请先初始化管理员账号')
-        if name in records and records[name]!=record:raise ValueError('STS账号名已存在，未覆盖已有账号')
-        if any(r['role']=='sts_driver' and n!=name for n,r in records.items()):raise ValueError('已有STS司机账号，未覆盖')
-        if name not in records:
-            records[name]=record
-            temporary=accounts.path.with_suffix('.tmp')
-            temporary.write_text(json.dumps(records),encoding='utf-8');temporary.replace(accounts.path)
-        pending.unlink()
+        accounts.store.activate_pending_sts_account()
 
 def install_auth(app):
     if getattr(app.state,'smartport_auth_installed',False):
         middleware = app.middleware_stack
         if type(middleware).__module__ == __name__ and type(middleware).__name__ == 'ViewerAuth':
             # Keep active sessions and spectator leases on a Kit extension reload.
-            middleware.accounts.__class__ = Accounts
+            accounts = middleware.accounts
+            accounts.__class__ = Accounts
             middleware.__class__ = ViewerAuth
+            with accounts.lock:
+                accounts.open_store()
+                accounts.store.activate_pending_sts_account()
+                records = accounts.read() or {}
+                for session in accounts.sessions.values():
+                    record = records.get(session['username'])
+                    if not record or not record['enabled'] or record['role'] != session['role']:
+                        session.update(expires=0, driver_released=True)
+                    else:
+                        session['device_id'] = record['device_id']
         return
     # Kit has already started its ASGI service by the time the Agent installs.
     def live_ports():
@@ -263,6 +352,7 @@ def install_auth(app):
                 except OSError:pass
         return result
     accounts=Accounts(available_ports=live_ports)
-    activate_pending_sts_account(accounts)
     app.middleware_stack=ViewerAuth(app.middleware_stack or app.build_middleware_stack(),accounts)
     app.state.smartport_auth_installed=True
+    accounts.configured()
+    activate_pending_sts_account(accounts)

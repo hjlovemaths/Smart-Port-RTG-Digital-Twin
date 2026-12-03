@@ -343,7 +343,7 @@ class PortDispatch:
 
 
 class IECS:
-    def __init__(self,db=':memory:',*,parking_shift=0.):
+    def __init__(self,db=':memory:',*,parking_shift=0.,parking_centres=None):
         self.parking_shift=parking_shift
         self.db=sqlite3.connect(str(db))
         self.db.execute('PRAGMA journal_mode=WAL')
@@ -364,9 +364,14 @@ class IECS:
         self.motion_guard=None
         self.quay_clearance=None
         self.step_gate=None
+        parking_centres = parking_centres or {}
         for i in range(1,21):
-            home=[138.639+parking_shift, (65 if i<=10 else 160)+((i-1)%10)*5.4+2.2,.085]
-            self.vehicles[f'ITT-{i:03d}']={'id':f'ITT-{i:03d}','number':f'{i:02d}',
+            identity = f'ITT-{i:03d}'
+            default_x = 138.639 + parking_shift
+            default_y = (65 if i <= 10 else 160) + ((i - 1) % 10) * 5.4 + 2.2
+            x, y = parking_centres.get(identity, (default_x, default_y))
+            home = [x, y, .085]
+            self.vehicles[identity]={'id':identity,'number':f'{i:02d}',
                'home':home,'position':home[:],'heading':-90.,'status':'idle','order':None,'load':None}
         self.event('session_started')
         self.checkpoint()

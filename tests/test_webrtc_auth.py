@@ -10,6 +10,31 @@ async def app(scope,receive,send):await PlainTextResponse('protected')(scope,rec
 def server(tmp_path):return ViewerAuth(app,Accounts(tmp_path/'accounts.json'))
 def initialize(server):server.accounts.initialize('admin','AdminTestPassword!','viewer','ViewerTestPassword!')
 
+
+@pytest.mark.asyncio
+async def test_itk06_is_bound_to_rtg06_without_replacing_rtg01(server):
+ initialize(server)
+ server.accounts.set_driver('RTG01','RTGTestPassword!','rtg_driver')
+ original=server.accounts.read()['RTG01']
+ base='http://test:8011'
+ async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server),base_url=base,headers={'origin':base}) as c:
+  await c.post('/auth/login',data={'username':'admin','password':'AdminTestPassword!'})
+  assert (await c.post('/auth/rtg06-driver-account',data={'username':'ITK06','password':'RTG06TestPassword!'})).status_code==200
+  assert server.accounts.read()['RTG01']==original
+  login=await c.post('/auth/login',data={'username':'ITK06','password':'RTG06TestPassword!'})
+  assert login.headers['location']=='/rtg06-driver'
+  assert (await c.get('/auth/me')).json()['role']=='rtg06_driver'
+  assert (await c.get('/rtg06-driver')).status_code==200
+  assert (await c.get('/rtg-driver')).headers['location']=='/rtg06-driver'
+  assert (await c.post('/api/rtg06-driver/input',json={'hoist':1})).status_code==200
+  assert (await c.get('/api/stream-config')).json()['streams'][0]['port']==49080
+  for path in ('/api/rtg-driver/state','/api/truck-driver/state','/api/iecs/state','/auth/rtg06-driver-account'):
+   assert (await c.get(path)).status_code==403
+  await c.post('/auth/login',data={'username':'RTG01','password':'RTGTestPassword!'})
+  assert (await c.get('/api/rtg06-driver/state')).status_code==403
+  assert (await c.get('/api/rtg-driver/state')).status_code==200
+
+
 @pytest.mark.asyncio
 async def test_sim_account_is_limited_to_its_debug_workbench(server):
  initialize(server)
@@ -81,7 +106,8 @@ async def test_setup_only_on_loopback_and_stores_hashes(server):
  async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server,client=('192.168.6.90',123)),base_url='http://host:8011') as c:
   assert (await c.post('/auth/setup',headers={'origin':'http://host:8011'},data={})).status_code==403
  initialize(server)
- assert 'AdminTestPassword' not in server.accounts.path.read_text()
+ assert server.accounts.path.read_bytes().startswith(b'SQLite format 3\0')
+ assert b'AdminTestPassword' not in server.accounts.path.read_bytes()
  with pytest.raises(ValueError):initialize(server)
 @pytest.mark.asyncio
 async def test_login_roles_and_logout(server):
@@ -138,7 +164,7 @@ async def test_admin_creates_driver_account_login_routes_and_driver_cannot_admin
   assert (await c.get('/driver')).headers['location']=='/'
   assert (await c.post('/auth/driver-account',data={'username':'admin','password':'DriverTestPassword!'})).status_code==400
   assert (await c.post('/auth/driver-account',data={'username':'driver','password':'DriverTestPassword!'})).status_code==200
-  assert 'DriverTestPassword!' not in server.accounts.path.read_text()
+  assert b'DriverTestPassword!' not in server.accounts.path.read_bytes()
   response=await c.post('/auth/login',data={'username':'driver','password':'DriverTestPassword!'})
   assert response.headers['location']=='/driver'
   assert (await c.get('/')).headers['location']=='/driver'
@@ -207,7 +233,7 @@ async def test_rtg_account_controls_only_rtg_and_does_not_revoke_truck(server):
   await truck.post('/auth/login',data={'username':'ITK01','password':'DriverTestPassword!'})
   truck_session=server.accounts.session(truck.cookies.get(COOKIE))
   response=await admin.post('/auth/rtg-driver-account',data={'username':'RTG01','password':'RTGTestPassword!'})
-  assert response.status_code==200 and 'RTG司机' in response.text
+  assert response.status_code==200 and '账号管理' in response.text and '主 RTG' in response.text
   assert (await rtg.post('/auth/login',data={'username':'RTG01','password':'RTGTestPassword!'})).headers['location']=='/rtg-driver'
   assert (await rtg.get('/')).headers['location']=='/rtg-driver'
   assert (await rtg.get('/driver')).headers['location']=='/rtg-driver'

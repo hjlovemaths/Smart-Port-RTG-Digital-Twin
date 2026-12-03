@@ -13,7 +13,8 @@ from webrtc_auth import Accounts,ViewerAuth,COOKIE
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('role','path'), [('driver','truck-driver'),('rtg_driver','rtg-driver'),('sts_driver','sts-driver')])
+@pytest.mark.parametrize(('role','path'), [('driver','truck-driver'),('rtg_driver','rtg-driver'),
+                                         ('rtg06_driver','rtg06-driver'),('sts_driver','sts-driver')])
 async def test_jpeg_frame_get_reaches_route_only_for_lease_owner(tmp_path,monkeypatch,role,path):
     source=Path('omniverse/extensions/smartport.agent_panel/smartport/agent_panel/web_bridge.py')
     factory=next(n for n in ast.walk(ast.parse(source.read_text(encoding='utf-8'))) if isinstance(n,ast.FunctionDef) and n.name=='driver_frame')
@@ -79,30 +80,33 @@ async def test_driver_endpoint_uses_verified_identity_and_validates_payload(tmp_
 
 
 @pytest.mark.asyncio
-async def test_rtg_endpoint_uses_distinct_role_action_and_owner(tmp_path):
+@pytest.mark.parametrize(('role','path','username'), [('rtg_driver','rtg-driver','RTG01'),
+                                                    ('rtg06_driver','rtg06-driver','ITK06')])
+async def test_rtg_endpoint_uses_distinct_role_action_and_owner(tmp_path,role,path,username):
     source=Path('omniverse/extensions/smartport.agent_panel/smartport/agent_panel/web_bridge.py')
     factory=next(n for n in ast.walk(ast.parse(source.read_text(encoding='utf-8'))) if isinstance(n,ast.FunctionDef) and n.name=='driver_endpoint')
     calls=[]
-    async def execute(action,payload):calls.append((action,payload));return {'vehicle_id':'RTG_PRIMARY'}
+    async def execute(action,payload):calls.append((action,payload));return {'ok':True}
     namespace=dict(execute=execute,Request=Request,json=json,re=re,HTTPException=HTTPException)
     exec(compile(ast.Module(body=[factory],type_ignores=[]),str(source),'exec'),namespace)
-    endpoint=namespace['driver_endpoint']('input','rtg_driver','rtg_driver_')
+    endpoint=namespace['driver_endpoint']('input',role,role+'_')
     async def app(scope,receive,send):
         try:response=JSONResponse(await endpoint(Request(scope,receive)))
         except HTTPException as error:response=JSONResponse({'detail':error.detail},error.status_code)
         await response(scope,receive,send)
     accounts=Accounts(tmp_path/'accounts.json');accounts.initialize('admin','AdminTestPassword!','viewer','ViewerTestPassword!')
-    accounts.set_driver('RTG01','RTGTestPassword!','rtg_driver')
+    accounts.set_driver(username,'RTGTestPassword!',role)
     server=ViewerAuth(app,accounts)
+    url='/api/'+path+'/input'
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server),base_url='http://test:8011',headers={'origin':'http://test:8011'}) as client:
-        await client.post('/auth/login',data={'username':'RTG01','password':'RTGTestPassword!'})
-        assert (await client.post('/api/rtg-driver/input',json={'client_id':'rtg-page-12345678','gantry':1,'owner':'forged'})).status_code==200
+        await client.post('/auth/login',data={'username':username,'password':'RTGTestPassword!'})
+        assert (await client.post(url,json={'client_id':'rtg-page-12345678','gantry':1,'owner':'forged'})).status_code==200
         action,payload=calls[-1]
-        assert action=='rtg_driver_input'
+        assert action==role+'_input'
         assert payload['owner']==client.cookies.get(COOKIE)+':rtg-page-12345678'
-        assert payload['session']['role']=='rtg_driver'
+        assert payload['session']['role']==role
         # An untrusted owner field remains only in data, never in the verified identity.
         assert payload['data']['owner']=='forged'
-        assert (await client.post('/api/rtg-driver/input',json={'client_id':'bad'})).status_code==400
+        assert (await client.post(url,json={'client_id':'bad'})).status_code==400
         await client.post('/auth/login',data={'username':'admin','password':'AdminTestPassword!'})
-        assert (await client.post('/api/rtg-driver/input',json={'client_id':'rtg-page-12345678'})).status_code==403
+        assert (await client.post(url,json={'client_id':'rtg-page-12345678'})).status_code==403

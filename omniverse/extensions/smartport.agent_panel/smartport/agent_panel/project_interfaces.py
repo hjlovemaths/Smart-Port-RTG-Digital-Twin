@@ -179,17 +179,24 @@ def _iecs(owner, args, *, web=False):
 def external_iecs(owner, payload):
     action = payload.get("action")
     runtime = iecs_runtime(owner.stage)
-    if action == "start":
+    if action in ("start", "start_edge"):
         if runtime and runtime.external:
+            if (runtime.external.snapshot().get("role") == "iecs") != (action == "start_edge"):
+                raise ValueError("请先关闭当前 IECS 接入")
             return runtime
         if runtime and any(order["status"]!="completed" for order in runtime.engine.orders.values()):
             raise ValueError("请先完成或复位当前模拟任务")
 
         def guard():
+            from iecs_runtime import require_rtg06_available
+            require_rtg06_available(owner.stage)
             require_idle(owner,allow_iecs=True)
             owner._guard_manual("sts","STS_01",allow_iecs=True)
 
         guard()
+        if action == "start_edge":
+            return load("iecs_launch").launch(restart=runtime is not None,stage=owner.stage,port=None,
+                                             with_ui=False,edge=True,external_guard=guard)
         # Use the deployment environment for peer and addresses. Operators can
         # start the link without changing where machine callbacks are sent.
         import runpy
@@ -199,12 +206,18 @@ def external_iecs(owner, payload):
     if not runtime or not runtime.external:
         raise ValueError("请先开启真实 IECS 接入")
     if action == "stop":
-        unfinished = any(order["status"]!="completed" for order in runtime.engine.orders.values())
+        unfinished = (any(order["status"]!="completed" for order in runtime.engine.orders.values())
+                      or runtime.external.snapshot()["status"] == "finalizing")
         if unfinished and (not runtime.external.fault or payload.get("abort") is not True):
             raise ValueError("当前作业仍在执行。完成后再关闭，失败时可确认恢复数字场景")
         runtime.close()
         return None
-    if action == "speed":
+    if action == "dispatch_edge":
+        if runtime.external.snapshot().get("role") != "iecs":
+            raise ValueError("请先开启边缘设备接入")
+        runtime.external.dispatch()
+        runtime.publish()
+    elif action == "speed":
         speed = payload.get("speed")
         if type(speed) not in (int,float) or speed not in (1,5,10,20):
             raise ValueError("数字场景速度可选 1×、5×、10× 或 20×")

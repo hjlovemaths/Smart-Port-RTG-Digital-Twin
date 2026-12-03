@@ -2,7 +2,7 @@
 
 SPECTATOR_SIGNAL_PORTS = (49020, 49030, 49040)
 SPECTATOR_TARGET_FPS = 30
-DRIVER_SIGNAL_PORTS = {"driver": 49050, "rtg_driver": 49060, "sts_driver": 49070}
+DRIVER_SIGNAL_PORTS = {"driver": 49050, "rtg_driver": 49060, "sts_driver": 49070, "rtg06_driver": 49080}
 ROLE_SIGNAL_PORTS = SPECTATOR_SIGNAL_PORTS + tuple(DRIVER_SIGNAL_PORTS.values())
 LIVESTREAM_SETTINGS = "/exts/omni.kit.livestream.app"
 

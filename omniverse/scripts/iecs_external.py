@@ -6,7 +6,8 @@ import queue
 import re
 import time
 
-from iecs_external_http import ExternalHTTP
+from iecs_aiv import AIV_IN, AivPilot
+from iecs_external_http import ExternalHTTP, OUTBOUND_TELEMETRY
 
 
 def _id(value, name):
@@ -35,6 +36,7 @@ class ExternalDispatch:
         self.config = config
         self.guard = guard
         self.vehicle_id = f'ITT-{config.truck_number:03d}'
+        self.vehicle_type = config.vehicle_type
         self.sources = {p.rsplit('/L', 1)[1]: p for p in runtime.ship_slots
                         if '/StructureSlots/' in p and int(p.rsplit('/L', 1)[1][:-4]) % 2}
         if runtime.size_ft != 20 or not self.sources:
@@ -62,6 +64,13 @@ class ExternalDispatch:
         self.wait_started = None
         self.received = set()
         self.sent = set()
+        self.aiv = None
+        if self.vehicle_type == 'AIV':
+            vehicle = runtime.stage.GetPrimAtPath(runtime.vehicle_path(self.vehicle_id))
+            display_id = vehicle.GetAttribute('vehicle:aivId') if vehicle else None
+            if not display_id or not display_id.Get():
+                raise ValueError('AIV 接入需要带 AIV 编号的停车场车辆模型')
+            self.aiv = AivPilot(self)
         self.transport = ExternalHTTP(config, self.health)
 
     @property
@@ -75,20 +84,26 @@ class ExternalDispatch:
     def snapshot(self):
         order = self.order
         box = self.engine.containers[order['container']] if order else None
+        aiv_state = self.aiv.snapshot() if self.aiv else {}
+        status = order['status'] if order else 'waiting'
+        phase = (order['wait_reason'] or order['step_name']) if order else '等待 IECS 下发桥吊任务'
+        if self.aiv and status == 'completed' and not aiv_state['aiv_completion_confirmed']:
+            status, phase = 'finalizing', '等待 IECS 确认 AIV 作业结果（414）'
         return {
             'listen': f'http://{self.config.bind}:{self.transport.port}',
             'peer': self.config.callback, 'last_seen': self.last_seen,
             'last_callback': self.last_callback, 'callback_error': self.callback_error,
             'qc': self.config.qc, 'rtg': self.config.rtg, 'vehicle': self.config.vehicle,
-            'truck_number': self.config.truck_number, 'fault': self.fault, 'sample': self.sample,
-            'phase': (order['wait_reason'] or order['step_name']) if order else '等待 IECS 下发桥吊任务',
-            'status': order['status'] if order else 'waiting',
+            'truck_number': self.config.truck_number, 'vehicle_type': self.vehicle_type,
+            'fault': self.fault, 'sample': self.sample,
+            'phase': phase, 'status': status,
             'step': order['step'] if order else None, 'qc_ready': bool(order and order['step']==1),
             'rtg_ready': bool(order and order['step']==3), 'box': box['id'] if box else '',
             'location': box['location'] if box else '', 'ship_slot': self.qc['oisVlocation'] if self.qc else '',
             'yard_slot': self.rtg['soaTcntrPos'] if self.rtg else '',
             'qc_task': self.qc['taskId'] if self.qc else '', 'rtg_task': self.rtg['taskId'] if self.rtg else '',
             'tos_task': self.tos,
+            **aiv_state,
         }
 
     def health(self):
@@ -108,8 +123,9 @@ class ExternalDispatch:
     def send(self, pid, kind, message='', *, path='/process', once=None, **fields):
         if once is not None and once in self.sent:
             return
+        machine = {'QC': self.config.qc, 'RTG': self.config.rtg, 'AIV': self.config.vehicle}[kind]
         body = {
-            'pid': pid, 'machNo': self.config.qc if kind == 'QC' else self.config.rtg,
+            'pid': pid, 'machNo': machine,
             'machType': kind, 'resultHost': self.config.bind, 'resultPort': str(self.transport.port),
             'curTime': str(time.time_ns() // 1_000_000), **fields,
         }
@@ -118,6 +134,7 @@ class ExternalDispatch:
             self.sent.add(once)
         if message:
             self.event('发出', pid, message)
+        return body
 
     def fail(self, message):
         if not self.fault:
@@ -133,7 +150,7 @@ class ExternalDispatch:
                 break
             pid = body['pid']
             if not error:self.last_callback=time.time()
-            if pid in (129,215):
+            if pid in OUTBOUND_TELEMETRY:
                 self.telemetry_pending.discard(pid)
                 self.callback_error = error or ''
             elif error:
@@ -169,8 +186,15 @@ class ExternalDispatch:
     def receive(self, payload):
         pid = payload.get('pid')
         kind = payload.get('machType')
+        if kind == 'AIV' and self.aiv:
+            if type(pid) is not int or pid not in AIV_IN or str(payload.get('machNo')) != self.config.vehicle:
+                raise ValueError('AIV 接口 PID 或设备编号与本端配置不符')
+            self.last_seen = time.time()
+            if self.fault and pid != 410:
+                raise ValueError('当前联调已冻结，请查看工作台')
+            return self.aiv.receive(pid, payload)
         if kind not in ('QC','RTG'):
-            raise ValueError('machType 必须为 QC 或 RTG')
+            raise ValueError('machType 与配置的 QC、RTG 或 AIV 不符')
         permitted, machine = (self.QC_IN,self.config.qc) if kind=='QC' else (self.RTG_IN,self.config.rtg)
         if type(pid) is not int or pid not in permitted or str(payload.get('machNo')) != machine:
             raise ValueError('接口 PID 或设备编号与本端配置不符')
@@ -246,10 +270,12 @@ class ExternalDispatch:
         source = _id(task.get('oisVlocation'),'oisVlocation')
         if source not in self.sources:
             raise ValueError('船箱位不在 STS_01 可达的 20 尺顶层箱位内')
-        if task.get('vehicleType','ITK') != 'ITK':
-            raise ValueError('首版仅支持一辆内部集卡 ITK')
+        if task.get('vehicleType', 'ITK') != self.vehicle_type:
+            raise ValueError(f'本轮车辆类型必须为 {self.vehicle_type}')
         if task.get('soaTruckHb') and str(task['soaTruckHb']) != self.config.vehicle:
             raise ValueError('任务车号与联调映射不符')
+        if self.aiv:
+            self.aiv.check_qc(task)
         if self.guard:
             self.guard()
         self.order_id = self.runtime.submit_order('unload', 'QC:'+task['taskId'],
@@ -274,9 +300,11 @@ class ExternalDispatch:
         for field in ('vehicleNo','soaTruckHb'):
             if task.get(field) and str(task[field])!=self.config.vehicle:
                 raise ValueError('RTG 任务车号不匹配')
-        if task.get('soaCntrSize') not in (None,'',20,'20') or task.get('soaTruckType','ITK')!='ITK':
-            raise ValueError('RTG 任务须为 20 尺箱和内集卡')
+        if task.get('soaCntrSize') not in (None,'',20,'20') or task.get('soaTruckType','ITK') != self.vehicle_type:
+            raise ValueError(f'RTG 任务须匹配 20 尺箱和 {self.vehicle_type} 车辆类型')
         target_id = _yard_id(task.get('soaTcntrPos'))
+        if self.aiv:
+            self.aiv.check_rtg(task, target_id)
         bay_map = task.get('soaTgtbayMap')
         if bay_map is not None:
             if not isinstance(bay_map,str) or not re.fullmatch(r'[0-9]{6}',bay_map):
@@ -306,6 +334,8 @@ class ExternalDispatch:
 
     def vehicle_report(self, pid, payload):
         self.check_vehicle(payload)
+        if self.aiv:
+            self.aiv.check_vehicle_task(payload)
         report = str(payload.get('reportStatus'))
         if report not in (('0','1','2') if pid==120 else ('0','1')):
             raise ValueError('无效的车辆报到状态')
@@ -343,6 +373,9 @@ class ExternalDispatch:
         idx, status = str(payload.get('cmdIdx')), str(payload.get('cmdStatus'))
         if (idx,status) not in (('1','1'),('2','3')):
             raise ValueError('首版仅接受粗停 (1,1) 和精停 (2,3)')
+        if self.aiv:
+            self.aiv.check_vehicle_task(payload)
+            self.aiv.check_alignment(1 if qc else 3, status)
         guide = (kind,'guide')
         if status == '3' and guide not in self.sent:
             raise ValueError('先完成粗停确认和精停引导')
@@ -399,6 +432,10 @@ class ExternalDispatch:
     def step_gate(self, order):
         if self.fault:return self.fault
         step = order['step']
+        if self.aiv:
+            waiting = self.aiv.wait_reason(step)
+            if waiting:
+                return waiting
         if step==0 and not self.qc_dispatched:return '等待 IECS 向桥吊报到（120）'
         if step==1 and not self.qc_precise:return '等待桥吊精停确认（123）'
         if step==2:
@@ -449,6 +486,8 @@ class ExternalDispatch:
     def observe(self):
         order = self.order
         if not order or self.fault:
+            if self.aiv:
+                self.aiv.tick()
             self.heartbeat()
             return
         step = order['step']
@@ -496,6 +535,8 @@ class ExternalDispatch:
                 self.fail(waiting+'超时')
         else:
             self.wait_started = None
+        if self.aiv:
+            self.aiv.tick()
         self.heartbeat()
 
     def rtg_result(self, status, message, **fields):

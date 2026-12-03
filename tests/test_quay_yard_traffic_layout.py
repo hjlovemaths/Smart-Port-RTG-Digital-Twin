@@ -7,6 +7,8 @@ SMART_PORT = ROOT / "omniverse" / "scenes" / "smart_port.usda"
 TRAFFIC = ROOT / "omniverse" / "scenes" / "quay_yard_traffic_layout.usda"
 PREFIX = "SMART_PORT_QUAY_YARD_TRAFFIC_"
 STREET_LIGHT_ASSET = ROOT / "omniverse" / "assets" / "resource" / "streetLight" / "Intersection_Street_Light.usdc"
+YARD_COLUMN_CENTERS = (-65.0, -44.0, -23.0, -2.0, 19.0, 40.0, 61.0, 82.0)
+TIRE_OFFSETS = (-4.416023299119, 10.333587785095)
 
 
 def test_traffic_sublayer_is_referenced_without_touching_runtime_layers():
@@ -36,7 +38,7 @@ def test_traffic_layer_is_scoped_and_lightweight():
     assert "waterside green tree belt and a yard-side road" in text
     assert "far-right former narrow lane is a green tree belt beside the outer continuous road" in text
     assert "seven inter-yard gaps are traffic lanes" in text
-    assert "two groups of ten waiting bays" in text
+    assert "two groups of 12 waiting bays" in text
     assert "Y=439.025..499.000" not in text
     assert "Physics" not in text
     assert "Thirteen traffic meshes plus 112 unique instanceable three-head street lights" in text
@@ -79,19 +81,18 @@ def test_inter_yard_gaps_have_ground_street_lights_and_crossroads_do_not():
             street_lights.group(1),
         )
     }
-    tire_offsets = (-4.416023299119, 10.333587785095)
     expected_gap_centres = {
-        round((-85.875 + column_centers[0] + min(tire_offsets)) * 0.5, 4)
+        round((-85.875 + YARD_COLUMN_CENTERS[0] + min(TIRE_OFFSETS)) * 0.5, 4)
     } | {
         round(
             (
-                left_x + max(tire_offsets)
-                + right_x + min(tire_offsets)
+                left_x + max(TIRE_OFFSETS)
+                + right_x + min(TIRE_OFFSETS)
             )
             * 0.5,
             4,
         )
-        for left_x, right_x in zip(column_centers, column_centers[1:])
+        for left_x, right_x in zip(YARD_COLUMN_CENTERS, YARD_COLUMN_CENTERS[1:])
     }
     assert {round(x, 4) for x, _y, _z in translations} == expected_gap_centres
     cross_centres = (-5.375, 126.05, 256.30, 386.55)
@@ -154,13 +155,11 @@ def test_yard_street_lights_map_to_their_adjacent_bay_area_codes():
     )
     assert len(targets) == 112 * 3
 
-    column_centers = (-65.0, -44.0, -23.0, -2.0, 19.0, 40.0, 61.0, 82.0)
-    tire_offsets = (-4.416023299119, 10.333587785095)
     pole_x_by_side = (
-        (-85.875 + column_centers[0] + min(tire_offsets)) * 0.5,
+        (-85.875 + YARD_COLUMN_CENTERS[0] + min(TIRE_OFFSETS)) * 0.5,
         *(
-            (left_x + max(tire_offsets) + right_x + min(tire_offsets)) * 0.5
-            for left_x, right_x in zip(column_centers, column_centers[1:])
+            (left_x + max(TIRE_OFFSETS) + right_x + min(TIRE_OFFSETS)) * 0.5
+            for left_x, right_x in zip(YARD_COLUMN_CENTERS, YARD_COLUMN_CENTERS[1:])
         ),
     )
     within_yard_offsets = (-3.15, 1.25, 5.65)
@@ -178,16 +177,16 @@ def test_yard_street_lights_map_to_their_adjacent_bay_area_codes():
         pole_x = pole_x_by_side[side_index - 1]
         if side_index == 1:
             target_offsets = tuple(
-                column_centers[0] + offset - pole_x
+                YARD_COLUMN_CENTERS[0] + offset - pole_x
                 for offset in within_yard_offsets
             )
         else:
             left_offsets = tuple(
-                column_centers[side_index - 2] + offset - pole_x
+                YARD_COLUMN_CENTERS[side_index - 2] + offset - pole_x
                 for offset in within_yard_offsets
             )
             right_offsets = tuple(
-                column_centers[side_index - 1] + offset - pole_x
+                YARD_COLUMN_CENTERS[side_index - 1] + offset - pole_x
                 for offset in within_yard_offsets
             )
             if light_index % 2 == 1:
