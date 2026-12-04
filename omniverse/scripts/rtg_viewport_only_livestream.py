@@ -664,6 +664,19 @@ def _stop_rtg_camera_follow() -> None:
     builtins._rtg_viewport_follow_state = None
 
 
+def authored_start_camera(stage: Any) -> str | None:
+    """Use the map's saved camera when its root layer binds a scene camera."""
+    from pxr import UsdGeom
+
+    if stage is None:
+        return None
+    settings = stage.GetRootLayer().customLayerData.get("cameraSettings", {})
+    path = settings.get("boundCamera", "")
+    if path.startswith("/World/") and UsdGeom.Camera.Get(stage, path):
+        return path
+    return None
+
+
 def _start_rtg_camera_follow() -> str | None:
     """Follow RTG translation while retaining mouse-adjusted relative view."""
 
@@ -844,6 +857,9 @@ def start_viewport_only_livestream(
     ):
         _enable_extension(ext_id)
 
+    if camera_path is None:
+        import omni.usd
+        camera_path = authored_start_camera(omni.usd.get_context().get_stage())
     if camera_path is None:
         camera_path = _start_rtg_camera_follow()
     else:

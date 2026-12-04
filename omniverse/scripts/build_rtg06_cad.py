@@ -1,4 +1,4 @@
-"""Fit the 外四码头 SolidWorks assembly to RTG06's existing scene controls.
+"""Mount the metre-accurate 外四码头 SolidWorks assembly on RTG06's scene controls.
 
 Convert the supplied assembly to a Y-up USDC with the Omniverse HOOPS CAD
 converter at tessellation level 1, keeping metadata and instance references.
@@ -14,6 +14,8 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade
 
 from build_yard_expansion_prep import DIGIT_SEGMENTS
 from rtg_lidar_mounts import SIM_MOUNTS
+from rtg05_cad_finishes import paint_native_cad
+from rtg_cad_telescope import EXTENSION_TRAVEL_M, SLIDE_SIDES, author_slide_pair, spreader_side
 from rtg_transfer_motion import GANTRY_PATH, HOIST_PATH, PRIMARY_ROOT, ROPE_SYSTEM_PATH, TROLLEY_PATH, rtg_path
 
 
@@ -41,21 +43,26 @@ def world_range(cache, prim):
     return cache.ComputeWorldBound(prim).ComputeAlignedRange()
 
 
-def cad_to_world(cad_anchor, world_anchor, sx, sy, sz):
+def cad_to_world(cad_anchor, world_anchor, meters_per_unit):
     """CAD units map from X/Y/Z length/height/span to scene Y/Z/X."""
     cx, cy, cz = cad_anchor
     x, y, z = world_anchor
     return Gf.Matrix4d(
-        0, sy, 0, 0,
-        0, 0, sz, 0,
-        sx, 0, 0, 0,
-        x - sx * cz, y - sy * cx, z - sz * cy, 1,
+        0, meters_per_unit, 0, 0,
+        0, 0, meters_per_unit, 0,
+        meters_per_unit, 0, 0, 0,
+        x - meters_per_unit * cz, y - meters_per_unit * cx, z - meters_per_unit * cy, 1,
     )
 
 
 def cad_triangles(prim, xforms):
     """Yield source-assembly triangles, including referenced CAD parts."""
-    for part in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()):
+    parts = iter(Usd.PrimRange(prim, Usd.TraverseInstanceProxies()))
+    for part in parts:
+        # Only the original load-bearing surfaces determine the rope anchors.
+        if part.GetAttribute("smartPort:equipmentDetail").Get():
+            parts.PruneChildren()
+            continue
         if not part.IsA(UsdGeom.Mesh):
             continue
         mesh = UsdGeom.Mesh(part)
@@ -210,8 +217,8 @@ def camera_label(stage, path, number, bounds, body_to_world, equipment_center, m
                    right, body_inverse, materials[1])
 
 
-def build(cad_path):
-    source = Usd.Stage.Open(str(cad_path))
+def build(cad_path, output=OUTPUT):
+    source = paint_native_cad(cad_path, Path(output).parent)
     source_root = source.GetDefaultPrim()
     config = source_root.GetChild(source_root.GetName()).GetChild("tn__aaa0ab9")
     if not config or UsdGeom.GetStageUpAxis(source) != "Y" or UsdGeom.GetStageMetersPerUnit(source) != .001:
@@ -230,33 +237,24 @@ def build(cad_path):
         world_range(old_bounds, part).GetMidpoint()
         for part in legs.GetChildren() if "black_tire_axis_X_rolls_Y" in part.GetName()
     ]
-    scale = (max(p[0] for p in tires) - min(p[0] for p in tires)) / 23470
+    if len(tires) != 8:
+        raise ValueError("Expected eight original tires to locate the RTG06 parking position")
     track_center = sum(tires, Gf.Vec3d(0)) / len(tires)
     track_center[2] = 0
-    locks = []
-    for part in Usd.PrimRange(port.GetPrimAtPath(HOIST)):
-        if part.IsA(UsdGeom.Mesh) and "red_corner_lock_foot_" in str(part.GetPath()):
-            bounds = world_range(old_bounds, part)
-            locks.append(Gf.Vec3d(*bounds.GetMidpoint()[:2], bounds.GetMin()[2]))
-    if len(locks) != 4:
-        raise ValueError("Existing RTG06 corner locks are required to align the CAD spreader")
-    contact = sum(locks, Gf.Vec3d(0)) / len(locks)
-    lock_span_x = max(p[0] for p in locks) - min(p[0] for p in locks)
-    lock_span_y = max(p[1] for p in locks) - min(p[1] for p in locks)
-
-    frame_world = cad_to_world((9750, 0, 1235), track_center, scale, scale, scale)
-    trolley_world = cad_to_world((9750, 0, 1235), (contact[0], contact[1], 0), scale, scale, scale)
-    spreader_world = cad_to_world((9750, 9655, 1235), contact, lock_span_x / 2550, lock_span_y / 5852, scale)
-    placements = {GANTRY: frame_world, TROLLEY: trolley_world, HOIST: spreader_world,
-                  FRONT: spreader_world, REAR: spreader_world}
+    # All parts share a single assembly transformation at the reference pose.
+    # USD controller parents differ, so compensate each parent when authoring
+    # its local transform. This preserves both CAD distances and mounting points.
+    meters_per_unit = UsdGeom.GetStageMetersPerUnit(source)
+    cad_world = cad_to_world((9750, 0, 1235), track_center, meters_per_unit)
+    placements = {controller: cad_world for controller in (GANTRY, TROLLEY, HOIST, FRONT, REAR)}
 
     layer = Sdf.Layer.CreateAnonymous("rtg06_cad.usdc")
-    layer.documentation = "外四码头 CAD RTG fitted to yard 06 with its 32 native camera housings."
+    layer.documentation = "外四码头 RTG06 SolidWorks assembly in native proportions. Source millimetres converted to metres."
     stage = Usd.Stage.Open(layer)
     UsdGeom.Scope.Define(stage, source_root.GetPath())
     # Preserve the export's internal reference and material paths while moving
     # each assembly group under its corresponding scene motion controller.
-    for library in ("Prototypes", "Looks"):
+    for library in ("Looks", "Prototypes"):
         path = source_root.GetPath().AppendChild(library)
         Sdf.CopySpec(source_layer, path, layer, path)
     for path, matrix in placements.items():
@@ -271,6 +269,8 @@ def build(cad_path):
     root = stage.OverridePrim(RTG)
     UsdGeom.Imageable(root).CreateVisibilityAttr("inherited")
     root.CreateAttribute("source:assemblyName", Sdf.ValueTypeNames.String, custom=True).Set("外四码头轮胎吊（RTG）.SLDASM")
+    root.CreateAttribute("source:metersPerCadUnit", Sdf.ValueTypeNames.Double, custom=True).Set(meters_per_unit)
+    root.CreateAttribute("source:spreaderExtensionTravelM", Sdf.ValueTypeNames.Double, custom=True).Set(EXTENSION_TRAVEL_M)
     for path in (STATIC, STATIC_ROPES):
         UsdGeom.Imageable(stage.OverridePrim(path)).CreateVisibilityAttr("invisible")
     # RTG06 references the primary RTG's controls. Its session-mounted
@@ -326,12 +326,14 @@ def build(cad_path):
             for child in part.GetChildren():
                 if child.GetDisplayName().startswith("吊具-"):
                     for visual in child.GetChildren():
-                        # Above the telescoping arms, the sheaves and their
-                        # bearing supports are fixed to the hoist frame.
-                        parent = (HOIST if world_range(source_bounds, visual).GetMin()[1] >= 11100
-                                  else spreader_end(visual))
-                        copy(visual, parent, f"Spreader_{visual.GetName()}",
-                             transform=source_xforms.GetLocalToWorldTransform(visual))
+                        side = spreader_side(visual.GetName(), world_range(source_bounds, visual))
+                        parent = {-1: REAR, 0: HOIST, 1: FRONT}[side]
+                        pose = source_xforms.GetLocalToWorldTransform(visual)
+                        outer = copy(visual, parent, f"Spreader_{visual.GetName()}", transform=pose)
+                        if visual.GetName() in SLIDE_SIDES:
+                            opposite = FRONT if side < 0 else REAR
+                            inner = copy(visual, opposite, f"Spreader_{visual.GetName()}_Inner", transform=pose)
+                            author_slide_pair(visual, stage.GetPrimAtPath(outer), stage.GetPrimAtPath(inner))
                 else:
                     copy(child, spreader_end(child), transform=source_xforms.GetLocalToWorldTransform(child))
         elif name.startswith("小车架-"):
@@ -350,19 +352,23 @@ def build(cad_path):
     rope = UsdGeom.BasisCurves.Define(stage, ROPES)
     trolley_inverse = world_xforms.GetLocalToWorldTransform(port.GetPrimAtPath(TROLLEY)).GetInverse()
     width = .024
-    rope_points = cad_rope_points(config, source_bounds, source_xforms, trolley_world, spreader_world,
+    rope_points = cad_rope_points(config, source_bounds, source_xforms, cad_world, cad_world,
                                   trolley_inverse, width)
     rope.CreatePointsAttr(rope_points)
     rope.CreateCurveVertexCountsAttr([2] * (len(rope_points) // 2))
     rope.CreateWidthsAttr([width])
     rope.SetWidthsInterpolation(UsdGeom.Tokens.constant)
     rope.GetExtentAttr().Block()
-    if not layer.Export(str(OUTPUT)):
-        raise RuntimeError(f"Could not write {OUTPUT}")
-    print(f"Fitted RTG06 to the {23470 * scale:.3f} m yard gauge and mounted {len(cameras)} cameras")
+    if not layer.Export(str(output)):
+        raise RuntimeError(f"Could not write {output}")
+    print(f"RTG06 assembly: {meters_per_unit} metres per CAD unit, {len(cameras)} cameras. Saved {output}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cad_usdc", type=Path, help="HOOPS USD export of 外四码头轮胎吊（RTG）.SLDASM")
-    build(parser.parse_args().cad_usdc)
+    parser.add_argument("cad_usdc", nargs="?", type=Path,
+                        default=PROJECT / "omniverse/assets/rtg/Waigaoqiao_RTG_CAD_mm.usdc",
+                        help="Original millimetre HOOPS USD export of 外四码头轮胎吊（RTG）.SLDASM")
+    parser.add_argument("--output", type=Path, default=OUTPUT)
+    args = parser.parse_args()
+    build(args.cad_usdc, args.output)

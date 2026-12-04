@@ -1,7 +1,9 @@
 {
   "name": "Smart Port RTG Digital Twin",
   "version": "0.1.0",
-  "stage": "../scenes/smart_port.usda",
+  "stage": "../scenes/smart_port_waigaoqiao.usda",
+  "webStage": "../../outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda",
+  "demoStage": "../scenes/smart_port.usda",
   "sourceBlend": "../../blender/RTG_Model.blend",
   "metersPerUnit": 1.0,
   "upAxis": "Z",

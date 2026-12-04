@@ -92,6 +92,7 @@ class ViewportNavigation:
         self.min_distance, self.max_distance = MIN_DISTANCE, MAX_DISTANCE
         self.min_pitch, self.max_pitch = MIN_PITCH, MAX_PITCH
         self.max_pan, self.max_height = MAX_PAN, 180.0
+        self.site_pan_radius = 0.0
         self.home = (60.0, 20.0, 60.0)
         self.lens = (36.0, 20.25, 36 / (2 * math.tan(math.radians(55 / 2))))
 
@@ -117,6 +118,7 @@ class ViewportNavigation:
     def _attach(self, stage, viewport, reset=False):
         from pxr import Gf, UsdGeom
         if self.stage is not stage or str(viewport.camera_path) != CAMERA_PATH:
+            self.site_pan_radius = 0.0
             if self.stage is not stage:
                 # A new stage can reuse the same camera paths at different places.
                 self.focus_path, self.focus_local = RTG_PATH, (0.0, 5.0, 4.8)
@@ -151,6 +153,8 @@ class ViewportNavigation:
                     self.min_distance = min(MIN_DISTANCE, max(.5, delta.GetLength()*.5))
                     self.max_distance = max(MAX_DISTANCE, self.focus_radius*5, delta.GetLength()*1.3)
                     self.max_pan = max(MAX_PAN, min(150, self.focus_radius*.65))
+                    site_radius = prim.GetAttribute("smartport:navigationPanRadius")
+                    self.site_pan_radius = float(site_radius.Get() or 0) if site_radius else 0.0
                     self.max_height = max(180, center[2]+self.max_distance)
                     camera = UsdGeom.Camera(prim)
                     self.lens = (camera.GetHorizontalApertureAttr().Get(), camera.GetVerticalApertureAttr().Get(), camera.GetFocalLengthAttr().Get())
@@ -181,7 +185,7 @@ class ViewportNavigation:
         self.yaw %= 360
         radius = math.hypot(*self.pan)
         # Tighten panning when zoomed in so the model cannot leave the frame.
-        pan_limit = min(self.max_pan, self.distance * .25)
+        pan_limit = self.site_pan_radius or min(self.max_pan, self.distance * .25)
         if radius > pan_limit:
             self.pan = [v * pan_limit / radius for v in self.pan]
 
@@ -210,6 +214,7 @@ class ViewportNavigation:
                 prim.CreateAttribute("smartport:navigationTarget", Sdf.ValueTypeNames.String, custom=True).Set(self.focus_path)
                 prim.CreateAttribute("smartport:navigationCenter", Sdf.ValueTypeNames.Vector3d, custom=True).Set(self._anchor(self.stage))
                 prim.CreateAttribute("smartport:navigationRadius", Sdf.ValueTypeNames.Double, custom=True).Set(self.focus_radius)
+                prim.CreateAttribute("smartport:navigationPanRadius", Sdf.ValueTypeNames.Double, custom=True).Set(self.site_pan_radius)
                 transform = prim.GetAttribute("xformOp:transform")
                 if not transform:
                     transform = UsdGeom.Xformable(prim).AddTransformOp().GetAttr()

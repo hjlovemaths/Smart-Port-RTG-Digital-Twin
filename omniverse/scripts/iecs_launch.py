@@ -8,14 +8,19 @@ PROJECT=Path(__file__).resolve().parents[2]
 
 
 def launch(restart=False,stage=None,**runtime_options):
+    if stage is None:
+        import omni.usd
+        stage = omni.usd.get_context().get_stage()
+    if not stage:
+        raise ValueError('Open smart_port.usda before launching IECS.')
+    world = stage.GetPrimAtPath('/World')
+    layout = world.GetAttribute('smartPort:operatingLayout') if world else None
+    if layout and layout.Get() == 'site_visual':
+        raise ValueError('外四港 USD 已布置设备。IECS 需要先标定外四港的作业路线和交接位置。')
     old=getattr(builtins,'_iecs_runtime',None)
     if old and not old.closed and not restart:
-        if stage is not None and stage!=old.stage:
+        if stage!=old.stage:
             raise ValueError('IECS belongs to another stage; use restart=True explicitly.')
-        if stage is None:
-            import omni.usd
-            if omni.usd.get_context().get_stage()!=old.stage:
-                raise ValueError('Stage changed; use restart=True explicitly.')
         if old.window:old.window.visible=True
         return old
     if old and not old.closed:old.close()
@@ -37,10 +42,6 @@ def launch(restart=False,stage=None,**runtime_options):
             if previous is None:sys.modules.pop(name,None)
             else:sys.modules[name]=previous
             raise
-    if stage is None:
-        import omni.usd
-        stage=omni.usd.get_context().get_stage()
-    if not stage:raise ValueError('Open smart_port.usda before launching IECS.')
     runtime=sys.modules['iecs_runtime'].Runtime(stage,**runtime_options)
     builtins._iecs_runtime=runtime
     if runtime.window:runtime.render_ui()

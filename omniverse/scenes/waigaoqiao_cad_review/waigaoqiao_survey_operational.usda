@@ -1,0 +1,30 @@
+#usda 1.0
+(
+    customLayerData = {
+        dictionary cameraSettings = {
+            dictionary Perspective = {
+                double3 position = (-417.111353133583, 164.36852180826992, 41.556)
+                double3 target = (-359.4306936594343, 175.41123536188994, 9.556000000000001)
+            }
+            string boundCamera = "/World/SurveyScaleViews/CAD06_Yard1C45"
+        }
+        dictionary surveyScale = {
+            string comparison = "Raw CAD RTG_06, 1C/45, six external ISO container envelopes"
+            string horizontalGeometry = "IECS source GIS plan in local ENU"
+        }
+    }
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./waigaoqiao_survey_rtgs.usdc@,
+        @./waigaoqiao_survey_guides.usdc@,
+        @./waigaoqiao_survey_quay.usdc@,
+        @./waigaoqiao_survey_scale.usda@
+    ]
+    upAxis = "Z"
+)
+
+def Xform "World"
+{
+}
+

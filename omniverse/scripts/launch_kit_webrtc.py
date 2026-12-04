@@ -89,7 +89,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kit-root", type=Path,
                         default=Path(os.environ.get("SMARTPORT_KIT_ROOT", "D:/Software/kit-app-template")))
-    parser.add_argument("--stage", type=Path, default=PROJECT_ROOT / "omniverse/scenes/smart_port.usda")
+    parser.add_argument("--stage", type=Path, help="USD stage to open (defaults to the configured project stage)")
     parser.add_argument("--width", type=int, default=2560)
     parser.add_argument("--height", type=int, default=1440)
     parser.add_argument("--fps", type=int, default=60)
@@ -100,6 +100,10 @@ def main() -> int:
     parser.add_argument("--stream-port", type=int, default=47998)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.stage is None:
+        config_path = PROJECT_ROOT / "omniverse/config/project.json"
+        project = json.loads(config_path.read_text(encoding="utf-8"))
+        args.stage = config_path.parent / project.get("webStage", project["stage"])
     if min(args.width, args.height, args.fps) <= 0 or args.width % 2 or args.height % 2:
         parser.error("Width and height must be positive even numbers; FPS must be positive")
     if any(not 1 <= port <= 65535 for port in (args.http_port, args.signal_port, args.stream_port)):

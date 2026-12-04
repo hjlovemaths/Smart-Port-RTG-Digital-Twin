@@ -133,6 +133,10 @@ class VisualRTG:
             root+path.removeprefix(PRIMARY_ROOT) for path in (GANTRY_PATH,TROLLEY_PATH,HOIST_PATH,ROPE_SYSTEM_PATH))
         self.ops=[];self.bases=[];self.directions=[];self.offset=[0.,0.,0.];self.goal=list(self.offset)
         self.telescopes=[];self.telescoping_offset=0.
+        rig = stage.GetPrimAtPath(root)
+        cad_extension = rig.GetAttribute('source:spreaderExtensionTravelM').Get() if rig else None
+        self.spreader_rest_ft = 20 if cad_extension else 40
+        self.spreader_travel_m = cad_extension or SPREADER_TELESCOPE_TRAVEL_M
         try:self.prepare()
         except Exception:self.close();raise
 
@@ -174,13 +178,15 @@ class VisualRTG:
             self.ops.append(self.task_matrix(prim,base));self.bases.append(base)
         values=[];live_name='xformOp:translate:'+SPREADER_LIVE_TELESCOPE_OP_SUFFIX
         for side,sign in (('FRONT',1),('REAR',-1)):
+            if self.spreader_rest_ft == 20:
+                sign = -sign
             prim=stage.GetPrimAtPath(self.hoist_path+'/ANIM_CTRL_SPREADER_TELESCOPE_'+side)
             current=prim.GetAttribute(live_name)
             value=Gf.Vec3d(current.Get()) if current and current.Get() is not None else Gf.Vec3d(0)
-            contraction=sign*value[1]
-            if not math.isfinite(contraction) or not -.001<=contraction<=SPREADER_TELESCOPE_TRAVEL_M+.001:
+            offset=sign*value[1]
+            if not math.isfinite(offset) or not -.001<=offset<=self.spreader_travel_m+.001:
                 raise ValueError('当前RTG吊具伸缩状态无效，请先复位吊具')
-            values.append(contraction)
+            values.append(offset)
             base=Gf.Matrix4d(1)
             for old_op in UsdGeom.Xformable(prim).GetOrderedXformOps():
                 if old_op.GetOpName()!=live_name:base=old_op.GetOpTransform(Usd.TimeCode.Default())*base
@@ -211,7 +217,8 @@ class VisualRTG:
             if value is None:return None
             values.append(sign*value[1])
         if len(values)!=2 or abs(values[0]-values[1])>.001:return None
-        return 40-20*(sum(values)/2)/SPREADER_TELESCOPE_TRAVEL_M
+        progress = (sum(values)/2) / self.spreader_travel_m
+        return 20 + 20*progress if self.spreader_rest_ft == 20 else 40 - 20*progress
 
     @property
     def spreader_ready(self):
@@ -226,7 +233,7 @@ class VisualRTG:
         return True
 
     def tick_spreader(self,dt):
-        target=SPREADER_TELESCOPE_TRAVEL_M if self.target_size_ft==20 else 0.
+        target = 0. if self.target_size_ft == self.spreader_rest_ft else self.spreader_travel_m
         delta=target-self.telescoping_offset
         self.telescoping_offset+=max(-SPREADER_TELESCOPE_SPEED_M_S*dt,min(SPREADER_TELESCOPE_SPEED_M_S*dt,delta))
         with Sdf.ChangeBlock():

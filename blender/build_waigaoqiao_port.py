@@ -18,6 +18,7 @@ from mathutils.geometry import delaunay_2d_cdt
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
+from waigaoqiao_arrows import build_lane_arrows
 from waigaoqiao_bays import build_bays, collection, mesh_object
 from waigaoqiao_iecs import LocalENU, geojson_features, shapefile_features
 
@@ -75,7 +76,7 @@ def make_materials():
         "road": "758591", "work_road": "5B6D79", "quay_road": "A3AEB4",
         "bridge_road": "AAB6BF", "yard": "547E89", "yard_focus": "2C909E",
         "bay": "72A8AA", "bay_focus": "55BDC5", "guide": "E3B66B",
-        "paint": "E8F4F1", "white_line": "D4DEE1", "yellow_line": "D4AD62",
+        "paint": "E8F4F1", "arrow_paint": "F3F4E9", "white_line": "D4DEE1", "yellow_line": "D4AD62",
         "virtual": "5DABC3", "path": "69D5DA", "crossing": "EAAE70",
         "platform": "959F8D", "footprint": "BBC0B4", "rail": "DC9059",
     }
@@ -403,6 +404,7 @@ def add_notes(scene, counts):
     notes.write(
         "外高桥港区四期｜上海沪东集装箱码头\n\n"
         "01 实测底图：按 IECS 经纬度投影导入道路面、物理标线和原始堆场。\n"
+        "车道方向箭头根据实体车道行进方向和允许转向生成。箭头形状和落点为绘制示意。\n"
         "02 项目尺寸贝位：在原堆场中心附近按原朝向布置项目贝位。奇贝长 2.475 m、宽 20 m、"
         "节距 2.675 m；偶贝跨相邻两个奇贝，长 5.15 m。\n"
         "03 交通路径：显示道路中心线、车道中心线、路口转向及设施接线。曲线对象的自定义属性保存"
@@ -419,19 +421,22 @@ def add_notes(scene, counts):
     )
 
 
-def render_previews(scene, overview, library, library_camera, map_layer, library_layer, output):
-    for active_scene, camera, active_layer, filename in (
-        (scene, overview, map_layer, "外四港_总图.png"),
-        (library, library_camera, library_layer, "外四港_15至45贝位.png"),
+def render_previews(scene, overview, lane_camera, library, library_camera, map_layer, library_layer, output):
+    for active_scene, camera, active_layer, filename, resolution in (
+        (scene, overview, map_layer, "外四港_总图.png", (2100, 1840)),
+        (scene, lane_camera, map_layer, "外四港_车道箭头.png", (1600, 960)),
+        (library, library_camera, library_layer, "外四港_15至45贝位.png", (2400, 220)),
     ):
         bpy.context.window.scene = active_scene
         bpy.context.window.view_layer = active_layer
         active_scene.camera = camera
+        active_scene.render.resolution_x, active_scene.render.resolution_y = resolution
         active_scene.render.filepath = str(output / filename)
         bpy.ops.render.render(write_still=True, layer=active_layer.name)
 
 
 def main(args):
+    output = (ROOT / args.output).resolve()
     project = LocalENU(*ORIGIN)
     roads, features = load_layers(project)
     scene = bpy.context.scene
@@ -465,9 +470,11 @@ def main(args):
     build_ground(ground, roads, materials)
     build_roads(road_layer, roads, features["road_vector"], materials)
     build_lane_markings(painted, paths, features, materials)
+    arrow_stats = build_lane_arrows(painted, features["lane_vector"], materials["arrow_paint"])
     build_rails(rails, materials)
     build_fixtures(fixtures, features, materials)
     bay_stats = build_bays(features["obj_bayposition"], mapped, fitted, copy_root, materials)
+    lane_camera = make_camera(scene, cameras, "Lane arrows close-up · 15/25", enu((-223, 192)), 142, QUAY_ANGLE)
     overview = make_camera(scene, cameras, "Terminal overview", enu((-85, -30)), 2000, QUAY_ANGLE)
     configure_viewport(enu((-85, -30)), 1900)
 
@@ -490,17 +497,18 @@ def main(args):
     counts = {name: len(records) for name, records in features.items()}
     counts["tb_road_belt"] = len(roads)
     counts["road_classes"] = dict(Counter(attrs["rfc"] for attrs, _ in roads))
+    counts["lane_arrows"] = arrow_stats
     counts.update(bay_stats)
     add_notes(scene, counts)
 
-    args.output.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     bpy.context.window.scene = scene
     bpy.context.window.view_layer = map_layer
     bpy.context.preferences.filepaths.save_version = 0
-    bpy.ops.wm.save_as_mainfile(filepath=str(args.output / "外四港码头.blend"), compress=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(output / "外四港码头.blend"), compress=True)
     print("WAIGAOQIAO_MODEL " + json.dumps(counts, ensure_ascii=True), flush=True)
     if args.render:
-        render_previews(scene, overview, library, library_camera, map_layer, library_layer, args.output)
+        render_previews(scene, overview, lane_camera, library, library_camera, map_layer, library_layer, output)
 
 
 if __name__ == "__main__":

@@ -520,10 +520,11 @@ C01-C33。需要重建当前会话相机时可再次调用 `create_rtg_virtual_c
 
 先保存场景并关闭当前 Kit，然后双击项目根目录的
 `start_webrtc_headless_2k.cmd`。它使用 `--no-window` 在后台打开
-`omniverse/scenes/smart_port.usda`，自动启动 `2560×1440 @ 60 FPS` 的
+`outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda`，自动启动 `2560×1440 @ 60 FPS` 的
 WebRTC 服务。浏览器打开 `http://localhost:8011` 后自动连接 2K 视频流，
 页面只显示画面，隐藏网页标题、连接按钮与白色外边距。
 双击根目录的 `open_port_view.cmd` 可通过 Edge 独立画面窗口打开；
+两个 WebRTC 入口都读取 `omniverse/config/project.json` 的 `webStage`。运行原有装卸演示时，可用 `start_webrtc_balanced.cmd --stage omniverse/scenes/smart_port.usda`。
 在普通浏览器窗口中按 `F11` 可隐藏标签页和地址栏。
 需要原连接控制栏时，打开 `http://localhost:8011/?controls=1`；
 纯画面入口可用 `?resolution=1920x1080` 显式选择 1080p。

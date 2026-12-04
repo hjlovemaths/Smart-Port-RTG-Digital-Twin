@@ -539,7 +539,8 @@ class AgentWebBridge:
         if stage is not None and stage is not self._rtg_visibility_stage:
             # Wait for the saved port stage to finish loading before applying
             # the renderer workaround. Never edit its source assets/layers.
-            if stage.GetPrimAtPath("/World/PortAndRTG/SMART_PORT_STATIC_RTG_YARD_M60"):
+            demo_rtg = stage.GetPrimAtPath("/World/PortAndRTG/SMART_PORT_STATIC_RTG_YARD_M60")
+            if demo_rtg and demo_rtg.IsActive():
                 from .viewport_navigation import ensure_complete_rtg_instances
                 ensure_complete_rtg_instances(stage)
                 # Mount/reload the saved berth geometry without reopening the
@@ -561,6 +562,9 @@ class AgentWebBridge:
 
                     install_sim_housings(stage)
                     install_sim_housings(stage, STS_MOUNTS, housing_scale=.46)
+                self._rtg_visibility_stage = stage
+            elif demo_rtg:
+                # A composed site can deliberately deactivate the demo layout.
                 self._rtg_visibility_stage = stage
         for _ in range(8):
             try:
@@ -801,6 +805,13 @@ class AgentWebBridge:
             import rtg_viewport_only_livestream as stream
             from pxr import Usd
             stage=omni.usd.get_context().get_stage()
+            viewport=get_viewport_from_window_name('Viewport') or get_active_viewport()
+            if viewport is None:raise ValueError('管理员视口尚未就绪')
+            start_camera = stream.authored_start_camera(stage)
+            if start_camera:
+                stream._stop_rtg_camera_follow()
+                viewport.camera_path = start_camera
+                return {'ok': True, 'camera_path': start_camera}
             info=stream._ensure_rtg_follow_camera(stage)
             if not info:raise ValueError('RTG初始视角尚未就绪')
             path,transform,center=info;target=stream._rtg_follow_target_world(stage)
@@ -809,8 +820,6 @@ class AgentWebBridge:
             runtime=getattr(panel,'_runtime',None)
             if runtime:
                 runtime.follow=runtime.follow_viewport=None;runtime.pause_transfer_camera('manual')
-            viewport=get_viewport_from_window_name('Viewport') or get_active_viewport()
-            if viewport is None:raise ValueError('管理员视口尚未就绪')
             viewport.camera_path=path
             stream._start_rtg_camera_follow()
             return {'ok':True,'camera_path':path}

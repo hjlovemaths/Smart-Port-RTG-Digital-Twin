@@ -1,0 +1,1818 @@
+#usda 1.0
+(
+    customLayerData = {
+        dictionary cameraSettings = {
+            string boundCamera = "/World/Port_Overview"
+        }
+        dictionary smartPort = {
+            bool dispatchCalibrated = 0
+            string layout = "waigaoqiao_phase4"
+        }
+    }
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./Waigaoqiao_Population.usdc@,
+        @./Waigaoqiao_Port.usdc@,
+        @./Waigaoqiao_SiteData.usdc@
+    ]
+    upAxis = "Z"
+)
+
+over "World"
+{
+    over "PortMapData"
+    {
+        over "Yard_1C"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1C>,
+                </World/OtherSingleBayLabels_Yard_1C>,
+                </World/SingleBays_Yard_1C>,
+                </World/SingleBays_Yard_1C_Bay_045>,
+                </World/Yard_1C_Bay_045_Number>,
+                </World/Yard_1C_Bay_045_Panel>,
+                </World/Yard_1C_RTGTireMarkings>,
+                </World/Yard_1C_RoadsideWheelSurface>,
+                </World/Yard_1C_StacksideWheelSurface>,
+                </World/Yard_1C_YardCode>,
+                </World/Yard_1C_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1G"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1G>,
+                </World/OtherSingleBayLabels_Yard_1G>,
+                </World/SingleBays_Yard_1G>,
+                </World/Yard_1G_RTGTireMarkings>,
+                </World/Yard_1G_RoadsideWheelSurface>,
+                </World/Yard_1G_StacksideWheelSurface>,
+                </World/Yard_1G_YardCode>,
+                </World/Yard_1G_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_T8"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_T8>,
+                </World/Yard_T8_YardCode>,
+                </World/Yard_T8_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_42"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_42>,
+                </World/OtherSingleBayLabels_Yard_42>,
+                </World/SingleBays_Yard_42>,
+                </World/Yard_42_RTGTireMarkings>,
+                </World/Yard_42_RoadsideWheelSurface>,
+                </World/Yard_42_StacksideWheelSurface>,
+                </World/Yard_42_YardCode>,
+                </World/Yard_42_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2Q"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_2Q>,
+                </World/Yard_2Q_YardCode>,
+                </World/Yard_2Q_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2D"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2D>,
+                </World/OtherSingleBayLabels_Yard_2D>,
+                </World/SingleBays_Yard_2D>,
+                </World/Yard_2D_RTGTireMarkings>,
+                </World/Yard_2D_RoadsideWheelSurface>,
+                </World/Yard_2D_StacksideWheelSurface>,
+                </World/Yard_2D_YardCode>,
+                </World/Yard_2D_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_31"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_31>,
+                </World/OtherSingleBayLabels_Yard_31>,
+                </World/SingleBays_Yard_31>,
+                </World/Yard_31_RTGTireMarkings>,
+                </World/Yard_31_RoadsideWheelSurface>,
+                </World/Yard_31_StacksideWheelSurface>,
+                </World/Yard_31_YardCode>,
+                </World/Yard_31_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_35"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_35>,
+                </World/OtherSingleBayLabels_Yard_35>,
+                </World/SingleBays_Yard_35>,
+                </World/Yard_35_RTGTireMarkings>,
+                </World/Yard_35_RoadsideWheelSurface>,
+                </World/Yard_35_StacksideWheelSurface>,
+                </World/Yard_35_YardCode>,
+                </World/Yard_35_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_22"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_22>,
+                </World/OtherSingleBayLabels_Yard_22>,
+                </World/SingleBays_Yard_22>,
+                </World/Yard_22_RTGTireMarkings>,
+                </World/Yard_22_RoadsideWheelSurface>,
+                </World/Yard_22_StacksideWheelSurface>,
+                </World/Yard_22_YardCode>,
+                </World/Yard_22_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2L"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2L>,
+                </World/OtherSingleBayLabels_Yard_2L>,
+                </World/SingleBays_Yard_2L>,
+                </World/Yard_2L_RTGTireMarkings>,
+                </World/Yard_2L_RoadsideWheelSurface>,
+                </World/Yard_2L_StacksideWheelSurface>,
+                </World/Yard_2L_YardCode>,
+                </World/Yard_2L_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_HA"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_HA>,
+                </World/Yard_HA_YardCode>,
+                </World/Yard_HA_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2A"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2A>,
+                </World/OtherSingleBayLabels_Yard_2A>,
+                </World/SingleBays_Yard_2A>,
+                </World/Yard_2A_RTGTireMarkings>,
+                </World/Yard_2A_RoadsideWheelSurface>,
+                </World/Yard_2A_StacksideWheelSurface>,
+                </World/Yard_2A_YardCode>,
+                </World/Yard_2A_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_15"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_15>,
+                </World/OtherSingleBayLabels_Yard_15>,
+                </World/SingleBays_Yard_15>,
+                </World/Yard_15_RTGTireMarkings>,
+                </World/Yard_15_RoadsideWheelSurface>,
+                </World/Yard_15_StacksideWheelSurface>,
+                </World/Yard_15_YardCode>,
+                </World/Yard_15_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_HB"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_HB>,
+                </World/Yard_HB_YardCode>,
+                </World/Yard_HB_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3D"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3D>,
+                </World/OtherSingleBayLabels_Yard_3D>,
+                </World/SingleBays_Yard_3D>,
+                </World/Yard_3D_RTGTireMarkings>,
+                </World/Yard_3D_RoadsideWheelSurface>,
+                </World/Yard_3D_StacksideWheelSurface>,
+                </World/Yard_3D_YardCode>,
+                </World/Yard_3D_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3L"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3L>,
+                </World/OtherSingleBayLabels_Yard_3L>,
+                </World/SingleBays_Yard_3L>,
+                </World/Yard_3L_RTGTireMarkings>,
+                </World/Yard_3L_RoadsideWheelSurface>,
+                </World/Yard_3L_StacksideWheelSurface>,
+                </World/Yard_3L_YardCode>,
+                </World/Yard_3L_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_16"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_16>,
+                </World/OtherSingleBayLabels_Yard_16>,
+                </World/SingleBays_Yard_16>,
+                </World/Yard_16_RTGTireMarkings>,
+                </World/Yard_16_RoadsideWheelSurface>,
+                </World/Yard_16_StacksideWheelSurface>,
+                </World/Yard_16_YardCode>,
+                </World/Yard_16_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1M"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1M>,
+                </World/OtherSingleBayLabels_Yard_1M>,
+                </World/SingleBays_Yard_1M>,
+                </World/Yard_1M_YardCode>,
+                </World/Yard_1M_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_T2"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_T2>,
+                </World/Yard_T2_YardCode>,
+                </World/Yard_T2_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1E"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1E>,
+                </World/OtherSingleBayLabels_Yard_1E>,
+                </World/SingleBays_Yard_1E>,
+                </World/Yard_1E_RTGTireMarkings>,
+                </World/Yard_1E_RoadsideWheelSurface>,
+                </World/Yard_1E_StacksideWheelSurface>,
+                </World/Yard_1E_YardCode>,
+                </World/Yard_1E_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1B"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1B>,
+                </World/OtherSingleBayLabels_Yard_1B>,
+                </World/SingleBays_Yard_1B>,
+                </World/Yard_1B_RTGTireMarkings>,
+                </World/Yard_1B_RoadsideWheelSurface>,
+                </World/Yard_1B_StacksideWheelSurface>,
+                </World/Yard_1B_YardCode>,
+                </World/Yard_1B_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_26"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_26>,
+                </World/OtherSingleBayLabels_Yard_26>,
+                </World/SingleBays_Yard_26>,
+                </World/Yard_26_RTGTireMarkings>,
+                </World/Yard_26_RoadsideWheelSurface>,
+                </World/Yard_26_StacksideWheelSurface>,
+                </World/Yard_26_YardCode>,
+                </World/Yard_26_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3N"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3N>,
+                </World/OtherSingleBayLabels_Yard_3N>,
+                </World/SingleBays_Yard_3N>,
+                </World/Yard_3N_YardCode>,
+                </World/Yard_3N_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_25"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_25>,
+                </World/OtherSingleBayLabels_Yard_25>,
+                </World/SingleBays_Yard_25>,
+                </World/Yard_25_RTGTireMarkings>,
+                </World/Yard_25_RoadsideWheelSurface>,
+                </World/Yard_25_StacksideWheelSurface>,
+                </World/Yard_25_YardCode>,
+                </World/Yard_25_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_14"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_14>,
+                </World/OtherSingleBayLabels_Yard_14>,
+                </World/SingleBays_Yard_14>,
+                </World/Yard_14_RTGTireMarkings>,
+                </World/Yard_14_RoadsideWheelSurface>,
+                </World/Yard_14_StacksideWheelSurface>,
+                </World/Yard_14_YardCode>,
+                </World/Yard_14_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_10"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_10>,
+                </World/OtherSingleBayLabels_Yard_10>,
+                </World/SingleBays_Yard_10>,
+                </World/Yard_10_RTGTireMarkings>,
+                </World/Yard_10_RoadsideWheelSurface>,
+                </World/Yard_10_StacksideWheelSurface>,
+                </World/Yard_10_YardCode>,
+                </World/Yard_10_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3A"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3A>,
+                </World/OtherSingleBayLabels_Yard_3A>,
+                </World/SingleBays_Yard_3A>,
+                </World/Yard_3A_RTGTireMarkings>,
+                </World/Yard_3A_RoadsideWheelSurface>,
+                </World/Yard_3A_StacksideWheelSurface>,
+                </World/Yard_3A_YardCode>,
+                </World/Yard_3A_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_S1"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_S1>,
+                </World/Yard_S1_YardCode>,
+                </World/Yard_S1_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1J"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1J>,
+                </World/OtherSingleBayLabels_Yard_1J>,
+                </World/SingleBays_Yard_1J>,
+                </World/Yard_1J_RTGTireMarkings>,
+                </World/Yard_1J_RoadsideWheelSurface>,
+                </World/Yard_1J_StacksideWheelSurface>,
+                </World/Yard_1J_YardCode>,
+                </World/Yard_1J_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_38"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_38>,
+                </World/OtherSingleBayLabels_Yard_38>,
+                </World/SingleBays_Yard_38>,
+                </World/Yard_38_RTGTireMarkings>,
+                </World/Yard_38_RoadsideWheelSurface>,
+                </World/Yard_38_StacksideWheelSurface>,
+                </World/Yard_38_YardCode>,
+                </World/Yard_38_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_W0"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_W0>,
+                </World/Yard_W0_YardCode>,
+                </World/Yard_W0_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_W2"
+        {
+            custom rel iecs:geometry = [
+                </World/OtherSingleBayLabels_Yard_W2>,
+                </World/SingleBays_Yard_W2>,
+                </World/Yard_W2_YardCode>,
+                </World/Yard_W2_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_4A"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_4A>,
+                </World/OtherSingleBayLabels_Yard_4A>,
+                </World/SingleBays_Yard_4A>,
+                </World/Yard_4A_RTGTireMarkings>,
+                </World/Yard_4A_RoadsideWheelSurface>,
+                </World/Yard_4A_StacksideWheelSurface>,
+                </World/Yard_4A_YardCode>,
+                </World/Yard_4A_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3F"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3F>,
+                </World/OtherSingleBayLabels_Yard_3F>,
+                </World/SingleBays_Yard_3F>,
+                </World/Yard_3F_RTGTireMarkings>,
+                </World/Yard_3F_RoadsideWheelSurface>,
+                </World/Yard_3F_StacksideWheelSurface>,
+                </World/Yard_3F_YardCode>,
+                </World/Yard_3F_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_45"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_45>,
+                </World/OtherSingleBayLabels_Yard_45>,
+                </World/SingleBays_Yard_45>,
+                </World/Yard_45_RTGTireMarkings>,
+                </World/Yard_45_RoadsideWheelSurface>,
+                </World/Yard_45_StacksideWheelSurface>,
+                </World/Yard_45_YardCode>,
+                </World/Yard_45_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2B"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2B>,
+                </World/OtherSingleBayLabels_Yard_2B>,
+                </World/SingleBays_Yard_2B>,
+                </World/Yard_2B_RTGTireMarkings>,
+                </World/Yard_2B_RoadsideWheelSurface>,
+                </World/Yard_2B_StacksideWheelSurface>,
+                </World/Yard_2B_YardCode>,
+                </World/Yard_2B_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1L"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1L>,
+                </World/OtherSingleBayLabels_Yard_1L>,
+                </World/SingleBays_Yard_1L>,
+                </World/Yard_1L_RTGTireMarkings>,
+                </World/Yard_1L_RoadsideWheelSurface>,
+                </World/Yard_1L_StacksideWheelSurface>,
+                </World/Yard_1L_YardCode>,
+                </World/Yard_1L_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_S2"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_S2>,
+                </World/Yard_S2_YardCode>,
+                </World/Yard_S2_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2J"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2J>,
+                </World/OtherSingleBayLabels_Yard_2J>,
+                </World/SingleBays_Yard_2J>,
+                </World/Yard_2J_RTGTireMarkings>,
+                </World/Yard_2J_RoadsideWheelSurface>,
+                </World/Yard_2J_StacksideWheelSurface>,
+                </World/Yard_2J_YardCode>,
+                </World/Yard_2J_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3C"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3C>,
+                </World/OtherSingleBayLabels_Yard_3C>,
+                </World/SingleBays_Yard_3C>,
+                </World/Yard_3C_RTGTireMarkings>,
+                </World/Yard_3C_RoadsideWheelSurface>,
+                </World/Yard_3C_StacksideWheelSurface>,
+                </World/Yard_3C_YardCode>,
+                </World/Yard_3C_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_4F"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_4F>,
+                </World/OtherSingleBayLabels_Yard_4F>,
+                </World/SingleBays_Yard_4F>,
+                </World/Yard_4F_RTGTireMarkings>,
+                </World/Yard_4F_RoadsideWheelSurface>,
+                </World/Yard_4F_StacksideWheelSurface>,
+                </World/Yard_4F_YardCode>,
+                </World/Yard_4F_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2H"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2H>,
+                </World/OtherSingleBayLabels_Yard_2H>,
+                </World/SingleBays_Yard_2H>,
+                </World/Yard_2H_RTGTireMarkings>,
+                </World/Yard_2H_RoadsideWheelSurface>,
+                </World/Yard_2H_StacksideWheelSurface>,
+                </World/Yard_2H_YardCode>,
+                </World/Yard_2H_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3M"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3M>,
+                </World/OtherSingleBayLabels_Yard_3M>,
+                </World/SingleBays_Yard_3M>,
+                </World/Yard_3M_YardCode>,
+                </World/Yard_3M_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_47"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_47>,
+                </World/OtherSingleBayLabels_Yard_47>,
+                </World/SingleBays_Yard_47>,
+                </World/Yard_47_RTGTireMarkings>,
+                </World/Yard_47_RoadsideWheelSurface>,
+                </World/Yard_47_StacksideWheelSurface>,
+                </World/Yard_47_YardCode>,
+                </World/Yard_47_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2R"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_2R>,
+                </World/Yard_2R_YardCode>,
+                </World/Yard_2R_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2C"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2C>,
+                </World/OtherSingleBayLabels_Yard_2C>,
+                </World/SingleBays_Yard_2C>,
+                </World/Yard_2C_RTGTireMarkings>,
+                </World/Yard_2C_RoadsideWheelSurface>,
+                </World/Yard_2C_StacksideWheelSurface>,
+                </World/Yard_2C_YardCode>,
+                </World/Yard_2C_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_13"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_13>,
+                </World/OtherSingleBayLabels_Yard_13>,
+                </World/SingleBays_Yard_13>,
+                </World/Yard_13_RTGTireMarkings>,
+                </World/Yard_13_RoadsideWheelSurface>,
+                </World/Yard_13_StacksideWheelSurface>,
+                </World/Yard_13_YardCode>,
+                </World/Yard_13_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_N9"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_N9>,
+                </World/OtherSingleBayLabels_Yard_N9>,
+                </World/SingleBays_Yard_N9>,
+                </World/Yard_N9_RTGTireMarkings>,
+                </World/Yard_N9_RoadsideWheelSurface>,
+                </World/Yard_N9_StacksideWheelSurface>,
+                </World/Yard_N9_YardCode>,
+                </World/Yard_N9_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_23"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_23>,
+                </World/OtherSingleBayLabels_Yard_23>,
+                </World/SingleBays_Yard_23>,
+                </World/Yard_23_RTGTireMarkings>,
+                </World/Yard_23_RoadsideWheelSurface>,
+                </World/Yard_23_StacksideWheelSurface>,
+                </World/Yard_23_YardCode>,
+                </World/Yard_23_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_46"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_46>,
+                </World/OtherSingleBayLabels_Yard_46>,
+                </World/SingleBays_Yard_46>,
+                </World/Yard_46_RTGTireMarkings>,
+                </World/Yard_46_RoadsideWheelSurface>,
+                </World/Yard_46_StacksideWheelSurface>,
+                </World/Yard_46_YardCode>,
+                </World/Yard_46_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_4E"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_4E>,
+                </World/OtherSingleBayLabels_Yard_4E>,
+                </World/SingleBays_Yard_4E>,
+                </World/Yard_4E_RTGTireMarkings>,
+                </World/Yard_4E_RoadsideWheelSurface>,
+                </World/Yard_4E_StacksideWheelSurface>,
+                </World/Yard_4E_YardCode>,
+                </World/Yard_4E_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_93"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_93>,
+                </World/Yard_93_YardCode>,
+                </World/Yard_93_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_WL"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_WL>,
+                </World/Yard_WL_YardCode>,
+                </World/Yard_WL_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1A"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1A>,
+                </World/OtherSingleBayLabels_Yard_1A>,
+                </World/SingleBays_Yard_1A>,
+                </World/Yard_1A_RTGTireMarkings>,
+                </World/Yard_1A_RoadsideWheelSurface>,
+                </World/Yard_1A_StacksideWheelSurface>,
+                </World/Yard_1A_YardCode>,
+                </World/Yard_1A_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_11"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_11>,
+                </World/OtherSingleBayLabels_Yard_11>,
+                </World/SingleBays_Yard_11>,
+                </World/Yard_11_RTGTireMarkings>,
+                </World/Yard_11_RoadsideWheelSurface>,
+                </World/Yard_11_StacksideWheelSurface>,
+                </World/Yard_11_YardCode>,
+                </World/Yard_11_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_HC"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_HC>,
+                </World/Yard_HC_YardCode>,
+                </World/Yard_HC_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_28"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_28>,
+                </World/OtherSingleBayLabels_Yard_28>,
+                </World/SingleBays_Yard_28>,
+                </World/Yard_28_RTGTireMarkings>,
+                </World/Yard_28_RoadsideWheelSurface>,
+                </World/Yard_28_StacksideWheelSurface>,
+                </World/Yard_28_YardCode>,
+                </World/Yard_28_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1K"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1K>,
+                </World/OtherSingleBayLabels_Yard_1K>,
+                </World/SingleBays_Yard_1K>,
+                </World/Yard_1K_RTGTireMarkings>,
+                </World/Yard_1K_RoadsideWheelSurface>,
+                </World/Yard_1K_StacksideWheelSurface>,
+                </World/Yard_1K_YardCode>,
+                </World/Yard_1K_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2M"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2M>,
+                </World/OtherSingleBayLabels_Yard_2M>,
+                </World/SingleBays_Yard_2M>,
+                </World/Yard_2M_YardCode>,
+                </World/Yard_2M_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_4C"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_4C>,
+                </World/OtherSingleBayLabels_Yard_4C>,
+                </World/SingleBays_Yard_4C>,
+                </World/Yard_4C_RTGTireMarkings>,
+                </World/Yard_4C_RoadsideWheelSurface>,
+                </World/Yard_4C_StacksideWheelSurface>,
+                </World/Yard_4C_YardCode>,
+                </World/Yard_4C_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_21"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_21>,
+                </World/OtherSingleBayLabels_Yard_21>,
+                </World/SingleBays_Yard_21>,
+                </World/Yard_21_RTGTireMarkings>,
+                </World/Yard_21_RoadsideWheelSurface>,
+                </World/Yard_21_StacksideWheelSurface>,
+                </World/Yard_21_YardCode>,
+                </World/Yard_21_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_40"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_40>,
+                </World/OtherSingleBayLabels_Yard_40>,
+                </World/SingleBays_Yard_40>,
+                </World/Yard_40_RTGTireMarkings>,
+                </World/Yard_40_RoadsideWheelSurface>,
+                </World/Yard_40_StacksideWheelSurface>,
+                </World/Yard_40_YardCode>,
+                </World/Yard_40_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_33"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_33>,
+                </World/OtherSingleBayLabels_Yard_33>,
+                </World/SingleBays_Yard_33>,
+                </World/Yard_33_RTGTireMarkings>,
+                </World/Yard_33_RoadsideWheelSurface>,
+                </World/Yard_33_StacksideWheelSurface>,
+                </World/Yard_33_YardCode>,
+                </World/Yard_33_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_4J"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_4J>,
+                </World/SingleBays_Yard_4J>,
+                </World/Yard_4J_RTGTireMarkings>,
+                </World/Yard_4J_RoadsideWheelSurface>,
+                </World/Yard_4J_StacksideWheelSurface>,
+                </World/Yard_4J_YardCode>,
+                </World/Yard_4J_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_39"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_39>,
+                </World/OtherSingleBayLabels_Yard_39>,
+                </World/SingleBays_Yard_39>,
+                </World/Yard_39_RTGTireMarkings>,
+                </World/Yard_39_RoadsideWheelSurface>,
+                </World/Yard_39_StacksideWheelSurface>,
+                </World/Yard_39_YardCode>,
+                </World/Yard_39_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3J"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3J>,
+                </World/OtherSingleBayLabels_Yard_3J>,
+                </World/SingleBays_Yard_3J>,
+                </World/Yard_3J_YardCode>,
+                </World/Yard_3J_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_95"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_95>,
+                </World/Yard_95_YardCode>,
+                </World/Yard_95_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3H"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3H>,
+                </World/OtherSingleBayLabels_Yard_3H>,
+                </World/SingleBays_Yard_3H>,
+                </World/Yard_3H_RTGTireMarkings>,
+                </World/Yard_3H_RoadsideWheelSurface>,
+                </World/Yard_3H_StacksideWheelSurface>,
+                </World/Yard_3H_YardCode>,
+                </World/Yard_3H_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_18"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_18>,
+                </World/OtherSingleBayLabels_Yard_18>,
+                </World/SingleBays_Yard_18>,
+                </World/Yard_18_RTGTireMarkings>,
+                </World/Yard_18_RoadsideWheelSurface>,
+                </World/Yard_18_StacksideWheelSurface>,
+                </World/Yard_18_YardCode>,
+                </World/Yard_18_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_32"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_32>,
+                </World/OtherSingleBayLabels_Yard_32>,
+                </World/SingleBays_Yard_32>,
+                </World/Yard_32_RTGTireMarkings>,
+                </World/Yard_32_RoadsideWheelSurface>,
+                </World/Yard_32_StacksideWheelSurface>,
+                </World/Yard_32_YardCode>,
+                </World/Yard_32_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_N8"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_N8>,
+                </World/OtherSingleBayLabels_Yard_N8>,
+                </World/SingleBays_Yard_N8>,
+                </World/Yard_N8_RTGTireMarkings>,
+                </World/Yard_N8_RoadsideWheelSurface>,
+                </World/Yard_N8_StacksideWheelSurface>,
+                </World/Yard_N8_YardCode>,
+                </World/Yard_N8_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_34"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_34>,
+                </World/OtherSingleBayLabels_Yard_34>,
+                </World/SingleBays_Yard_34>,
+                </World/Yard_34_RTGTireMarkings>,
+                </World/Yard_34_RoadsideWheelSurface>,
+                </World/Yard_34_StacksideWheelSurface>,
+                </World/Yard_34_YardCode>,
+                </World/Yard_34_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_20"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_20>,
+                </World/OtherSingleBayLabels_Yard_20>,
+                </World/SingleBays_Yard_20>,
+                </World/Yard_20_RTGTireMarkings>,
+                </World/Yard_20_RoadsideWheelSurface>,
+                </World/Yard_20_StacksideWheelSurface>,
+                </World/Yard_20_YardCode>,
+                </World/Yard_20_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_30"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_30>,
+                </World/OtherSingleBayLabels_Yard_30>,
+                </World/SingleBays_Yard_30>,
+                </World/Yard_30_RTGTireMarkings>,
+                </World/Yard_30_RoadsideWheelSurface>,
+                </World/Yard_30_StacksideWheelSurface>,
+                </World/Yard_30_YardCode>,
+                </World/Yard_30_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1F"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1F>,
+                </World/OtherSingleBayLabels_Yard_1F>,
+                </World/SingleBays_Yard_1F>,
+                </World/Yard_1F_RTGTireMarkings>,
+                </World/Yard_1F_RoadsideWheelSurface>,
+                </World/Yard_1F_StacksideWheelSurface>,
+                </World/Yard_1F_YardCode>,
+                </World/Yard_1F_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_92"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_92>,
+                </World/Yard_92_YardCode>,
+                </World/Yard_92_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2N"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2N>,
+                </World/OtherSingleBayLabels_Yard_2N>,
+                </World/SingleBays_Yard_2N>,
+                </World/Yard_2N_YardCode>,
+                </World/Yard_2N_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3E"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3E>,
+                </World/OtherSingleBayLabels_Yard_3E>,
+                </World/SingleBays_Yard_3E>,
+                </World/Yard_3E_RTGTireMarkings>,
+                </World/Yard_3E_RoadsideWheelSurface>,
+                </World/Yard_3E_StacksideWheelSurface>,
+                </World/Yard_3E_YardCode>,
+                </World/Yard_3E_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2G"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2G>,
+                </World/OtherSingleBayLabels_Yard_2G>,
+                </World/SingleBays_Yard_2G>,
+                </World/Yard_2G_RTGTireMarkings>,
+                </World/Yard_2G_RoadsideWheelSurface>,
+                </World/Yard_2G_StacksideWheelSurface>,
+                </World/Yard_2G_YardCode>,
+                </World/Yard_2G_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_4B"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_4B>,
+                </World/OtherSingleBayLabels_Yard_4B>,
+                </World/SingleBays_Yard_4B>,
+                </World/Yard_4B_RTGTireMarkings>,
+                </World/Yard_4B_RoadsideWheelSurface>,
+                </World/Yard_4B_StacksideWheelSurface>,
+                </World/Yard_4B_YardCode>,
+                </World/Yard_4B_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_72"
+        {
+            custom rel iecs:geometry = [
+                </World/OtherSingleBayLabels_Yard_72>,
+                </World/SingleBays_Yard_72>,
+                </World/Yard_72_YardCode>,
+                </World/Yard_72_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_T3"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_T3>,
+                </World/Yard_T3_YardCode>,
+                </World/Yard_T3_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_12"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_12>,
+                </World/OtherSingleBayLabels_Yard_12>,
+                </World/SingleBays_Yard_12>,
+                </World/Yard_12_RTGTireMarkings>,
+                </World/Yard_12_RoadsideWheelSurface>,
+                </World/Yard_12_StacksideWheelSurface>,
+                </World/Yard_12_YardCode>,
+                </World/Yard_12_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_36"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_36>,
+                </World/OtherSingleBayLabels_Yard_36>,
+                </World/SingleBays_Yard_36>,
+                </World/Yard_36_RTGTireMarkings>,
+                </World/Yard_36_RoadsideWheelSurface>,
+                </World/Yard_36_StacksideWheelSurface>,
+                </World/Yard_36_YardCode>,
+                </World/Yard_36_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2F"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2F>,
+                </World/OtherSingleBayLabels_Yard_2F>,
+                </World/SingleBays_Yard_2F>,
+                </World/Yard_2F_RTGTireMarkings>,
+                </World/Yard_2F_RoadsideWheelSurface>,
+                </World/Yard_2F_StacksideWheelSurface>,
+                </World/Yard_2F_YardCode>,
+                </World/Yard_2F_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_T5"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_T5>,
+                </World/Yard_T5_YardCode>,
+                </World/Yard_T5_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_27"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_27>,
+                </World/OtherSingleBayLabels_Yard_27>,
+                </World/SingleBays_Yard_27>,
+                </World/Yard_27_RTGTireMarkings>,
+                </World/Yard_27_RoadsideWheelSurface>,
+                </World/Yard_27_StacksideWheelSurface>,
+                </World/Yard_27_YardCode>,
+                </World/Yard_27_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_44"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_44>,
+                </World/OtherSingleBayLabels_Yard_44>,
+                </World/SingleBays_Yard_44>,
+                </World/Yard_44_RTGTireMarkings>,
+                </World/Yard_44_RoadsideWheelSurface>,
+                </World/Yard_44_StacksideWheelSurface>,
+                </World/Yard_44_YardCode>,
+                </World/Yard_44_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_4D"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_4D>,
+                </World/OtherSingleBayLabels_Yard_4D>,
+                </World/SingleBays_Yard_4D>,
+                </World/Yard_4D_RTGTireMarkings>,
+                </World/Yard_4D_RoadsideWheelSurface>,
+                </World/Yard_4D_StacksideWheelSurface>,
+                </World/Yard_4D_YardCode>,
+                </World/Yard_4D_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_29"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_29>,
+                </World/OtherSingleBayLabels_Yard_29>,
+                </World/SingleBays_Yard_29>,
+                </World/Yard_29_RTGTireMarkings>,
+                </World/Yard_29_RoadsideWheelSurface>,
+                </World/Yard_29_StacksideWheelSurface>,
+                </World/Yard_29_YardCode>,
+                </World/Yard_29_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2E"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2E>,
+                </World/OtherSingleBayLabels_Yard_2E>,
+                </World/SingleBays_Yard_2E>,
+                </World/Yard_2E_RTGTireMarkings>,
+                </World/Yard_2E_RoadsideWheelSurface>,
+                </World/Yard_2E_StacksideWheelSurface>,
+                </World/Yard_2E_YardCode>,
+                </World/Yard_2E_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_24"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_24>,
+                </World/OtherSingleBayLabels_Yard_24>,
+                </World/SingleBays_Yard_24>,
+                </World/Yard_24_RTGTireMarkings>,
+                </World/Yard_24_RoadsideWheelSurface>,
+                </World/Yard_24_StacksideWheelSurface>,
+                </World/Yard_24_YardCode>,
+                </World/Yard_24_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_19"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_19>,
+                </World/OtherSingleBayLabels_Yard_19>,
+                </World/SingleBays_Yard_19>,
+                </World/Yard_19_RTGTireMarkings>,
+                </World/Yard_19_RoadsideWheelSurface>,
+                </World/Yard_19_StacksideWheelSurface>,
+                </World/Yard_19_YardCode>,
+                </World/Yard_19_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_H8"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_H8>,
+                </World/Yard_H8_YardCode>,
+                </World/Yard_H8_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_37"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_37>,
+                </World/OtherSingleBayLabels_Yard_37>,
+                </World/SingleBays_Yard_37>,
+                </World/Yard_37_RTGTireMarkings>,
+                </World/Yard_37_RoadsideWheelSurface>,
+                </World/Yard_37_StacksideWheelSurface>,
+                </World/Yard_37_YardCode>,
+                </World/Yard_37_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_43"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_43>,
+                </World/OtherSingleBayLabels_Yard_43>,
+                </World/SingleBays_Yard_43>,
+                </World/Yard_43_RTGTireMarkings>,
+                </World/Yard_43_RoadsideWheelSurface>,
+                </World/Yard_43_StacksideWheelSurface>,
+                </World/Yard_43_YardCode>,
+                </World/Yard_43_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_4G"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_4G>,
+                </World/OtherSingleBayLabels_Yard_4G>,
+                </World/SingleBays_Yard_4G>,
+                </World/Yard_4G_RTGTireMarkings>,
+                </World/Yard_4G_RoadsideWheelSurface>,
+                </World/Yard_4G_StacksideWheelSurface>,
+                </World/Yard_4G_YardCode>,
+                </World/Yard_4G_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3G"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3G>,
+                </World/OtherSingleBayLabels_Yard_3G>,
+                </World/SingleBays_Yard_3G>,
+                </World/Yard_3G_RTGTireMarkings>,
+                </World/Yard_3G_RoadsideWheelSurface>,
+                </World/Yard_3G_StacksideWheelSurface>,
+                </World/Yard_3G_YardCode>,
+                </World/Yard_3G_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1H"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1H>,
+                </World/OtherSingleBayLabels_Yard_1H>,
+                </World/SingleBays_Yard_1H>,
+                </World/Yard_1H_RTGTireMarkings>,
+                </World/Yard_1H_RoadsideWheelSurface>,
+                </World/Yard_1H_StacksideWheelSurface>,
+                </World/Yard_1H_YardCode>,
+                </World/Yard_1H_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_T4"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_T4>,
+                </World/Yard_T4_YardCode>,
+                </World/Yard_T4_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_17"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_17>,
+                </World/OtherSingleBayLabels_Yard_17>,
+                </World/SingleBays_Yard_17>,
+                </World/Yard_17_RTGTireMarkings>,
+                </World/Yard_17_RoadsideWheelSurface>,
+                </World/Yard_17_StacksideWheelSurface>,
+                </World/Yard_17_YardCode>,
+                </World/Yard_17_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_94"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_94>,
+                </World/Yard_94_YardCode>,
+                </World/Yard_94_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3K"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3K>,
+                </World/OtherSingleBayLabels_Yard_3K>,
+                </World/SingleBays_Yard_3K>,
+                </World/Yard_3K_RTGTireMarkings>,
+                </World/Yard_3K_RoadsideWheelSurface>,
+                </World/Yard_3K_StacksideWheelSurface>,
+                </World/Yard_3K_YardCode>,
+                </World/Yard_3K_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_SA"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_SA>,
+                </World/Yard_SA_YardCode>,
+                </World/Yard_SA_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_W1"
+        {
+            custom rel iecs:geometry = [
+                </World/OtherSingleBayLabels_Yard_W1>,
+                </World/SingleBays_Yard_W1>,
+                </World/Yard_W1_YardCode>,
+                </World/Yard_W1_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2T"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_2T>,
+                </World/Yard_2T_YardCode>,
+                </World/Yard_2T_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_41"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_41>,
+                </World/OtherSingleBayLabels_Yard_41>,
+                </World/SingleBays_Yard_41>,
+                </World/Yard_41_RTGTireMarkings>,
+                </World/Yard_41_RoadsideWheelSurface>,
+                </World/Yard_41_StacksideWheelSurface>,
+                </World/Yard_41_YardCode>,
+                </World/Yard_41_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_91"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_91>,
+                </World/Yard_91_YardCode>,
+                </World/Yard_91_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2K"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_2K>,
+                </World/OtherSingleBayLabels_Yard_2K>,
+                </World/SingleBays_Yard_2K>,
+                </World/Yard_2K_RTGTireMarkings>,
+                </World/Yard_2K_RoadsideWheelSurface>,
+                </World/Yard_2K_StacksideWheelSurface>,
+                </World/Yard_2K_YardCode>,
+                </World/Yard_2K_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_H6"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_H6>,
+                </World/Yard_H6_YardCode>,
+                </World/Yard_H6_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2S"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_2S>,
+                </World/Yard_2S_YardCode>,
+                </World/Yard_2S_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1D"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1D>,
+                </World/OtherSingleBayLabels_Yard_1D>,
+                </World/SingleBays_Yard_1D>,
+                </World/Yard_1D_RTGTireMarkings>,
+                </World/Yard_1D_RoadsideWheelSurface>,
+                </World/Yard_1D_StacksideWheelSurface>,
+                </World/Yard_1D_YardCode>,
+                </World/Yard_1D_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_4H"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_4H>,
+                </World/OtherSingleBayLabels_Yard_4H>,
+                </World/SingleBays_Yard_4H>,
+                </World/Yard_4H_RTGTireMarkings>,
+                </World/Yard_4H_RoadsideWheelSurface>,
+                </World/Yard_4H_StacksideWheelSurface>,
+                </World/Yard_4H_YardCode>,
+                </World/Yard_4H_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_W3"
+        {
+            custom rel iecs:geometry = [
+                </World/OtherSingleBayLabels_Yard_W3>,
+                </World/SingleBays_Yard_W3>,
+                </World/Yard_W3_YardCode>,
+                </World/Yard_W3_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_H5"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_H5>,
+                </World/Yard_H5_YardCode>,
+                </World/Yard_H5_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_3B"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_3B>,
+                </World/OtherSingleBayLabels_Yard_3B>,
+                </World/SingleBays_Yard_3B>,
+                </World/Yard_3B_RTGTireMarkings>,
+                </World/Yard_3B_RoadsideWheelSurface>,
+                </World/Yard_3B_StacksideWheelSurface>,
+                </World/Yard_3B_YardCode>,
+                </World/Yard_3B_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_T1"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_T1>,
+                </World/Yard_T1_YardCode>,
+                </World/Yard_T1_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_WR"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_WR>,
+                </World/Yard_WR_YardCode>,
+                </World/Yard_WR_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_2P"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_2P>,
+                </World/Yard_2P_YardCode>,
+                </World/Yard_2P_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_T6"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_T6>,
+                </World/Yard_T6_YardCode>,
+                </World/Yard_T6_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_W4"
+        {
+            custom rel iecs:geometry = [
+                </World/OtherSingleBayLabels_Yard_W4>,
+                </World/SingleBays_Yard_W4>,
+                </World/Yard_W4_YardCode>,
+                </World/Yard_W4_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_H7"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_H7>,
+                </World/Yard_H7_YardCode>,
+                </World/Yard_H7_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_T7"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_T7>,
+                </World/Yard_T7_YardCode>,
+                </World/Yard_T7_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_96"
+        {
+            custom rel iecs:geometry = [
+                </World/SingleBays_Yard_96>,
+                </World/Yard_96_YardCode>,
+                </World/Yard_96_YardCodePanel>,
+            ]
+        }
+
+        over "Yard_1N"
+        {
+            custom rel iecs:geometry = [
+                </World/MappedBaySurfaces_Yard_1N>,
+                </World/OtherSingleBayLabels_Yard_1N>,
+                </World/SingleBays_Yard_1N>,
+                </World/Yard_1N_YardCode>,
+                </World/Yard_1N_YardCodePanel>,
+            ]
+        }
+
+        def Scope "Equipment"
+        {
+            def Scope "STS_07"
+            {
+                custom string smartPort:deviceId = "STS_07"
+                custom rel smartPort:geometry = </World/STS_07>
+                custom double3 smartPort:siteAnchor = (549.0815281579693, 563.5147111063387, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/STSControls/STS_07"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_15"
+            {
+                custom string smartPort:deviceId = "STS_15"
+                custom rel smartPort:geometry = </World/STS_15>
+                custom double3 smartPort:siteAnchor = (824.4159484170434, 414.6525029385183, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_15"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_16"
+            {
+                custom string smartPort:deviceId = "STS_16"
+                custom rel smartPort:geometry = </World/STS_16>
+                custom double3 smartPort:siteAnchor = (855.204142375726, 398.0065691178355, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_16"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_03"
+            {
+                custom string smartPort:deviceId = "STS_03"
+                custom rel smartPort:geometry = </World/STS_03>
+                custom double3 smartPort:siteAnchor = (-93.9518942362264, 911.176928904028, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/STSControls/STS_03"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_14"
+            {
+                custom string smartPort:deviceId = "STS_14"
+                custom rel smartPort:geometry = </World/STS_14>
+                custom double3 smartPort:siteAnchor = (794.5074171428948, 430.82283865003876, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_14"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_09"
+            {
+                custom string smartPort:deviceId = "STS_09"
+                custom rel smartPort:geometry = </World/STS_09>
+                custom double3 smartPort:siteAnchor = (182.2621887073816, 761.8391226270452, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_09"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_08"
+            {
+                custom string smartPort:deviceId = "STS_08"
+                custom rel smartPort:geometry = </World/STS_08>
+                custom double3 smartPort:siteAnchor = (151.47399474869917, 778.4850564477281, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_08"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_05"
+            {
+                custom string smartPort:deviceId = "STS_05"
+                custom rel smartPort:geometry = </World/STS_05>
+                custom double3 smartPort:siteAnchor = (488.3848029251382, 596.330980638542, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/STSControls/STS_05"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_01"
+            {
+                custom string smartPort:deviceId = "STS_01"
+                custom rel smartPort:geometry = </World/STS_01>
+                custom double3 smartPort:siteAnchor = (-154.64861946905745, 943.9931984362313, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/STSControls/STS_01"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_02"
+            {
+                custom string smartPort:deviceId = "STS_02"
+                custom rel smartPort:geometry = </World/STS_02>
+                custom double3 smartPort:siteAnchor = (-123.86042551037502, 927.3472646155485, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/STSControls/STS_02"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_11"
+            {
+                custom string smartPort:deviceId = "STS_11"
+                custom rel smartPort:geometry = </World/STS_11>
+                custom double3 smartPort:siteAnchor = (242.95891394021265, 729.022853094842, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_11"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_10"
+            {
+                custom string smartPort:deviceId = "STS_10"
+                custom rel smartPort:geometry = </World/STS_10>
+                custom double3 smartPort:siteAnchor = (212.17071998153023, 745.6687869155248, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_10"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_13"
+            {
+                custom string smartPort:deviceId = "STS_13"
+                custom rel smartPort:geometry = </World/STS_13>
+                custom double3 smartPort:siteAnchor = (763.7192231842124, 447.46877247072155, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_13"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_04"
+            {
+                custom string smartPort:deviceId = "STS_04"
+                custom rel smartPort:geometry = </World/STS_04>
+                custom double3 smartPort:siteAnchor = (457.5966089664558, 612.9769144592248, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/STSControls/STS_04"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "RTG_06"
+            {
+                custom string smartPort:deviceId = "RTG_06"
+                custom rel smartPort:geometry = </World/RTG_06>
+                custom point3d smartPort:siteAnchor = (-358.3133355232232, 171.0775604557212, 0.112)
+                custom string smartPort:siteArea = "1C"
+                custom string smartPort:sourcePrim = "/World/SurveyScaleRTGs/RTG_06"
+            }
+
+            def Scope "STS_06"
+            {
+                custom string smartPort:deviceId = "STS_06"
+                custom rel smartPort:geometry = </World/STS_06>
+                custom double3 smartPort:siteAnchor = (518.2933341992868, 580.1606449270216, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/STSControls/STS_06"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+
+            def Scope "STS_12"
+            {
+                custom string smartPort:deviceId = "STS_12"
+                custom rel smartPort:geometry = </World/STS_12>
+                custom double3 smartPort:siteAnchor = (-63.16370027754397, 894.5309950833453, 0.105)
+                custom string smartPort:siteArea = "Project main quay rail"
+                custom string smartPort:sitePlacement = "simulated"
+                custom string smartPort:sourcePrim = "/World/STSControls/STS_12"
+                custom double sts:trackGaugeMeters = 23.309999772012247
+            }
+        }
+    }
+
+    over "WGQ_DaySun" (
+        active = false
+    )
+    {
+    }
+
+    over "env_light" (
+        active = false
+    )
+    {
+    }
+
+    def Xform "KitDaylight"
+    {
+        def DomeLight "DayHarborSky"
+        {
+            color3f inputs:color = (1, 1, 1)
+            float inputs:exposure = 0
+            float inputs:intensity = 650
+            asset inputs:texture:file = @./textures/waigaoqiao_daylight.exr@
+            token inputs:texture:format = "latlong"
+            float3 xformOp:rotateXYZ = (0, 0, 18)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+
+        def DistantLight "DaySun"
+        {
+            float inputs:angle = 0.65
+            color3f inputs:color = (1, 0.95, 0.86)
+            float inputs:intensity = 2200
+            float3 xformOp:rotateXYZ = (48, -22, -38)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+    }
+
+    over "Port_Overview"
+    {
+        custom vector3d smartport:navigationCenter = (10, 20, 0)
+        custom double smartport:navigationPanRadius = 1600
+        float2 clippingRange = (1, 9000)
+    }
+
+    over "Quay_Waterside"
+    {
+        custom vector3d smartport:navigationCenter = (463, 640, 22)
+    }
+
+    over "Yard_1C46"
+    {
+        custom vector3d smartport:navigationCenter = (-357.74, 171.99, 8)
+    }
+}
+

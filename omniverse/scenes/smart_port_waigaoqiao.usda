@@ -1,0 +1,28 @@
+#usda 1.0
+(
+    customLayerData = {
+        dictionary cameraSettings = {
+            dictionary Perspective = {
+                double3 position = (-486.4530520671125, 227.9672125276802, 43.131)
+                double3 target = (-475.61919328565267, 242.41980758543323, 0.131)
+            }
+            string boundCamera = "/World/WaigaoqiaoViews/Yard1CBayNumbers"
+        }
+        dictionary smartPort = {
+            bool dispatchCalibrated = 0
+            string layout = "waigaoqiao_phase4"
+        }
+    }
+    defaultPrim = "World"
+    endTimeCode = 925
+    metersPerUnit = 1
+    startTimeCode = 1
+    subLayers = [
+        @./waigaoqiao_equipment.usda@,
+        @./waigaoqiao_ground.usdc@,
+        @./smart_port.usda@
+    ]
+    timeCodesPerSecond = 24
+    upAxis = "Z"
+)
+

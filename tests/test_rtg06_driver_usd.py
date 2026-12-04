@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from pxr import Gf, Sdf, Usd, UsdGeom
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / 'omniverse/scripts'))
@@ -66,6 +66,85 @@ class RTG06DriverTests(unittest.TestCase):
 
     def camera_matrix(self):
         return UsdGeom.XformCache().GetLocalToWorldTransform(self.view.stage.GetPrimAtPath(CAMERA))
+
+    def test_native_cad_assembly_scale_and_reference_pose(self):
+        cache = UsdGeom.XformCache()
+        controllers = (GANTRY_PATH, TROLLEY_PATH, HOIST_PATH,
+                       HOIST_PATH + '/ANIM_CTRL_SPREADER_TELESCOPE_FRONT',
+                       HOIST_PATH + '/ANIM_CTRL_SPREADER_TELESCOPE_REAR')
+        transforms = []
+        for control in controllers:
+            part = self.stage.GetPrimAtPath(control.replace(PRIMARY_ROOT, ROOT) + '/CadModel')
+            self.assertTrue(part)
+            matrix = cache.GetLocalToWorldTransform(part)
+            transforms.append(matrix)
+            for axis in (Gf.Vec3d.XAxis(), Gf.Vec3d.YAxis(), Gf.Vec3d.ZAxis()):
+                self.assertAlmostEqual(matrix.TransformDir(axis).GetLength(), .001, places=10)
+        # Moving control groups must reconstruct the single SolidWorks
+        # assembly at rest, including the CAD spacing of both telescope ends.
+        for matrix in transforms[1:]:
+            self.assertTrue(Gf.IsClose(matrix, transforms[0], 1e-9))
+
+    def test_cad_tire_and_rim_keep_their_rtg05_finishes_through_instancing(self):
+        gantry = GANTRY_PATH.replace(PRIMARY_ROOT, ROOT) + '/CadModel'
+        bogie = next(p for p in self.stage.GetPrimAtPath(gantry).GetChildren()
+                     if p.GetDisplayName() == '大车行走01-1')
+        mesh = UsdGeom.Mesh(bogie.GetChild('Mesh'))
+        api = UsdShade.MaterialBindingAPI(mesh)
+        reference = Usd.Stage.Open(str(PROJECT / 'omniverse/assets/rtg/RTG_Model.usdc'))
+        roles, faces = set(), []
+        for subset in api.GetMaterialBindSubsets():
+            mat = UsdShade.MaterialBindingAPI(subset).ComputeBoundMaterial()[0]
+            role = mat.GetPrim().GetAttribute('smartPort:rtg05Material').Get()
+            roles.add(role)
+            expected = UsdShade.Material(reference.GetPrimAtPath('/World/_materials/' + role)).ComputeSurfaceSource()[0]
+            actual = mat.ComputeSurfaceSource()[0]
+            for key in ('diffuseColor', 'roughness', 'metallic'):
+                self.assertEqual(actual.GetInput(key).Get(), expected.GetInput(key).Get())
+            texture = UsdShade.Shader(actual.GetInput('normal').GetConnectedSource()[0])
+            self.assertTrue(Path(texture.GetInput('file').Get().resolvedPath).is_file())
+            faces.extend(subset.GetIndicesAttr().Get())
+        self.assertTrue({'RTG_matte_black_tires', 'RTG_wheel_rim_yellow', 'RTG_deep_cobalt_blue_steel'} <= roles)
+        self.assertEqual(sorted(faces), list(range(len(mesh.GetFaceVertexCountsAttr().Get()))))
+        uvs = UsdGeom.PrimvarsAPI(mesh).GetPrimvar('rtgFinishUV')
+        self.assertEqual(uvs.GetInterpolation(), UsdGeom.Tokens.faceVarying)
+        self.assertEqual(len(uvs.Get()), len(mesh.GetFaceVertexIndicesAttr().Get()))
+
+    def test_closed_cad_slides_reach_both_crossheads_at_full_stroke(self):
+        motion = self.open_driver().motion
+        hoist = self.stage.GetPrimAtPath(motion.hoist_path)
+        members = [p for p in Usd.PrimRange(hoist) if p.GetAttribute('smartPort:slideRole').Get()]
+        self.assertEqual(len(members), 8)
+        def origins():
+            cache = UsdGeom.XformCache()
+            return [cache.GetLocalToWorldTransform(p).ExtractTranslation() for p in members]
+        rest = origins()
+        self.assertEqual(motion.current_size_ft, 20)
+        for size in (40, 20):
+            motion.target_size_ft = size
+            for _ in range(10):
+                motion.tick_spreader(.511)
+                fraction = abs(motion.current_size_ft - 20) / 20
+                for prim, point, initial in zip(members, origins(), rest):
+                    sign = prim.GetAttribute('smartPort:slideSourceSide').Get()
+                    self.assertTrue(Gf.IsClose(point-initial, Gf.Vec3d(0, sign*3.066*fraction, 0), 1e-7))
+            self.assertAlmostEqual(motion.current_size_ft, size)
+            self.assertTrue(motion.spreader_ready)
+
+    def test_trolley_roof_and_walkways_keep_their_matte_finishes(self):
+        trolley = self.stage.GetPrimAtPath(TROLLEY_PATH.replace(PRIMARY_ROOT, ROOT) + '/CadModel')
+        frame = next(part for part in trolley.GetChildren() if part.GetDisplayName() == '小车架-1')
+        finishes = {}
+        for subset in UsdShade.MaterialBindingAPI(frame.GetChild('Mesh_13')).GetMaterialBindSubsets():
+            mat = UsdShade.MaterialBindingAPI(subset).ComputeBoundMaterial()[0]
+            finishes[mat.GetPrim().GetAttribute('smartPort:rtg05Material').Get()] = mat.ComputeSurfaceSource()[0]
+        roof = finishes['RTG_light_gray_upper_panels']
+        walkway = finishes['RTG_galvanized_steel']
+        for sheet in (roof, walkway):
+            self.assertGreaterEqual(sheet.GetInput('roughness').Get(), .7)
+            self.assertLess(max(sheet.GetInput('diffuseColor').Get()), .30)
+        self.assertGreater(walkway.GetInput('metallic').Get(), roof.GetInput('metallic').Get())
+        self.assertGreater(min(roof.GetInput('diffuseColor').Get()), min(walkway.GetInput('diffuseColor').Get()))
 
     def test_three_axes_and_ropes_move_only_rtg06_then_restore(self):
         session = self.stage.GetSessionLayer()

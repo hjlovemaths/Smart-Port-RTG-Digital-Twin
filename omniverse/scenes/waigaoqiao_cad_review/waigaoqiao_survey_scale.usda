@@ -1,0 +1,28 @@
+#usda 1.0
+(
+    customLayerData = {
+        dictionary cameraSettings = {
+            dictionary Perspective = {
+                double3 position = (-381.1157512984165, 163.4185694283278, 26)
+                double3 target = (-359.7924963219699, 174.83429530141382, 0.7)
+            }
+            string boundCamera = "/World/SurveyScaleViews/Yard1C45"
+        }
+        dictionary surveyScale = {
+            string comparison = "1C/45, six standard external shells in one tier"
+            string horizontalGeometry = "Source GIS plan in local ENU"
+            bool operationalSimulation = 0
+        }
+    }
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./waigaoqiao_survey_context.usdc@
+    ]
+    upAxis = "Z"
+)
+
+def Xform "World"
+{
+}
+

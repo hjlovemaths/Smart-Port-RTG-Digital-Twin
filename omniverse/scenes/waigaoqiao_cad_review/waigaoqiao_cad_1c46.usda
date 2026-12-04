@@ -1,0 +1,29 @@
+#usda 1.0
+(
+    customLayerData = {
+        dictionary cameraSettings = {
+            dictionary Perspective = {
+                double3 position = (-404.9533763491398, 143.76015974275325, 39.756)
+                double3 target = (-357.7407009069293, 171.9906977749711, 8.756)
+            }
+            string boundCamera = "/World/SurveyScaleViews/CAD06_Yard1C46"
+        }
+        dictionary surveyScale = {
+            string comparison = "1C/46, one 40-foot container and native CAD geometry with telescope ends extended"
+        }
+    }
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./waigaoqiao_cad_1c46_model.usdc@,
+        @./waigaoqiao_survey_guides.usdc@,
+        @./waigaoqiao_survey_quay.usdc@,
+        @./waigaoqiao_survey_scale.usda@
+    ]
+    upAxis = "Z"
+)
+
+def Xform "World"
+{
+}
+

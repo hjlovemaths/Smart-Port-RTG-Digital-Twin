@@ -4,7 +4,19 @@ This directory contains the OpenUSD content project used by the Smart Port RTG D
 
 ## Entry point
 
-Open `scenes/smart_port.usda` in Omniverse.
+Open `scenes/smart_port_waigaoqiao.usda` in Kit for the Waigaoqiao Phase IV site.
+It composes the local IECS ground map and places the project's 24 RTGs and 16 STSs at proposed operating locations.
+The opening camera frames the start of yard 1C. The two-digit ground markings identify the odd 20-foot bays. Even bay numbers identify the paired 40-foot positions in the map data. The project opens with the yard pavement clear of containers.
+The bay centres and end faces follow the local IECS survey. Yard 1C measures 292.41 m from the centre of bay 01 to bay 91. Its stacking surface starts 5.80 m from the Jing'er Road edge. At the six transverse auxiliary areas 91–96, a short offset keeps the index clear of crossing roads. Each plate remains within its own surveyed bay's longitudinal bounds.
+At RTG yards with a mapped longitudinal truck work lane, a separate numbered pavement strip runs between the truck lane and the container stacking area. Its width is one quarter of the surveyed work lane. Each bay has a small number plate centered between its division marks. White corner markings delimit the stacking area.
+The 88 RTG work areas have six container rows at 1.506287 m centres in the project-size inventory layout. The 23 ordinary RTGs use an 18.35 m wheel gauge. Yard 15 has dedicated 23.470 m wheel guides for RTG_06. Its original SolidWorks assembly uses one uniform conversion of 0.001 m per source millimetre for the gantry, trolley and spreader. The USD stores each yard's six row centres and the marked travel range.
+Each wheel path has a pair of solid yellow lines on either side of the tread. On the truck-lane side of the outside wheel, the white edge line sits 7 cm from the nearest yellow line, measured edge to edge. The two lines in each yellow pair have the same 7 cm gap. The `Yard2829` camera shows how the markings are mirrored across the shared carriageway. The fitted yards carry the source lane and divider IDs and their calibration status.
+The older demo stage, `scenes/smart_port.usda`, retains the calibrated motion and IECS routes.
+The Waigaoqiao stage needs its own handoff positions, travel routes, and motion calibration before running IECS.
+
+Rebuild the site layers with `scripts/build_waigaoqiao_kit.py` using a Python environment with `pxr` and the local `doc/map/iecs` data.
+
+The full-size CAD comparison scenes are in `scenes/waigaoqiao_cad_review/`. Open `waigaoqiao_survey_operational.usda` for six 20-foot containers in 1C/45 or `waigaoqiao_cad_1c46.usda` for one 40-foot container in 1C/46. Both use the surveyed bay boundaries. The 20-foot pose preserves the supplied CAD spreader assembly. The 40-foot pose translates the two telescoping ends by 3.066 m each as a static comparison. The four original lock-shaped parts hover 0.25 m above the box for inspection.
 
 ## Agent panel
 

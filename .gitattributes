@@ -1,5 +1,4 @@
 * text=auto
-
 *.blend binary
 *.exr binary
 *.jpeg binary
@@ -9,8 +8,9 @@
 *.usd binary
 *.usdc binary
 *.usdz binary
-
 *.md text eol=lf
 *.json text eol=lf
 *.py text eol=lf
 *.usda text eol=lf
+outputs/waigaoqiao_blender/Waigaoqiao_Port.usdc filter=lfs diff=lfs merge=lfs -text
+outputs/waigaoqiao_blender/Waigaoqiao_Port.blend filter=lfs diff=lfs merge=lfs -text

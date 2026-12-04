@@ -1479,20 +1479,14 @@ def _configure_rtg_floodlights(stage: Any, enabled: bool, work_rtg_only: bool = 
     # The fixtures are physical RTG equipment and remain visible by day and
     # night. Only their authored light output follows the environment preset.
     for root_path in RTG_LED_MODEL_ROOT_PATHS:
-        _set_attribute(
-            _valid_prim(stage, root_path),
-            "visibility",
-            "inherited",
-            "Token",
-        )
+        fixture = stage.GetPrimAtPath(root_path)
+        if fixture:
+            _set_attribute(fixture, "visibility", "inherited", "Token")
     for index, root_path in enumerate(RTG_LED_NIGHT_ROOT_PATHS):
         visibility = "inherited" if enabled or (work_rtg_only and index == 0) else "invisible"
-        _set_attribute(
-            _valid_prim(stage, root_path),
-            "visibility",
-            visibility,
-            "Token",
-        )
+        lights = stage.GetPrimAtPath(root_path)
+        if lights:
+            _set_attribute(lights, "visibility", visibility, "Token")
     for root_path in sts_night_light_paths(stage):
         _set_attribute(stage.GetPrimAtPath(root_path), 'visibility',
                        'inherited' if enabled or work_rtg_only else 'invisible', 'Token')
@@ -1509,7 +1503,7 @@ def apply_environment_mode(stage: Any, mode: Any) -> str:
         environment = _valid_prim(stage, ENVIRONMENT_ROOT_PATH)
         sky = _valid_prim(stage, DAY_SKY_PATH)
         sun = _valid_prim(stage, DAY_SUN_PATH)
-        street_lights = _valid_prim(stage, NIGHT_STREET_LIGHTS_PATH)
+        street_lights = stage.GetPrimAtPath(NIGHT_STREET_LIGHTS_PATH)
 
         _set_attribute(
             environment,
@@ -1539,19 +1533,17 @@ def apply_environment_mode(stage: Any, mode: Any) -> str:
         _set_attribute(sun, "inputs:color", preset.sun_color, "Color3f")
         _configure_viewport_background(stage, preset)
         _configure_hud_emission(stage)
-        _set_attribute(
-            street_lights,
-            "visibility",
-            "inherited" if preset.street_lights_visible else "invisible",
-            "Token",
-        )
+        if street_lights:
+            _set_attribute(street_lights, "visibility", "inherited" if preset.street_lights_visible else "invisible", "Token")
         _configure_rtg_floodlights(
             stage,
             preset.street_lights_visible and normalized not in ("rain", "fog"),
             work_rtg_only=normalized in ("rain", "fog"),
         )
-        _set_attribute(_valid_prim(stage, RAIN_EFFECT_PATH), "visibility", "inherited" if preset.rain_visible else "invisible", "Token")
-        _configure_rain_layers(stage, rain_amount, preset.rain_visible)
+        rain = stage.GetPrimAtPath(RAIN_EFFECT_PATH)
+        if rain:
+            _set_attribute(rain, "visibility", "inherited" if preset.rain_visible else "invisible", "Token")
+            _configure_rain_layers(stage, rain_amount, preset.rain_visible)
         if preset.rain_visible:
             _configure_rain_surface_and_lights(stage, rain_amount)
         elif normalized == "fog":
