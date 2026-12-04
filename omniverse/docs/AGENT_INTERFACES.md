@@ -55,7 +55,7 @@
 | 6 | `set_viewport_view` | `target=iecs_order` 按 `order_index`（工作台列表从 1 开始）或 `order_id` 聚焦指定订单。集卡用 `target=truck` 和 `truck_number=1..20` 指定，默认 `view=chase` 车后跟随，`view=cabin` 为驾驶室前向视角。`target=trolley` 默认用 `under_trolley` 跟随小车。其他目标为 `port/rtg/spreader/bay/sts/task`，视角支持 `angled/front/back/left/right/top`。贝位和岸桥视角必须明确编号。 |
 | 7 | `switch_viewport_camera` | 选择现有 `camera_path` 或 `camera_number=1..33`，二选一；停止 Agent 相机跟随。 |
 | 8 | `get_bay_inventory` | `bay_id`：贝位六位箱区图、各排层数、箱号、尺寸、ASCII 占用图和 40 英尺覆盖关系。 |
-| 9 | `get_yard_inventory_summary` | 整个堆场或 `block=1C/2C/3C/4C` 的箱数、TEU、已占用逻辑贝位及箱区图。 |
+| 9 | `get_yard_inventory_summary` | 整个堆场或指定箱区的箱数、TEU、已占用逻辑贝位及箱区图，箱区编号随场景读取。 |
 | 10 | `reload_yard_inventory` | 显式重载当前接收器已选择的库存并刷新场景；需要已有接收器或仿真驱动。 |
 | 11 | `move_rtg_to_bay` | `bay_id`、`anchor=start/center/end`、可选 `duration_s=0.2..120`。连续移动，保留贝位标定。 |
 | 12 | `set_rtg_axis_positions` | 主 RTG 的 `gantry_m`、`trolley_m`、`hoist_m`，至少一轴；可选 `duration_s`，默认 3 秒。未指定轴不变。 |

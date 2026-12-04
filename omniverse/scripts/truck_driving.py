@@ -90,7 +90,13 @@ class TruckDriving:
 
 
 def body_intersects_rect(x,y,c,s,length,width,rect):
-    """Four separating axes for an oriented truck and an axis-aligned box."""
+    """Four separating axes for an oriented truck and an obstacle."""
+    if len(rect) == 5:
+        cx, cy, rx, ry, heading = rect[4]
+        co, si = math.cos(heading), math.sin(heading)
+        dx, dy = x-cx, y-cy
+        return body_intersects_rect(dx*co+dy*si, dy*co-dx*si, c*co+s*si, s*co-c*si,
+                                    length, width, (-rx,-ry,rx,ry))
     rx=(rect[2]-rect[0])/2;ry=(rect[3]-rect[1])/2
     dx=(rect[0]+rect[2])/2-x;dy=(rect[1]+rect[3])/2-y
     ac,ass=abs(c),abs(s)

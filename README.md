@@ -525,6 +525,11 @@ WebRTC 服务。浏览器打开 `http://localhost:8011` 后自动连接 2K 视�
 页面只显示画面，隐藏网页标题、连接按钮与白色外边距。
 双击根目录的 `open_port_view.cmd` 可通过 Edge 独立画面窗口打开；
 两个 WebRTC 入口都读取 `omniverse/config/project.json` 的 `webStage`。运行原有装卸演示时，可用 `start_webrtc_balanced.cmd --stage omniverse/scenes/smart_port.usda`。
+
+外高桥场景沿用原网页账号。RTG 驾驶页和 RTG06 驾驶页共用 1C46 的 RTG06，可操作三轴，并对 40 尺示范箱执行仿真闭锁和开锁。岸桥驾驶页可在 STS_01 侧操作船上的 20 尺和 40 尺演示箱。集卡驾驶页使用外高桥路面和 01 号集卡，集卡停在岸桥交接位时可接箱。
+
+在 IECS 工作台点击「启动仿真」，选择「场内转栈」提交 40 尺箱任务。第一次提交把 1C46 第 3 排的箱移到 01 号集卡，第二次提交把箱放回原位。全港车辆调度、船岸到堆场路线和现场 IECS 接入仍需标定。
+
 在普通浏览器窗口中按 `F11` 可隐藏标签页和地址栏。
 需要原连接控制栏时，打开 `http://localhost:8011/?controls=1`；
 纯画面入口可用 `?resolution=1920x1080` 显式选择 1080p。

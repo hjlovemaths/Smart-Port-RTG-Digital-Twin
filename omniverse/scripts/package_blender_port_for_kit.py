@@ -1,6 +1,7 @@
 """Compose a Blender USD export with the site's metre-scale GIS records and Kit daylight."""
 from argparse import ArgumentParser
 from collections import defaultdict
+from os.path import relpath
 from pathlib import Path
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, Vt
@@ -8,6 +9,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, Vt
 from build_waigaoqiao_ground import MAP_ROOT, ORIGIN, PROJECT_ROOT
 from waigaoqiao_iecs import LocalENU, shapefile_features
 from waigaoqiao_kit_population import build_population
+from waigaoqiao_sts_operations import LAYER_NAME, build_sts_operations
 
 
 REVIEW = PROJECT_ROOT / "omniverse/scenes/waigaoqiao_cad_review"
@@ -103,6 +105,16 @@ def build(export):
     link_scene_geometry(stage)
     population = export.with_name("Waigaoqiao_Population.usdc")
     build_population(stage, population)
+    layer.subLayerPaths = [population.as_posix(), export.as_posix(), data.as_posix()]
+    sts = export.with_name(LAYER_NAME)
+    build_sts_operations(stage, sts)
+    equipment = stage.GetPrimAtPath("/World/PortMapData/Equipment")
+    for record in equipment.GetChildren():
+        if record.GetName().startswith("STS_"):
+            record.GetRelationship("smartPort:geometry").SetTargets([
+                record.GetAttribute("smartPort:sourcePrim").Get()
+            ])
+    trucks = DEFAULT.with_name("Waigaoqiao_Trucks.usda")
     environment = Usd.Stage.Open(str(KIT_ENV))
     for prim in list(stage.Traverse()):
         if prim.IsA(UsdLux.DomeLight) or prim.IsA(UsdLux.DistantLight):
@@ -134,7 +146,8 @@ def build(export):
     # Detach the layer from the in-memory stage before making dependencies relative.
     portable = Sdf.Layer.CreateAnonymous(kit.name)
     portable.TransferContent(layer)
-    portable.subLayerPaths = ["./"+population.name, "./"+export.name, "./"+data.name]
+    portable.subLayerPaths = ["./"+sts.name, Path(relpath(trucks, export.parent)).as_posix(),
+                              "./"+population.name, "./"+export.name, "./"+data.name]
     if not portable.Export(str(kit)):
         raise OSError(kit)
     return kit, count

@@ -4,6 +4,7 @@ from pxr import Gf,Sdf,Tf,Usd,UsdGeom
 from ship_transfer_plan import PARK,box
 from ship_to_yard_transfer import active_task,task_op,tr
 from truck_driving import TruckDriving
+from waigaoqiao_driving import SITE, SurveyPavement, yard_boxes
 from yard_extension_layout import EXTENSION_ROOT
 
 ROOT='/World/TruckDriverDemo'
@@ -26,7 +27,7 @@ def helper_geometry(prim):
 def collision_label(path):
     for token,label in (('CausewayEdgeCurbs','引桥路缘石'),('CausewayGuardrails','引桥护栏'),
                         ('QuayEdgeGuardrails','码头护栏'),('/Edges/','码头边沿'),
-                        ('YardInventory','集装箱'),('ParkedYardTrucks','停放集卡'),
+                        ('YardInventory','集装箱'),('PortPopulation/Yards','集装箱'),('ParkedYardTrucks','停放集卡'),
                         ('STSControls','岸桥构件'),('RTG_','RTG构件')):
         if token in (path or ''):return label
     return '场景物体'
@@ -98,7 +99,11 @@ def collision_rects(prim,cache,bounds=None):
 
 class DrivingSurface:
     """Road height and water boundaries are needed in either collision mode."""
-    def __init__(self, stage, cache=None):
+    def __init__(self, stage, cache=None, survey=None):
+        self.survey = (survey or SurveyPavement(stage)) if stage.GetPrimAtPath(SITE) else None
+        if self.survey:
+            self.surfaces = self.survey.bounds
+            return
         self.surfaces = [(-101.75, -10.25, 150., 500.)]
         self.grounds = [((-101.75, -10.25, 108.75, 500.), .106), ((108.75, -10.25, 150., 500.), .085)]
         cache = cache or UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
@@ -120,13 +125,20 @@ class DrivingSurface:
             self.surfaces.append(rect)
             self.grounds.append((rect, high[2]))
 
-    def supported(self,x,y):return any(a<=x<=c and b<=y<=d for a,b,c,d in self.surfaces)
+    def supported(self,x,y):
+        if self.survey:
+            return self.survey.height(x,y) is not None
+        return any(a<=x<=c and b<=y<=d for a,b,c,d in self.surfaces)
 
-    def ground_z(self,x,y):return max((z for (a,b,c,d),z in self.grounds if a<=x<=c and b<=y<=d),default=.085)
+    def ground_z(self,x,y):
+        if self.survey:
+            height = self.survey.height(x,y)
+            return .045 if height is None else height
+        return max((z for (a,b,c,d),z in self.grounds if a<=x<=c and b<=y<=d),default=.085)
 
 
 class SceneObstacles(DrivingSurface):
-    def __init__(self,stage,deferred=False,center=None,dynamic_source=None,radius=24,snap=True):
+    def __init__(self,stage,deferred=False,center=None,dynamic_source=None,radius=24,snap=True,survey=None):
         self.region=None if center is None else tuple(math.floor(v/16)*16+8 if snap else v for v in center)
         self.radius=radius
         self.bounds_cache=dynamic_source.bounds_cache if dynamic_source else UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render'])
@@ -134,6 +146,7 @@ class SceneObstacles(DrivingSurface):
         self.static_meta=dynamic_source.static_meta if dynamic_source else {}
         self.dynamic_revisions=dynamic_source.dynamic_revisions if dynamic_source else {}
         self.dynamic_source=dynamic_source
+        self.survey=survey or getattr(dynamic_source,'survey',None)
         self.scanned=0
         self.ready=False;self._builder=self._build(stage)
         self.advance(.003 if deferred else float('inf'))
@@ -151,7 +164,7 @@ class SceneObstacles(DrivingSurface):
 
     def _build(self,stage):
         self.stage=stage
-        super().__init__(stage,self.bounds_cache)
+        super().__init__(stage,self.bounds_cache,self.survey)
         east_limit=max(rect[2] for rect in self.surfaces)+5
         from rtg_live_control import GANTRY_PATH
         gantry_name=GANTRY_PATH.rsplit('/',1)[-1]
@@ -163,6 +176,8 @@ class SceneObstacles(DrivingSurface):
             if crane.GetName().startswith('RTG_') or crane.GetName()=='ParkedRtgPrototype':
                 gantry=crane.GetChild(gantry_name)
                 if gantry:gantry_paths.add(str(gantry.GetPath()))
+        if self.survey and stage.GetPrimAtPath('/World/RTG_06'):
+            gantry_paths.add('/World/RTG_06')
         self.rtg_gantries=frozenset(gantry_paths)
         self.dynamic_roots=(*sorted(gantry_paths),'/World/STSControls')
         self.static={};self.dynamic=[]
@@ -176,7 +191,7 @@ class SceneObstacles(DrivingSurface):
             yield
             self.scanned+=1
             path=str(prim.GetPath())
-            if path.startswith('/Render'):iterator.PruneChildren();continue
+            if path.startswith(('/Render','/World/PortPopulation/Berths')):iterator.PruneChildren();continue
             manual=prim.GetAttribute('smartport:driverCargo') if not prim.IsPseudoRoot() else None
             if manual and manual.Get():iterator.PruneChildren();continue
             if path in (PARK,ROOT,'/World/ParkedTruckNumbers/Truck01') or prim.GetName().startswith(('CODEx_reference_feeder_ship','SMART_PORT_OUTBOUND_CARGO_SHIP','SMART_PORT_LARGE_CONTAINER_SHIP')):
@@ -206,6 +221,12 @@ class SceneObstacles(DrivingSurface):
                 if b.IsEmpty() or b.GetMax()[2]<=.24 or b.GetMin()[2]>=1.15 or b.GetMax()[0]<x-rx or b.GetMin()[0]>x+rx or b.GetMax()[1]<y-ry or b.GetMin()[1]>y+ry:
                     iterator.PruneChildren();continue
             if not boundable:continue
+            if self.survey and prim.IsA(UsdGeom.PointInstancer) and path.startswith('/World/PortPopulation/Yards/'):
+                for rect, name in yard_boxes(prim):
+                    self._index(rect, name)
+                    yield
+                iterator.PruneChildren()
+                continue
             dynamic_root=next((p for p in self.dynamic_roots if path==p or path.startswith(p+'/')),None)
             if dynamic_root:
                 root_path=dynamic_root if dynamic_root in self.rtg_gantries else '/'.join(path.split('/')[:4])+'/Gantry'
@@ -221,15 +242,12 @@ class SceneObstacles(DrivingSurface):
             b=bounds if bounds is not None else cache.ComputeWorldBound(prim).ComputeAlignedRange()
             if b.IsEmpty() or b.GetMax()[2]<=.24 or b.GetMin()[2]>=1.15:continue
             if self.crossable_track(prim,b):continue
-            if b.GetMax()[0]<-250 or b.GetMin()[0]>east_limit or b.GetMax()[1]<-15 or b.GetMin()[1]>515:continue
+            if not self.survey and (b.GetMax()[0]<-250 or b.GetMin()[0]>east_limit or b.GetMax()[1]<-15 or b.GetMin()[1]>515):continue
             # Flat road meshes/markings and water are support, not obstacles.
             if b.GetSize()[2]<.025 and b.GetMin()[2]<.3:continue
             if path not in self.geometry_cache:self.geometry_cache[path]=collision_rects(prim,cache,b)
             for index,rect in enumerate(self.geometry_cache[path]):
-                entry=(rect,path+'#'+str(index))
-                for x in range(math.floor(rect[0]/10),math.floor(rect[2]/10)+1):
-                    for y in range(math.floor(rect[1]/10),math.floor(rect[3]/10)+1):
-                        self.static.setdefault((x,y),[]).append(entry)
+                self._index(rect, path+'#'+str(index))
         # Prepare nearby crane geometry before the truck reaches its wheels.
         # A cold crane must not cause a long synchronous first-contact query.
         if self.region:
@@ -241,6 +259,11 @@ class SceneObstacles(DrivingSurface):
                 b=Gf.BBox3d(envelope,transforms.GetLocalToWorldTransform(root)).ComputeAlignedRange()
                 if b.GetMax()[0]>=x-rx and b.GetMin()[0]<=x+rx and b.GetMax()[1]>=y-ry and b.GetMin()[1]<=y+ry:
                     yield from self.warm_dynamic(root_path)
+
+    def _index(self, rect, path):
+        for x in range(math.floor(rect[0]/10), math.floor(rect[2]/10)+1):
+            for y in range(math.floor(rect[1]/10), math.floor(rect[3]/10)+1):
+                self.static.setdefault((x,y), []).append((rect,path))
 
     def crossable_track(self,prim,bounds):
         # Only the two authored ground tracks are wheel-crossable. Never match
@@ -304,15 +327,15 @@ class SceneObstacles(DrivingSurface):
                 iterator.PruneChildren();continue
             if prim.IsA(UsdGeom.Boundable):yield (prim,cache.ComputeUntransformedBound(prim).ComputeAlignedRange())
 
-    def near(self,x,y):
+    def near(self,x,y,reach=5):
         from rtg_driver_cargo import body_paths,TRUCK_OWNER,TRUCK,attr
         cargo_paths=body_paths(self.stage)
         result={}
-        for a in range(math.floor((x-6)/10),math.floor((x+6)/10)+1):
-            for b in range(math.floor((y-6)/10),math.floor((y+6)/10)+1):
+        for a in range(math.floor((x-reach-1)/10),math.floor((x+reach+1)/10)+1):
+            for b in range(math.floor((y-reach-1)/10),math.floor((y+reach+1)/10)+1):
                 for entry in self.static.get((a,b),[]):result[entry[1]]=entry
         result={path:entry for path,entry in result.items() if not (
-            entry[0][0]>x+5 or entry[0][2]<x-5 or entry[0][1]>y+5 or entry[0][3]<y-5)}
+            entry[0][0]>x+reach or entry[0][2]<x-reach or entry[0][1]>y+reach or entry[0][3]<y-reach)}
         # A manually lifted source may already be in an older static region.
         # Replace those old rectangles with its current canonical box below.
         result={path:entry for path,entry in result.items() if not any(
@@ -323,13 +346,13 @@ class SceneObstacles(DrivingSurface):
             root,envelope,_=self.dynamic_group(root_path)
             if not root or envelope.IsEmpty():continue
             bound=Gf.BBox3d(envelope,transforms.GetLocalToWorldTransform(root)).ComputeAlignedRange()
-            if bound.GetMin()[0]>x+6 or bound.GetMax()[0]<x-6 or bound.GetMin()[1]>y+6 or bound.GetMax()[1]<y-6:continue
+            if bound.GetMin()[0]>x+reach+1 or bound.GetMax()[0]<x-reach-1 or bound.GetMin()[1]>y+reach+1 or bound.GetMax()[1]<y-reach-1:continue
             if root_path not in self.dynamic_cache:
                 for _ in self.warm_dynamic(root_path):pass
-            for a in range(math.floor((x-6)/10),math.floor((x+6)/10)+1):
-                for b in range(math.floor((y-6)/10),math.floor((y+6)/10)+1):
+            for a in range(math.floor((x-reach-1)/10),math.floor((x+reach+1)/10)+1):
+                for b in range(math.floor((y-reach-1)/10),math.floor((y+reach+1)/10)+1):
                     for rect,path in self.dynamic_cache.get(root_path,{}).get((a,b),[]):
-                        if rect[0]>x+5 or rect[2]<x-5 or rect[1]>y+5 or rect[3]<y-5:continue
+                        if rect[0]>x+reach or rect[2]<x-reach or rect[1]>y+reach or rect[3]<y-reach:continue
                         result[path]=(rect,path)
         for path in cargo_paths:
             prim=self.stage.GetPrimAtPath(path)
@@ -345,7 +368,7 @@ class SceneObstacles(DrivingSurface):
             if bound.IsEmpty():continue
             if bound.GetMax()[2]<=.24 or bound.GetMin()[2]>=1.15:continue
             rect=(bound.GetMin()[0],bound.GetMin()[1],bound.GetMax()[0],bound.GetMax()[1])
-            if rect[0]<=x+5 and rect[2]>=x-5 and rect[1]<=y+5 and rect[3]>=y-5:result[path]=(rect,path)
+            if rect[0]<=x+reach and rect[2]>=x-reach and rect[1]<=y+reach and rect[3]>=y-reach:result[path]=(rect,path)
         return list(result.values())
 
 
@@ -354,6 +377,11 @@ class TruckDriver:
         if stage is None or viewport is None:raise ValueError('港区场景或驾驶视口尚未就绪，请稍后重试')
         if active_driver():raise ValueError('01号集卡已由另一驾驶会话占用')
         if active_task(stage):raise ValueError('自动搬运占用01号集卡，请先结束并复位搬运任务')
+        if stage.GetPrimAtPath(SITE):
+            from waigaoqiao_iecs_runtime import active_simulation
+            simulation = active_simulation(stage)
+            if simulation and (simulation.steps or simulation.vehicle['load']):
+                raise ValueError('01号集卡正在交接或载有演示箱，请先完成回箱或复位仿真')
         if not stage.GetPrimAtPath(PARK):raise ValueError('场景中没有01号集卡')
         self.stage=stage;self.viewport=viewport;self.owner=owner;self.session=session;self.clock=clock
         self.closed=False;self.view='cabin';self.last_input=clock();self.last_seen=clock();self.last_seq=-1
@@ -364,8 +392,13 @@ class TruckDriver:
         try:
             self.surface=DrivingSurface(stage)
             with Usd.EditContext(stage,self.layer):
-                source=stage.GetPrimAtPath(PARK);bounds=box(stage,PARK);self.origin=bounds.GetMidpoint();self.spawn_ground=bounds.GetMin()[2]
+                source=stage.GetPrimAtPath(PARK)
+                bounds=box(stage,PARK)
+                self.origin,self.spawn_ground=bounds.GetMidpoint(),bounds.GetMin()[2]
                 self.original_world=UsdGeom.XformCache().GetLocalToWorldTransform(source)
+                heading_deg=source.GetAttribute('vehicle:driverHeadingDeg').Get() or 0.
+                self.spawn_heading=math.radians(heading_deg)
+                self.cab_scale=source.GetAttribute('vehicle:driverCabScale').Get() or Gf.Vec3d(1.)
                 self.truck=UsdGeom.Xform.Define(stage,ROOT+'/Truck').GetPrim()
                 self.truck.GetReferences().AddInternalReference(PARK);self.truck.SetInstanceable(False)
                 UsdGeom.Imageable(self.truck).CreateVisibilityAttr().Set('inherited')
@@ -373,7 +406,22 @@ class TruckDriver:
                 UsdGeom.Imageable(source).CreateVisibilityAttr().Set('invisible')
                 label=stage.GetPrimAtPath('/World/ParkedTruckNumbers/Truck01')
                 if label:UsdGeom.Imageable(label).CreateVisibilityAttr().Set('invisible')
-                size=bounds.GetSize();self.engine=TruckDriving((self.origin[0],self.origin[1],0.),size[0]/2,size[1]/2)
+                size=bounds.GetSize()
+                if self.surface.survey:
+                    # Use chassis dimensions in its own frame. The ENU bounds
+                    # include the yard's rotation and cannot size an OBB.
+                    cache=UsdGeom.XformCache()
+                    straight=Gf.Matrix4d().SetRotate(Gf.Rotation(Gf.Vec3d.ZAxis(),-heading_deg))
+                    rectified=Gf.Range3d()
+                    for part in Usd.PrimRange(source,Usd.TraverseInstanceProxies()):
+                        if part.IsA(UsdGeom.Mesh):
+                            transform=cache.GetLocalToWorldTransform(part)*straight
+                            for point in UsdGeom.Mesh(part).GetPointsAttr().Get():
+                                rectified.UnionWith(transform.Transform(Gf.Vec3d(point)))
+                    size=rectified.GetSize()
+                self.engine=TruckDriving((self.origin[0],self.origin[1],self.spawn_heading),size[0]/2,size[1]/2)
+                self.reach=max(5,math.hypot(self.engine.half_length,self.engine.half_width)+1)
+                self.ground_offset=self.spawn_ground-self.surface.ground_z(self.origin[0],self.origin[1]) if self.surface.survey else 0.
                 self.camera=UsdGeom.Camera.Define(stage,CAMERA)
                 self.camera.CreateClippingRangeAttr(Gf.Vec2f(.025,3000))
                 self.camera.CreateFocalLengthAttr(18);self.camera.CreateHorizontalApertureAttr(36)
@@ -389,8 +437,9 @@ class TruckDriver:
             self.driving_ready=not deferred_world
             self.obstacles=[]
             if collision_enabled:
-                self.world=SceneObstacles(stage,deferred=deferred_world,center=(self.engine.x,self.engine.y) if deferred_world else None)
-                if self.world.ready:self.obstacles=self.world.near(self.engine.x,self.engine.y)
+                self.world=SceneObstacles(stage,deferred=deferred_world,center=(self.engine.x,self.engine.y) if deferred_world else None,
+                                          radius=16 if self.surface.survey else 24,survey=self.surface.survey)
+                if self.world.ready:self.obstacles=self.world.near(self.engine.x,self.engine.y,self.reach)
             self.next_obstacles=clock()+.2
             self.rebuilding_world=None;self.next_index_advance=0.
             self.checked_regions=[];self.local_checks=0;self.local_check_ms=0.;self.index_revision=0;self.last_index_change=''
@@ -460,17 +509,18 @@ class TruckDriver:
 
     def apply(self):
         e=self.engine;rotation=Gf.Matrix4d(1).SetRotate(Gf.Rotation(Gf.Vec3d(0,0,1),math.degrees(e.heading)))
-        ground=(self.world or self.surface).ground_z(e.x,e.y)
+        ground=(self.world or self.surface).ground_z(e.x,e.y)+self.ground_offset
         center=Gf.Vec3d(e.x,e.y,self.origin[2]+ground-self.spawn_ground)
-        pose=self.original_world*tr(-self.origin)*rotation*tr(center)
+        delta_rotation=Gf.Matrix4d().SetRotate(Gf.Rotation(Gf.Vec3d.ZAxis(),math.degrees(e.heading-self.spawn_heading)))
+        pose=self.original_world*tr(-self.origin)*delta_rotation*tr(center)
         if self.truck_op.Get()!=pose:self.truck_op.Set(pose)
         from rtg_driver_cargo import sync_truck_cargo
         sync_truck_cargo(self.stage,ROOT+'/Truck')
-        self.cab.apply(self.view=='cabin',rotation*tr(center),e.wheel_angle/math.radians(28))
+        self.cab.apply(self.view=='cabin',Gf.Matrix4d().SetScale(self.cab_scale)*rotation*tr(center),e.wheel_angle/math.radians(28))
         forward=Gf.Vec3d(-math.cos(e.heading),-math.sin(e.heading),0)
         side=Gf.Vec3d(-forward[1],forward[0],0)
         if self.view=='cabin':
-            eye=center+forward*(e.half_length-.55)-side*.23+Gf.Vec3d(0,0,.25)
+            eye=center+forward*(e.half_length-.55*self.cab_scale[0])-side*(.23*self.cab_scale[1])+Gf.Vec3d(0,0,.25*self.cab_scale[2])
             target=eye+forward*15+Gf.Vec3d(0,0,-.2)
         else:
             eye=center-forward*10+Gf.Vec3d(0,0,5);target=center+forward*1.5+Gf.Vec3d(0,0,.3)
@@ -496,7 +546,7 @@ class TruckDriver:
             self.move(dt,now,self.world or self.surface,())
             return
         if self.world is None or (not self.world.ready and not self.world.covers(self.engine.x,self.engine.y)):
-            self.world=SceneObstacles(self.stage,deferred=True,center=(self.engine.x,self.engine.y),radius=16,snap=False)
+            self.world=SceneObstacles(self.stage,deferred=True,center=(self.engine.x,self.engine.y),radius=16,snap=False,survey=self.surface.survey)
             self.rebuilding_world=None
             self.world_dirty=False
             self.driving_ready=self.world.ready
@@ -517,7 +567,7 @@ class TruckDriver:
             # Inventory/replaced geometry is reflected during a driving session.
             # Replace a stale in-flight prefetch immediately. Publishing it or
             # retaining its old bounds after a physical edit would be unsafe.
-            self.rebuilding_world=SceneObstacles(self.stage,deferred=True,center=(self.engine.x,self.engine.y) if self.regional_world else None)
+            self.rebuilding_world=SceneObstacles(self.stage,deferred=True,center=(self.engine.x,self.engine.y) if self.regional_world else None,survey=self.surface.survey)
             self.index_invalid=True
             self.index_revision+=1;self.checked_regions=[]
             print('[Truck driver collision] geometry refresh: '+self.last_index_change,flush=True)
@@ -557,13 +607,13 @@ class TruckDriver:
                 if self.world_dirty:source=None
                 started=time.monotonic()
                 query_world=SceneObstacles(self.stage,center=(self.engine.x,self.engine.y),
-                                           radius=16,snap=False,dynamic_source=source)
+                                           radius=16,snap=False,dynamic_source=source,survey=self.surface.survey)
                 self.local_check_ms=(time.monotonic()-started)*1000
                 self.local_checks+=1;self.remember_region(query_world)
             self.next_obstacles=0
         if now>=self.next_obstacles:
             started=time.monotonic()
-            self.obstacles=query_world.near(self.engine.x,self.engine.y);self.next_obstacles=now+.1
+            self.obstacles=query_world.near(self.engine.x,self.engine.y,self.reach);self.next_obstacles=now+.1
             self.query_ms=(time.monotonic()-started)*1000
         self.move(dt,now,query_world,self.obstacles)
 
@@ -638,7 +688,8 @@ def execute_driver(panel,stage,viewport,action,owner,session,payload):
             from role_viewport import DriverViewport
             view=DriverViewport(stage,CAMERA,resolution=(1920,1080),fps=30)
             try:
-                current=TruckDriver(stage,view,owner,session,cab_stage=view.stage,deferred_world=True,collision_enabled=False)
+                current=TruckDriver(stage,view,owner,session,cab_stage=view.stage,deferred_world=True,
+                                    collision_enabled=bool(stage.GetPrimAtPath(SITE)))
                 current.private_view=view
             except Exception:
                 if current:current.close()

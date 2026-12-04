@@ -9,6 +9,39 @@ sys.path.insert(0, str(ROOT / "omniverse/extensions/smartport.agent_panel"))
 
 
 class WorkbenchUsdTests(unittest.TestCase):
+    def test_survey_handoff_completes_both_directions_without_reusing_demo_routes(self):
+        try:
+            from pxr import Usd, UsdGeom
+        except ImportError:
+            self.skipTest("Requires the Kit USD runtime")
+        from iecs_launch import launch
+        from waigaoqiao_iecs_runtime import BOX, truck_deck
+
+        stage = Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+        original_layers = list(stage.GetSessionLayer().subLayerPaths)
+        box = stage.GetPrimAtPath(BOX)
+        original = UsdGeom.XformCache().GetLocalToWorldTransform(box).ExtractTranslation()
+        with self.assertRaisesRegex(ValueError, "IECS"):
+            launch(stage=stage, edge=True, subscribe=False, db_path=":memory:")
+        runtime = launch(stage=stage, subscribe=False, db_path=":memory:")
+        try:
+            with self.assertRaises(ValueError):
+                runtime.process({"action": "submit", "flow": "unload"})
+            runtime.process({"action": "speed", "value": 10})
+            for expected, load in ((truck_deck(stage), "1C46-03"), (original, None)):
+                runtime.process({"action": "submit", "flow": "transfer"})
+                for _ in range(200):
+                    runtime.advance(.05)
+                    if runtime.order["status"] == "completed":
+                        break
+                self.assertEqual(runtime.order["status"], "completed")
+                self.assertEqual(runtime.vehicle["load"], load)
+                current = UsdGeom.XformCache().GetLocalToWorldTransform(box).ExtractTranslation()
+                self.assertLess((current - expected).GetLength(), .001)
+        finally:
+            runtime.close()
+        self.assertEqual(list(stage.GetSessionLayer().subLayerPaths), original_layers)
+
     def test_transfer_20ft_uses_front_trailer_position_at_both_bays(self):
         try:
             from pxr import Usd, UsdGeom

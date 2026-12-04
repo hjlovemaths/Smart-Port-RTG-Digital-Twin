@@ -18,6 +18,27 @@ def test_demo_map_coordinates_align_the_quay_north_and_control_center_southeast(
     assert map_coordinates(138, 470)["latitude"] < 0 < map_coordinates(138, 470)["longitude"]
 
 
+def test_waigaoqiao_kit_device_map_resolves_the_articulated_equipment_and_surveyed_bay():
+    pytest.importorskip("pxr")
+    from pxr import Usd
+    from smartport.agent_panel.yard_queries import query_bay
+
+    stage = Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+    time = Usd.TimeCode.Default()
+    snapshot = device_map_state(stage, time)
+    devices = {device["name"]: device for device in snapshot["devices"]}
+    assert len([d for d in devices.values() if d["kind"] == "sts"]) == 16
+    crane = devices["STS_01"]
+    assert crane["id"] == "/World/STSControls/STS_01"
+    assert 121 < crane["position"]["longitude"] < 122
+    assert 31 < crane["position"]["latitude"] < 32
+    assert device_for_hit(stage, crane["id"] + "/Gantry/Trolley", time) == crane
+    assert devices["RTG_06"]["axes"]["hoist"] > 2.5
+    assert devices["Truck_01"]["id"] == "/World/ParkedYardTrucks/Group1_Bay01"
+    assert query_bay(stage, ROOT, "1C/046")["stacks"][0]["bay_map"] == "001000"
+    assert query_bay(stage, ROOT, "35/025")["configured_layout_position_m"].keys() == {"east", "north"}
+
+
 def test_sts_and_moving_truck_use_the_same_map_as_scene_picking():
     pytest.importorskip("pxr")
     from pxr import Gf, Usd, UsdGeom

@@ -34,10 +34,22 @@ def contact(stage, path, state):
     return Gf.Vec3d(origin[0], origin[1], state["hoist"])
 
 
+def travel_directions(matrix):
+    """Positive gantry and trolley directions follow the installed CAD axes."""
+    from pxr import Gf
+
+    return (matrix.TransformDir(Gf.Vec3d(0, 0, -1)).GetNormalized(),
+            matrix.TransformDir(Gf.Vec3d(-1, 0, 0)).GetNormalized())
+
+
 def pose(stage, prim, point, state=None):
+    from pxr import Gf, UsdGeom
+
     state = positions(prim) if state is None else state
     delta = point - contact(stage, str(prim.GetPath()), state)
-    axes = dict(gantry=state["gantry"] + delta[1], trolley=state["trolley"] - delta[0], hoist=point[2])
+    gantry, trolley = travel_directions(UsdGeom.XformCache().GetLocalToWorldTransform(prim))
+    axes = dict(gantry=state["gantry"] + Gf.Dot(delta,gantry),
+                trolley=state["trolley"] + Gf.Dot(delta,trolley), hoist=point[2])
     for axis, (low, high) in port_limits(prim).items():
         if not low <= axes[axis] <= high:
             raise ValueError(f"{prim.GetName()} {axis} target {axes[axis]:.3f} outside {low}..{high}")
@@ -77,11 +89,12 @@ class Controller:
         self.layer = Sdf.Layer.CreateAnonymous(crane.lower() + "_motion.usda")
         try:
             cache = UsdGeom.XformCache()
+            gantry_direction, trolley_direction = travel_directions(cache.GetLocalToWorldTransform(self.root))
             self.cable_direction = cache.GetLocalToWorldTransform(cables).GetInverse().TransformDir(Gf.Vec3d(0, 0, 1))
             self.cable_spec = attribute_spec(self.layer, cable_attr.GetPath(), cable_attr.GetTypeName())
             for axis, parts, direction in (
-                ("gantry", [self.root], Gf.Vec3d(0, 1, 0)),
-                ("trolley", trolley, Gf.Vec3d(-1, 0, 0)),
+                ("gantry", [self.root], gantry_direction),
+                ("trolley", trolley, trolley_direction),
                 ("hoist", [spreader], Gf.Vec3d(0, 0, 1)),
             ):
                 self.parts[axis] = []

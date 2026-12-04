@@ -443,6 +443,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   function render() {
     const externalTab = mode === 'external';
     const external = state.external;
+    const survey = state.mode === 'survey_handoff';
     const edge = external?.role === 'iecs';
     const matchesMode = externalTab === Boolean(external);
     const activeOrders = state.orders || [];
@@ -464,7 +465,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       ? (external ? `${external.fault || external.phase} · ${state.speed}×` : '真实 IECS 接入尚未开启')
       : external ? '真实 IECS 正在接入，请在其页面关闭接入后启动模拟。'
       : state.running
-      ? `${state.paused ? '已暂停' : '运行中'} · ${state.speed}× · ${Math.floor(state.simulation_time)} 秒 · 车辆 ${active}/${state.max_active_trucks || 5} · 等待 ${waiting} 单 · 完成 ${completed}/${orders.length} 单`
+      ? `${state.paused ? '已暂停' : '运行中'} · ${state.speed}× · ${Math.floor(state.simulation_time)} 秒 · ${survey ? '1C46 ↔ 01号集卡' : `车辆 ${active}/${state.max_active_trucks || 5}`} · 等待 ${waiting} 单 · 完成 ${completed}/${orders.length} 单`
       : '仿真尚未启动');
     const details = externalTab && external ? [
       [edge ? 'IECS 回执入口' : '设备入口', external.listen + '/process'],
@@ -487,7 +488,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       descriptionList(linkDetails, details);
       linkDetailsKey = detailsKey;
     }
-    host.querySelector('[data-link="start"]').disabled = pending || !!external || activeOrders.some(order => order.status !== 'completed');
+    host.querySelector('[data-link="start"]').disabled = survey || pending || !!external || activeOrders.some(order => order.status !== 'completed');
     host.querySelector('[data-link="start_edge"]').disabled = host.querySelector('[data-link="start"]').disabled;
     const edgeDispatch = host.querySelector('[data-link="dispatch_edge"]');
     edgeDispatch.hidden = !edge;
@@ -497,7 +498,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     stopLink.disabled = pending || !external || (working && !external.fault);
     setText(stopLink, external?.fault && working ? '结束本轮并恢复场景' : '关闭接入');
     setText(checks, state.scene_checks
-      ? (state.scene_checks.ok ? '场景检查通过' : state.scene_checks.errors.join(' / ')) : '');
+      ? (state.scene_checks.ok ? (state.scene_checks.scenario || '场景检查通过') : state.scene_checks.errors.join(' / ')) : '');
     renderOrders(orders, !externalTab);
     if (!browsingHistory) {
       const events = (state.events || []).slice(-8).reverse();
@@ -507,12 +508,16 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       const action = button.dataset.action;
       if (action === 'port_batch') button.hidden = !state.port_available;
       if (action === 'port_full') button.hidden = !state.full_port_available;
-      if (action === 'mixed') button.hidden = !!state.port_available;
+      if (action === 'mixed') button.hidden = survey || !!state.port_available;
       button.disabled = pending || !!external || (action === 'start' ? state.running :
         !state.running ||
         (['mixed','port_batch','port_full'].includes(action) && orders.length > 0) || (action === 'focus' && !working) ||
         (action === 'pause' && state.paused) || (action === 'resume' && !state.paused));
     }
+    for (const option of flow.options) {
+      option.disabled = survey && option.value !== 'transfer';
+    }
+    if (survey) flow.value = 'transfer';
     portOptions.hidden = !state.port_available;
     for (const select of [sourceYard, targetYard]) {
       const count = state.full_port_available ? 24 : 8;

@@ -22,6 +22,15 @@ HANDLED_TOOLS = {
     "control_rtg_physics", "control_lidar", "capture_lidar", "reload_yard_inventory", "control_livestream",
 }
 
+# These entry points still depend on the demo's inventory, track and handoff frame.
+LEGACY_LAYOUT_INTERFACES = {
+    "preview_yard_to_ship_transfer", "start_yard_to_ship_transfer", "control_yard_to_ship_transfer",
+    "preview_ship_to_yard_transfer", "start_ship_to_yard_transfer", "control_ship_to_yard_transfer",
+    "control_sts_task", "submit_rtg_task", "control_rtg_simulation", "set_rtg_spreader_size",
+    "control_plc_zmq", "control_live_twin", "control_gamepad", "rtg_slot_operation",
+    "control_rtg_physics", "reload_yard_inventory", "control_lidar", "capture_lidar",
+}
+
 
 def load(name):
     return existing_module(name) or importlib.import_module(name)
@@ -140,6 +149,12 @@ def _iecs(owner, args, *, web=False):
         selection = {key: args[key] for key in ("order_id", "order_index") if key in args}
         if selection:
             return owner.set_view({"target": "iecs_order", **selection})
+        if runtime.cached.get("mode") == "survey_handoff":
+            order = runtime.order
+            if order:
+                return owner.set_view({"target": "iecs_order", "order_id": order["id"]})
+            runtime.focus()
+            return current_tasks(owner.stage)["iecs"]
         owner.follow = None
         if web:owner.set_view({"target":"task","view":"angled","follow":True,"distance_m":24})
         else:runtime.focus()
@@ -180,6 +195,9 @@ def external_iecs(owner, payload):
     action = payload.get("action")
     runtime = iecs_runtime(owner.stage)
     if action in ("start", "start_edge"):
+        from waigaoqiao_iecs_runtime import survey_layout
+        if survey_layout(owner.stage):
+            raise ValueError("外高桥现场 IECS 需先标定道路、设备编号和交接点。当前场景支持 1C46 模拟交接。")
         if runtime and runtime.external:
             if (runtime.external.snapshot().get("role") == "iecs") != (action == "start_edge"):
                 raise ValueError("请先关闭当前 IECS 接入")
@@ -456,6 +474,10 @@ def execute_project_interface(owner, name, args):
         from .dataset_analysis import execute
         return execute(owner, name, args)
     if name not in HANDLED_TOOLS: raise ValueError(f"Unsupported runtime interface: {name}")
+    from waigaoqiao_runtime import is_waigaoqiao_kit
+
+    if name in LEGACY_LAYOUT_INTERFACES and is_waigaoqiao_kit(owner.stage):
+        raise ValueError("此入口使用旧场景的轴位或装卸坐标。外高桥请使用对应的驾驶页或场景内演示。")
     if name in {"preview_ship_to_yard_transfer", "start_ship_to_yard_transfer", "control_ship_to_yard_transfer", "preview_yard_to_ship_transfer", "start_yard_to_ship_transfer", "control_yard_to_ship_transfer"}:
         from .transfer_interfaces import execute_transfer
         return execute_transfer(owner,name,args)

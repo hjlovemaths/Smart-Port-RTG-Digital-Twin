@@ -83,6 +83,90 @@ def _map_layout(stage):
     }
 
 
+def _survey_coordinates(stage):
+    lon, lat = _attr(stage.GetPrimAtPath("/World/PortMapData"), "iecs:originLonLat")
+    phi = math.radians(lat)
+    eccentricity = _WGS84_F * (2 - _WGS84_F)
+    scale = math.sqrt(1 - eccentricity * math.sin(phi)**2)
+    east = _EAST_METRES_PER_DEGREE * math.cos(phi) / scale
+    north = _NORTH_METRES_PER_DEGREE / scale**3
+
+    def convert(x, y):
+        return {"longitude": lon + x / east, "latitude": lat + y / north}
+
+    return convert
+
+
+def _survey_layout(stage, to_geo):
+    from waigaoqiao_runtime import yard_records
+    from build_waigaoqiao_stacks import bounds
+
+    regions = []
+    all_points = []
+    for yard in yard_records(stage):
+        points = list(_attr(yard, "iecs:bayCornersENU"))
+        all_points.extend(points)
+        x0, y0, x1, y1 = bounds(points)
+        # Orient the panel along the bay row so adjacent blocks stay readable.
+        centers = _attr(yard, "iecs:bayCentersENU")
+        direction = (centers[-1] - centers[0]).GetNormalized()
+        dx, dy = direction
+        along, across = zip(*((dx*x + dy*y, -dy*x + dx*y) for x, y in points))
+        lo, hi = min(along), max(along)
+        left, right = min(across), max(across)
+        polygon = [to_geo(dx*a-dy*b, dy*a+dx*b)
+                   for a, b in ((lo,left), (hi,left), (hi,right), (lo,right))]
+        regions.append({"name": _attr(yard, "iecs:area"), "kind": "yard", "polygon": polygon,
+                        "sw": to_geo(x0, y0), "ne": to_geo(x1, y1)})
+    from build_waigaoqiao_ground import east_north
+
+    quay = [east_north(p) for p in ((-741, 715), (728, 715), (728, 772), (-741, 772))]
+    all_points.extend(quay)
+    x0, y0, x1, y1 = bounds(quay)
+    regions.append({"name": "岸桥码头", "kind": "land", "polygon": [to_geo(*p) for p in quay],
+                    "sw": to_geo(x0, y0), "ne": to_geo(x1, y1)})
+    x0, y0, x1, y1 = bounds(all_points)
+    margin = 50
+    return {"name": "外高桥四期 · 测绘坐标", "origin": to_geo(0, 0),
+            "bounds": {"sw": to_geo(x0-margin, y0-margin), "ne": to_geo(x1+margin, y1+margin)},
+            "aspect_ratio": (x1-x0+2*margin)/(y1-y0+2*margin), "regions": regions}
+
+
+def _survey_device(stage, record, prim, transforms, to_geo):
+    from pxr import UsdGeom
+
+    name = record.GetName()
+    if name == "Truck_01":
+        active = stage.GetPrimAtPath("/World/TruckDriverDemo/Truck")
+        if _visible(active, transforms.GetTime()):
+            prim = active
+    if not _visible(prim, transforms.GetTime()):
+        return None
+    path = str(prim.GetPath())
+    kind = "rtg" if name.startswith("RTG_") else "sts" if name.startswith("STS_") else "truck"
+    anchor = _attr(record, "smartPort:siteAnchor")
+    gantry = stage.GetPrimAtPath(path + "/Gantry")
+    if gantry or kind in {"truck", "rtg"} or anchor is None:
+        anchor = transforms.GetLocalToWorldTransform(gantry or prim).ExtractTranslation()
+    axes = {}
+    basis = "外高桥场景坐标"
+    if path.startswith(imported_sts.CRANE_ROOT + "/"):
+        axes = imported_sts.positions(prim)
+        basis = "岸桥 CAD 轴位置，单位为米"
+    elif kind == "sts" and gantry:
+        axes = _sts_axes(stage, path, prim)
+        basis = "岸桥轴位置，单位为米"
+    elif name == "RTG_06":
+        from rtg06_driver_runtime import survey_rtg06_status
+
+        state = survey_rtg06_status(stage)
+        if state:
+            axes = {axis: state[axis+"_m"] for axis in ("gantry", "trolley", "hoist")}
+            basis = "大车和小车相对初始位，吊具为场景高度"
+    return {"id": path, "kind": kind, "name": name, "position": to_geo(*anchor[:2]),
+            "axes": axes, "axis_basis": basis, "view_path": path, "visible": True}
+
+
 def _attr(prim, name, default=None):
     attribute = prim.GetAttribute(name) if prim else None
     value = attribute.Get() if attribute else None
@@ -271,6 +355,16 @@ def _device(stage, description, transforms, fleet, static_roots):
 
 def device_for_hit(stage, path, time):
     from pxr import UsdGeom
+    from waigaoqiao_runtime import device_records, is_waigaoqiao_kit
+
+    if is_waigaoqiao_kit(stage):
+        for record, prim in device_records(stage):
+            root = str(prim.GetPath())
+            if path == root or path.startswith(root + "/") or (
+                record.GetName() == "Truck_01" and (path == TRUCK_REPLACEMENTS[0] or path.startswith(TRUCK_REPLACEMENTS[0] + "/"))
+            ):
+                return _survey_device(stage, record, prim, UsdGeom.XformCache(time), _survey_coordinates(stage))
+        return None
 
     if path.startswith(TRUCK_MARKERS):
         marker = path[len(TRUCK_MARKERS):].split("/", 1)[0]
@@ -299,8 +393,14 @@ def device_for_hit(stage, path, time):
 def device_map_scan(stage, time):
     """Return the layout and a scan that reads at most one device per step."""
     from pxr import UsdGeom
+    from waigaoqiao_runtime import device_records, is_waigaoqiao_kit
 
     transforms = UsdGeom.XformCache(time)
+    if is_waigaoqiao_kit(stage):
+        to_geo = _survey_coordinates(stage)
+        return _survey_layout(stage, to_geo), (
+            _survey_device(stage, record, prim, transforms, to_geo) for record, prim in device_records(stage)
+        )
     fleet, static_roots = _port_rtgs(stage)
     paths = list(fleet) or [RTG_ROOT]
     paths.extend((TASK_TRUCK, "/World/STSUnloadTask/Truck", *TRUCK_REPLACEMENTS))

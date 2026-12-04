@@ -1,0 +1,88 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+over "World"
+{
+    def Xform "ParkedYardTrucks"
+    {
+        def Xform "Group1_Bay01" (
+            displayName = "01号集卡"
+            prepend references = @../../omniverse/assets/resource/truck/RTG_Model_Lane_Truck.usdc@</root>
+        )
+        {
+            custom string vehicle:aivId = "AIV 1"
+            custom string smartPort:deviceId = "Truck_01"
+            custom double vehicle:driverHeadingDeg = -32.0920777053
+            custom double3 vehicle:driverCabScale = (2.35130183221, 1.94, 2.4)
+            double3 xformOp:translate = (-362.786072465, 163.945195707, -0.291)
+            float xformOp:rotateZ = -122.092077705
+            float3 xformOp:scale = (1.94, 2.86870588235, 2.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+
+            def Xform "ContainerSeat"
+            {
+                def Cube "ISO40_Front"
+                {
+                    double size = 1
+                    color3f[] primvars:displayColor = [(0.085, 0.095, 0.108)]
+                    double3 xformOp:translate = (0, -2.088921014, 0.66)
+                    float3 xformOp:scale = (1.278350515, 0.059260171, 0.04)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+
+                def Cube "ISO40_Rear"
+                {
+                    double size = 1
+                    color3f[] primvars:displayColor = [(0.085, 0.095, 0.108)]
+                    double3 xformOp:translate = (0, 2.088921014, 0.66)
+                    float3 xformOp:scale = (1.278350515, 0.059260171, 0.04)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+
+                def Cube "ISO20_Front"
+                {
+                    double size = 1
+                    color3f[] primvars:displayColor = [(0.085, 0.095, 0.108)]
+                    double3 xformOp:translate = (0, -1.020146407, 0.66)
+                    float3 xformOp:scale = (1.278350515, 0.059260171, 0.04)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+
+                def Cube "ISO20_Rear"
+                {
+                    double size = 1
+                    color3f[] primvars:displayColor = [(0.085, 0.095, 0.108)]
+                    double3 xformOp:translate = (0, 1.020146407, 0.66)
+                    float3 xformOp:scale = (1.278350515, 0.059260171, 0.04)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+
+            }
+
+            over "env_light" (
+                active = false
+            )
+            {
+            }
+        }
+    }
+
+    over "PortMapData"
+    {
+        over "Equipment"
+        {
+            def Scope "Truck_01"
+            {
+                custom string smartPort:deviceId = "Truck_01"
+                custom rel smartPort:geometry = </World/ParkedYardTrucks/Group1_Bay01>
+                custom double3 smartPort:siteAnchor = (-362.786072465, 163.945195707, 0.045)
+                custom string smartPort:siteArea = "1C"
+                custom point3d vehicle:deckCenterLocal = (0, 0, 0.68)
+            }
+        }
+    }
+}

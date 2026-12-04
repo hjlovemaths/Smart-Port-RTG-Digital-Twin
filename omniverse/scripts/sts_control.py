@@ -117,6 +117,8 @@ class STSController:
             raise ValueError(f'Controlled crane missing: {self.path}. Load sts_controls.usda first.')
         self.limits = dict(LIMITS, gantry=(prim.GetAttribute('sts:gantryMin').Get(),
                                         prim.GetAttribute('sts:gantryMax').Get()))
+        end_delta = prim.GetAttribute('sts:spreader20EndDelta').Get()
+        self.spreader_end_delta = SPREADER_20FT_END_DELTA if end_delta is None else end_delta
         self.boom_scale = prim.GetAttribute('sts:boomLengthScale').Get() or 1.0
         self.limits['trolley'] = (LIMITS['trolley'][0], LIMITS['trolley'][1] + 17.32 * (self.boom_scale - 1))
         self.fixed_width_scale = prim.GetAttribute('sts:fixedWidthScale').Get() or 1.0
@@ -281,7 +283,7 @@ class STSController:
             if hoist_changed:
                 self._ops['Gantry/Trolley/Hoist'].default = _translate((0, 0, s['hoist']-INITIAL['hoist']-self.raised_home))
             if full:
-                delta = SPREADER_20FT_END_DELTA if self.spreader_size_ft == 20 else 0.0
+                delta = self.spreader_end_delta if self.spreader_size_ft == 20 else 0.0
                 self._ops['Gantry/Trolley/Hoist/STS_SpreaderEndFront'].default = _translate((-delta, 0, 0))
                 self._ops['Gantry/Trolley/Hoist/STS_SpreaderEndRear'].default = _translate((delta, 0, 0))
             if trolley_changed or hoist_changed:

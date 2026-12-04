@@ -5,7 +5,11 @@
 __pycache__/
 .pytest_cache/
 tmp/
-outputs/
+outputs/*
+!outputs/waigaoqiao_blender/
+outputs/waigaoqiao_blender/*
+!outputs/waigaoqiao_blender/Waigaoqiao_STS_Operations.usda
+!outputs/waigaoqiao_blender/Waigaoqiao_Trucks.usda
 services/logs/
 *.log
 *.blend1

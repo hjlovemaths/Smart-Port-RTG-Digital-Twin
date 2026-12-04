@@ -570,6 +570,22 @@ def _collect_info_rows(stage: Any, root_path: str, *, use_task_status: bool = Tr
 
 def container_info_for_hit(stage: Any, hit_path: str) -> list[dict[str, str]]:
     """Reuse the popup's rows for a visible container picked in the web viewport."""
+    from waigaoqiao_runtime import is_waigaoqiao_kit
+
+    if is_waigaoqiao_kit(stage):
+        if hit_path == "/World/Box_1C46_Row03" or hit_path.startswith("/World/Box_1C46_Row03/"):
+            sample = stage.GetPrimAtPath("/World/Box_1C46_Row03")
+            source = "1C/046 · R3 / T1" if not _read_attr(sample, "waigaoqiao:departedSlot") else "RTG06 作业箱"
+            return [{"label": "当前位置", "value": source}, {"label": "箱尺寸", "value": "40 尺"},
+                    {"label": "来源", "value": "外高桥仿真"}]
+        prim = _prim_at(stage, hit_path)
+        while prim and prim.GetPath().pathString != "/":
+            location = _read_attr(prim, "ship:location")
+            if location:
+                size = _read_attr(prim, "ship:sizeFt")
+                return [{"label": "船位", "value": str(location)}, {"label": "箱尺寸", "value": f"{size} 尺"},
+                        {"label": "来源", "value": "外高桥仿真"}]
+            prim = prim.GetParent()
     root_path = _container_root_path_from_selection(hit_path)
     if not root_path:
         return []

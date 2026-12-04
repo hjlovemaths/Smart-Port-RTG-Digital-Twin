@@ -12,13 +12,15 @@ function viewerPageClasses(pathname){
   vm.runInNewContext(script,{document:{documentElement:{classList}},location:{pathname,search:'?controls=1'},URLSearchParams});
   return classList;
 }
-async function runCase(rtg06){
+async function runCase(rtg06,survey=false){
   const route=rtg06?'rtg06-driver':'rtg-driver',classList=viewerPageClasses('/'+route);
   assert(classList.contains('smartport-driver')&&classList.contains('smartport-video-only'));
   assert(classList.contains('smartport-rtg-driver'));
   assert.equal(classList.contains('smartport-rtg06-driver'),rtg06);
   const events={},requests=[],intervals=[],nodes={};let hold=false,pending,readyEvents=0,clock=1000,hud,jpegClosed=false;
-  const node=()=>({textContent:'',hidden:false,style:{},append(){},setAttribute(){},focus(){},querySelector(s){return nodes[s]??=node();}});
+  const node=()=>({textContent:'',hidden:false,style:{},append(){},setAttribute(){},focus(){},
+    remove(){this.removed=true;},insertAdjacentHTML(position,html){this.inserted=html;},
+    querySelector(s){return nodes[s]??=node();}});
   const video=Object.assign(node(),{readyState:2,paused:false,addEventListener(name,fn){events['video:'+name]=fn;}});
   const body=Object.assign(node(),{append(element){if(element.id==='rtg-driver-hud')hud=element;}});
   const document={documentElement:{classList},head:node(),body,createElement:node,
@@ -34,7 +36,7 @@ async function runCase(rtg06){
     fetch:async(url,options)=>{
       assert(url.startsWith('/api/'+route+'/'),'each RTG page must remain within its vehicle commands');
       const action=url.split('/').pop().split('?')[0],body=options.body?JSON.parse(options.body):{};requests.push({url,action,body,method:options.method});
-      const response={ok:true,status:200,json:async()=>({status:'driving',view:body.view||'under',fov:body.fov??140,available_views:['under','side','end','oblique','overview'],stream_ready:action!=='acquire',input_seq:-1,stream:{transport:rtg06?'jpeg':'webrtc'}})};
+      const response={ok:true,status:200,json:async()=>({status:'driving',view:body.view||'under',fov:body.fov??140,available_views:['under','side','end','oblique','overview'],stream_ready:action!=='acquire',input_seq:-1,stream:{transport:rtg06?'jpeg':'webrtc'},cargo_control:survey,spreader_size_ft:survey?40:undefined})};
       if(action==='input'&&hold){hold=false;return await new Promise(resolve=>pending=()=>resolve(response));}return response;
     }};
   runDriver('smartport-rtg-driver',scope);
@@ -43,7 +45,7 @@ async function runCase(rtg06){
   assert.equal(requests[0].action,'acquire');assert.equal(readyEvents,1);
   assert.equal(window.smartportDriverTransport,rtg06?'jpeg':'webrtc');
   const motion=[['KeyW','gantry',1],['KeyS','gantry',-1],['KeyD','trolley',1],['KeyA','trolley',-1],['KeyQ','hoist',1],['KeyE','hoist',-1]];
-  if(!rtg06)motion.push(['KeyZ','roll',-1],['KeyC','roll',1],['KeyJ','yaw',1],['KeyL','yaw',-1]);
+  if(!rtg06&&!survey)motion.push(['KeyZ','roll',-1],['KeyC','roll',1],['KeyJ','yaw',1],['KeyL','yaw',-1]);
   for(const [code,axis,value] of motion){
     key('keydown',code);await settle();assert.equal(requests.at(-1).body[axis],value);
     key('keyup',code);await settle();assert.equal(requests.at(-1).body[axis],0);
@@ -60,7 +62,14 @@ async function runCase(rtg06){
   key('keydown','KeyG');await settle();assert.equal(requests.at(-1).body.fov,140);
   key('keydown','KeyG');await settle();assert.equal(requests.at(-1).body.fov,40);
   key('keydown','KeyV');await settle();assert.equal(requests.at(-1).body.view,'under');assert.equal(requests.at(-1).body.fov,40);
-  if(rtg06){
+  if(survey){
+    assert.match(nodes['.position'].inserted,/闭锁 K/);
+    if(!rtg06)assert(nodes['.tools'].removed);
+    for(const [code,value] of [['KeyK',true],['KeyU',false]]){
+      key('keydown',code);await settle();assert.equal(requests.at(-1).body.lock,value);
+      await intervals[0]();assert.equal(requests.at(-1).body.lock,undefined);
+    }
+  }else if(rtg06){
     assert.match(hud.innerHTML,/RTG06/);
     assert.doesNotMatch(hud.innerHTML,/倾斜|旋转|20尺|40尺|闭锁|姿态回零/);
     for(const code of ['KeyZ','KeyC','KeyJ','KeyL','KeyH','Digit1','Digit2','KeyK','KeyU']){
@@ -81,11 +90,12 @@ async function runCase(rtg06){
   await intervals[0]();assert.equal(requests.at(-1).body.brake,true,'an unfocused page must not resume auxiliary movement');
   video.readyState=0;key('keydown','KeyW');await settle();assert.equal(requests.at(-1).body.brake,true);
   const inputs=requests.filter(r=>r.action==='input');assert(inputs.every((r,i)=>i===0||r.body.seq>inputs[i-1].body.seq));
-  if(rtg06)assert(inputs.every(r=>['roll','yaw','size_ft','lock','zero'].every(k=>!Object.hasOwn(r.body,k))));
+  if(survey||rtg06)assert(inputs.every(r=>['roll','yaw','size_ft','zero',...(!survey?['lock']:[])].every(k=>!Object.hasOwn(r.body,k))));
   events.pagehide();assert.equal(requests.at(-1).action,'release');assert.equal(requests.at(-1).body.client_id,requests[0].body.client_id);
   assert.equal(requests.at(-1).url,'/api/'+route+'/release');assert.equal(jpegClosed,rtg06);
-  console.log(route+' web: supported controls, FOV/views, focus/video loss and scoped release passed.');
+  console.log(route+(survey?' Waigaoqiao':'')+' web: supported controls, FOV/views, focus/video loss and scoped release passed.');
   // Shared video-only class must not cause the truck module to acquire a truck.
   const count=requests.length;runDriver('smartport-driver',scope);assert.equal(requests.length,count);
 }
-runCase(false).then(()=>runCase(true)).catch(e=>{console.error(e);process.exitCode=1;});
+runCase(false).then(()=>runCase(true)).then(()=>runCase(false,true)).then(()=>runCase(true,true))
+  .catch(e=>{console.error(e);process.exitCode=1;});

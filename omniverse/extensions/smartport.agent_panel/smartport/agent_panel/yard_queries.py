@@ -212,10 +212,104 @@ def describe_yard(inventory: YardInventory, source: dict[str, Any], block: str |
 
 
 def query_bay(stage: Any, project_root: Path, bay_id: str) -> dict[str, Any]:
+    from waigaoqiao_runtime import is_waigaoqiao_kit, surveyed_bay
+
+    if is_waigaoqiao_kit(stage):
+        area, number, center, _ = surveyed_bay(stage, bay_id)
+        requested = _survey_bay_id(area, number)
+        footprint = set(_survey_footprint(area, number))
+        stacks = [stack for stack in _survey_stacks(stage, area) if footprint.intersection(stack["physical_bays"])]
+        return {
+            "requested_bay_id": requested, "logical_size_ft": 20 if number % 2 else 40,
+            "physical_bays": sorted(footprint), "status": "occupied" if stacks else "empty",
+            "coverage_complete_for_requested_bay": True,
+            "container_count": sum(stack["container_count"] for stack in stacks),
+            "logical_bay_ids": [stack["bay_id"] for stack in stacks],
+            "configured_layout_position_m": {"east": center[0], "north": center[1]},
+            "row_order": "R1 至 R6，按场景箱区行号", "tier_order": "T1 为底层",
+            "map_legend": "六位数字分别为 R1 至 R6 的堆箱高度",
+            "source": _survey_source(), "stacks": stacks,
+        }
     inventory, source = read_inventory_snapshot(stage, project_root)
     return describe_bay(inventory, bay_id, source)
 
 
 def query_yard(stage: Any, project_root: Path, block: str | None = None) -> dict[str, Any]:
+    from waigaoqiao_runtime import is_waigaoqiao_kit, yard_records
+
+    if is_waigaoqiao_kit(stage):
+        records = {prim.GetName()[5:]: prim for prim in yard_records(stage)}
+        if block is not None and block not in records:
+            raise ValueError(f"外高桥地图中没有箱区 {block}")
+        blocks = []
+        for area in [block] if block is not None else sorted(records):
+            numbers = records[area].GetAttribute("iecs:bayNumbers").Get()
+            stacks = _survey_stacks(stage, area, include_containers=False)
+            counts = {size: sum(s["container_count"] for s in stacks if s["size_ft"] == size)
+                      for size in (20, 40)}
+            blocks.append({"block": area, "bay_range": f"{min(numbers):03d}-{max(numbers):03d}",
+                           "occupied_logical_bay_count": len(stacks), "container_count": sum(counts.values()),
+                           "containers_20ft": counts[20], "containers_40ft": counts[40],
+                           "teu": counts[20] + 2 * counts[40], "occupied_bays": stacks})
+        return {"container_count": sum(b["container_count"] for b in blocks),
+                "occupied_logical_bay_count": sum(b["occupied_logical_bay_count"] for b in blocks),
+                "row_count": ROW_COUNT, "maximum_tiers": MAX_TIERS, "blocks": blocks, "source": _survey_source()}
     inventory, source = read_inventory_snapshot(stage, project_root)
     return describe_yard(inventory, source, block)
+
+
+def _survey_source():
+    return {"kind": "waigaoqiao_scene_inventory", "mode": "simulation",
+            "coverage_complete": True, "is_live_runtime": False,
+            "sync_note": "读取当前外高桥场景中的模拟堆存"}
+
+
+def _survey_bay_id(area, number):
+    return f"{area}/{number:03d}"
+
+
+def _survey_footprint(area, number):
+    return [_survey_bay_id(area, n) for n in ((number,) if number % 2 else (number-1, number+1))]
+
+
+def _survey_stacks(stage, area, include_containers=True):
+    from waigaoqiao_runtime import YARD_POPULATION
+
+    stacks = {}
+    yard = stage.GetPrimAtPath(f"{YARD_POPULATION}/Yard_{area}")
+    if yard:
+        from pxr import Usd, UsdGeom
+
+        instancer = UsdGeom.PointInstancer(yard)
+        ids = instancer.GetIdsAttr().Get()
+        mask = instancer.ComputeMaskAtTime(Usd.TimeCode.Default())
+        entries = [code for code, visible in zip(ids, mask) if visible] if mask else list(ids)
+    else:
+        entries = []
+    sample = stage.GetPrimAtPath("/World/Box_1C46_Row03")
+    if area == "1C" and sample and not _attr(sample, "waigaoqiao:departedSlot", False):
+        entries.append(4631)
+    for code in entries:
+        number, slot = divmod(code, 100)
+        row, tier = divmod(slot, 10)
+        size = 20 if number % 2 else 40
+        entry = stacks.setdefault(number, {"bay_id": _survey_bay_id(area, number), "size_ft": size,
+                                           "physical_bays": _survey_footprint(area, number),
+                                           "row_heights": [0] * ROW_COUNT, "container_count": 0,
+                                           "record_source": "simulation"})
+        entry["row_heights"][row-1] = max(tier, entry["row_heights"][row-1])
+        entry["container_count"] += 1
+        if include_containers:
+            entry.setdefault("containers", []).append({
+                "row": row, "tier": tier, "container_no": "", "container_id": f"WGQ-{area}-{code:05d}",
+                "size_ft": size, "type": f"{size}GP", "height_m": 2.591, "record_source": "simulation",
+            })
+    for entry in stacks.values():
+        heights = entry["row_heights"]
+        entry["bay_map"] = "".join(map(str, heights))
+        if include_containers:
+            entry["layout_ascii"] = "\n".join(
+                ["     R1 R2 R3 R4 R5 R6"] +
+                [f"T{tier}:  " + "  ".join("X" if height >= tier else "." for height in heights)
+                 for tier in range(max(heights), 0, -1)])
+    return [stacks[number] for number in sorted(stacks)]

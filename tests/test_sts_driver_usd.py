@@ -391,4 +391,123 @@ class STSDriverTests(unittest.TestCase):
             self.assertLess(truck.engine.x,x)
         finally:rtg.close();truck.close()
 
+class WaigaoqiaoSTSDriverTests(unittest.TestCase):
+    def test_sts01_transfers_40ft_box_to_surveyed_quay_truck(self):
+        from rtg_driver_cargo import TRUCK, TRUCK_OWNER, attr, world
+        from ship_transfer_plan import solve
+        from truck_driver_runtime import TruckDriver
+        from waigaoqiao_sts_operations import CARGO_ROOT
+
+        kit = ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"
+        stage = Usd.Stage.Open(str(kit))
+        session = {"expires":time.time()+1000}
+        driver = STSDriver(stage, "sts", session, view=View(stage))
+        self.addCleanup(driver.controller.close)
+        self.addCleanup(driver.close)
+        view = View(stage)
+        truck = TruckDriver(stage,view,"truck",session,cab_stage=view.stage,collision_enabled=False)
+        self.addCleanup(truck.close)
+        frame = driver.cargo.frame
+        axis = frame.TransformDir(Gf.Vec3d.YAxis())
+        truck.engine.heading = math.atan2(axis[1],axis[0])
+        with Usd.EditContext(stage,truck.layer):
+            truck.apply()
+        driver.cargo.refresh(True)
+        stop = frame.Transform(Gf.Vec3d(30,71.05,0))
+        centre = driver.cargo.decks[TRUCK]["pose"].ExtractTranslation()
+        truck.engine.x += stop[0]-centre[0]
+        truck.engine.y += stop[1]-centre[1]
+        with Usd.EditContext(stage,truck.layer):
+            truck.apply()
+        driver.cargo.refresh(True)
+
+        controller = driver.controller
+        cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(),["default","render"])
+        box = stage.GetPrimAtPath(CARGO_ROOT+"/ISO_40ft")
+        bounds = driver.cargo._bound(box,cache)
+        pick = bounds.GetMidpoint()
+        pick[2] = bounds.GetMax()[2]
+        def place_spreader(point):
+            controller.state.update(solve(stage,controller,point))
+            controller.hold()
+            controller._apply()
+            driver.cargo.update()
+
+        place_spreader(frame.Transform(pick))
+        driver.command("sts",{"lock":True})
+        deck = driver.cargo.decks[TRUCK]
+        stop[2] = deck["pose"].ExtractTranslation()[2]+deck["size"][2]/2+bounds.GetSize()[2]
+        place_spreader(stop+Gf.Vec3d(0,0,.15))
+        for _ in range(4):
+            driver.command("sts",{"hoist":-1})
+            driver.tick(.1)
+        self.assertAlmostEqual(driver.contact()[2],stop[2],places=6)
+        truck.engine.speed = .3
+        with self.assertRaisesRegex(ValueError,"停稳"):
+            driver.command("sts",{"lock":False})
+        truck.engine.stop()
+        driver.command("sts",{"lock":False})
+        self.assertEqual(attr(box,TRUCK_OWNER),TRUCK)
+        before = world(box).ExtractTranslation()
+        truck.engine.x += .25
+        with Usd.EditContext(stage,truck.layer):
+            truck.apply()
+        self.assertTrue(Gf.IsClose(world(box).ExtractTranslation()-before,Gf.Vec3d(.25,0,0),1e-7))
+
+    def test_sts08_axes_follow_surveyed_quay(self):
+        from smartport.agent_panel.imported_sts import Controller
+        from waigaoqiao_sts_operations import VESSEL
+
+        kit = ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"
+        stage = Usd.Stage.Open(str(kit))
+        frame = UsdGeom.XformCache().GetLocalToWorldTransform(stage.GetPrimAtPath(VESSEL))
+        crane = Controller(stage, "STS_08")
+        self.addCleanup(crane.close)
+        start = crane.cargo_contact()
+        target = start + frame.TransformDir(Gf.Vec3d(-.9,.6,-.5))
+        axes = crane.cargo_pose(target)
+        crane.command(**axes)
+        for _ in range(10):
+            crane.tick(.1)
+        self.assertTrue(Gf.IsClose(crane.cargo_contact(), target, 1e-7))
+
+    def test_berth_one_locks_and_lands_both_iso_sizes(self):
+        from rtg_driver_cargo import world
+        from ship_transfer_plan import solve
+        from waigaoqiao_sts_operations import CARGO_ROOT
+
+        kit = ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"
+        stage = Usd.Stage.Open(str(kit))
+        self.assertFalse(stage.GetCompositionErrors())
+        view = View(stage)
+        driver = STSDriver(stage, "owner", {"expires": time.time()+1000}, view=view)
+        self.addCleanup(driver.controller.close)
+        self.addCleanup(driver.close)
+        cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default","render"])
+        controller = driver.controller
+        for size in (40,20):
+            with self.subTest(size=size):
+                box = stage.GetPrimAtPath(f"{CARGO_ROOT}/ISO_{size}ft")
+                controller.set_spreader_size(size)
+                bounds = driver.cargo._bound(box,cache)
+                target = bounds.GetMidpoint()
+                target[2] = bounds.GetMax()[2]
+                start = world(box)
+                pose = solve(stage,controller,driver.cargo.frame.Transform(target))
+                controller.state.update(pose)
+                controller.hold()
+                controller._apply()
+                driver.command("owner", {"lock":True})
+                self.assertEqual(driver.cargo.held,str(box.GetPath()))
+                driver.command("owner", {"hoist":1})
+                driver.tick(.1)
+                self.assertGreater(world(box).ExtractTranslation()[2],start.ExtractTranslation()[2])
+                with self.assertRaisesRegex(ValueError,"开锁失败"):
+                    driver.command("owner", {"lock":False})
+                driver.command("owner", {"hoist":-1})
+                driver.tick(.1)
+                driver.command("owner", {"lock":False})
+                self.assertTrue(Gf.IsClose(world(box),start,1e-7))
+
+
 if __name__=='__main__':unittest.main()

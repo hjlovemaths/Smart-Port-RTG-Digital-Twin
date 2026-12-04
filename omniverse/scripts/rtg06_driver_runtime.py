@@ -2,12 +2,16 @@
 
 import builtins
 import math
+import sys
 import time
 
 from pxr import Gf, Sdf, Usd, UsdGeom
 
 from rtg_transfer_motion import VisualRTG, YARD_OFFSETS, rtg_id, rtg_path
 from spectator_stream import DRIVER_SIGNAL_PORTS
+from waigaoqiao_rtg06_motion import (
+    ROOT as SURVEY_ROOT, TROLLEY as SURVEY_TROLLEY, SurveyRTGMotion, rig_present, rig_status,
+)
 
 
 YARD = 6
@@ -29,6 +33,23 @@ def active_rtg06_driver(stage=None):
     return driver if driver and not driver.closed and (stage is None or driver.stage == stage) else None
 
 
+def survey_rtg06_status(stage):
+    """Return the 1C46 rig axes and capabilities without acquiring its lease."""
+    driver = active_rtg06_driver(stage)
+    if driver and driver.survey:
+        return dict(driver.motion.state(), driving=True)
+    simulation = _survey_simulation(stage)
+    if simulation and simulation.motion:
+        return dict(simulation.motion.state(), driving=False, automation=True)
+    state = rig_status(stage)
+    return dict(state, driving=False) if state else None
+
+
+def _survey_simulation(stage):
+    module = sys.modules.get('waigaoqiao_iecs_runtime')
+    return module.active_simulation(stage) if module else None
+
+
 def order_uses_rtg06(order):
     for location in (order.get('source') or {}, order.get('target') or {}):
         if location.get('equipment') == CRANE or location.get('yard') == YARD:
@@ -37,6 +58,9 @@ def order_uses_rtg06(order):
 
 
 def _dispatch_conflict(stage):
+    simulation = _survey_simulation(stage)
+    if simulation:
+        return '1C46 调度演示正在使用 RTG06，请先结束或重置演示' if simulation.motion else ''
     runtime = getattr(builtins, '_iecs_runtime', None)
     if runtime is None or runtime.closed or runtime.stage != stage:
         return ''
@@ -50,10 +74,11 @@ def _dispatch_conflict(stage):
 
 
 class RTG06Driver:
-    def __init__(self, stage, owner, session, clock=time.monotonic, view=None):
+    def __init__(self, stage, owner, session, clock=time.monotonic, view=None, *, stream_role='rtg06_driver'):
         if active_rtg06_driver():
             raise ValueError(OCCUPIED)
-        if stage is None or not stage.GetPrimAtPath(ROOT):
+        self.survey = rig_present(stage)
+        if stage is None or not (self.survey or stage.GetPrimAtPath(ROOT)):
             raise ValueError('RTG06 场景尚未加载，请稍后重新进入')
         if conflict := _dispatch_conflict(stage):
             raise ValueError(conflict)
@@ -61,6 +86,7 @@ class RTG06Driver:
         self.stage = stage
         self.owner = owner
         self.session = session
+        self.stream_role = stream_role
         self.clock = clock
         self.closed = False
         self.last_seen = self.last_input = clock()
@@ -81,21 +107,24 @@ class RTG06Driver:
         try:
             # The small session layer is shared with the operator viewport and
             # the port view while the lease is active, then restored on release.
-            with Usd.EditContext(stage, self.motion_layer):
-                self.motion = VisualRTG(stage, root=ROOT, x_offset=YARD_OFFSETS[YARD])
-            contact = self.motion.origin
-            x_origin = YARD_OFFSETS[YARD]
-            # Reuse the workspace limits of the CAD crane's IECS motion. The
-            # relative per-hoist ceiling can be stricter than the port ceiling.
-            self.limits = ((-.5, 505.), (x_origin - 6, x_origin + 8), (.1, min(9., contact[2] + 2 - 1e-6)))
-            self.position = contact
+            if self.survey:
+                self.motion = SurveyRTGMotion(stage, self.motion_layer)
+                self.limits = self.motion.limits
+            else:
+                with Usd.EditContext(stage, self.motion_layer):
+                    self.motion = VisualRTG(stage, root=ROOT, x_offset=YARD_OFFSETS[YARD])
+                x_origin = YARD_OFFSETS[YARD]
+                # The relative per-hoist ceiling can be stricter than the port ceiling.
+                ceiling = min(9., self.motion.origin[2] + 2 - 1e-6)
+                self.limits = ((-.5, 505.), (x_origin - 6, x_origin + 8), (.1, ceiling))
+            self.position = self.motion.origin
             self._prepare_camera_mounts()
             if self.private_view is None:
                 from role_viewport import DriverViewport
 
                 self.private_view = DriverViewport(
-                    stage, CAMERA, 'smartport_rtg06_driver', 'SmartPortRTG06DriverTexture',
-                    DRIVER_SIGNAL_PORTS['rtg06_driver'], 48012,
+                    stage, CAMERA, 'smartport_' + stream_role, 'SmartPortRTG06DriverTexture',
+                    DRIVER_SIGNAL_PORTS[stream_role], 48012 if stream_role == 'rtg06_driver' else 48008,
                 )
             self.camera_stage = self.private_view.stage
             with Usd.EditContext(self.camera_stage, self.camera_stage.GetSessionLayer()):
@@ -113,6 +142,16 @@ class RTG06Driver:
     def _prepare_camera_mounts(self):
         cache = UsdGeom.XformCache()
         bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
+        if self.survey:
+            self.trolley = self.stage.GetPrimAtPath(SURVEY_TROLLEY)
+            trolley_world = cache.GetLocalToWorldTransform(self.trolley)
+            bottom = bounds.ComputeWorldBound(self.trolley).ComputeAlignedRange().GetMin()[2]
+            under = Gf.Vec3d(*self.motion.origin[:2], bottom - .2)
+            self.trolley_camera_mount = trolley_world.GetInverse().Transform(under)
+            rig = self.stage.GetPrimAtPath(SURVEY_ROOT).GetChild('CADAssembly')
+            self.gantry_center = bounds.ComputeWorldBound(rig).ComputeAlignedRange().GetMidpoint()
+            self.view_north = self.motion.directions[1]
+            return
         self.trolley = self.stage.GetPrimAtPath(self.motion.trolley_path)
         trolley_cad = self.trolley.GetChild('CadModel')
         gantry_cad = self.stage.GetPrimAtPath(self.motion.gantry_path).GetChild('CadModel')
@@ -138,7 +177,9 @@ class RTG06Driver:
         center = self.position
         up = UP
         if self.view == 'overview':
-            center = self.gantry_center + Gf.Vec3d(0., self.position[1] - self.motion.origin[1], 0.)
+            offset = (self.motion.directions[0] * self.motion.position[0] if self.survey else
+                      Gf.Vec3d(0., self.position[1] - self.motion.origin[1], 0.))
+            center = self.gantry_center + offset
             eye = center + Gf.Vec3d(19., -31., 13.)
         else:
             trolley_world = UsdGeom.XformCache().GetLocalToWorldTransform(self.trolley)
@@ -154,6 +195,9 @@ class RTG06Driver:
                     'end': Gf.Vec3d(0., -10., 1.4),
                     'oblique': Gf.Vec3d(8., -8., 6.5),
                 }[self.view]
+                if self.survey:
+                    along, across, up_axis = self.motion.directions
+                    displacement = across * displacement[0] + along * displacement[1] + up_axis * displacement[2]
                 eye = center + displacement
                 eye[2] = min(eye[2], under_trolley[2] - .1)
         pose = Gf.Matrix4d(1.).SetLookAt(eye, center, up).GetInverse()
@@ -175,7 +219,10 @@ class RTG06Driver:
             raise ValueError(OCCUPIED)
         if self.closed:
             raise ValueError('RTG06 驾驶会话已结束')
-        if set(payload) - {*AXES, 'brake', 'view', 'fov', 'seq'}:
+        allowed = {*AXES, 'brake', 'view', 'fov', 'seq'}
+        if self.survey:
+            allowed.add('lock')
+        if set(payload) - allowed:
             raise ValueError('RTG06 驾驶指令包含未知参数')
         seq = payload.get('seq', self.last_seq + 1)
         if type(seq) is not int or not 0 <= seq < 2**53:
@@ -196,6 +243,15 @@ class RTG06Driver:
         if type(fov) not in (int, float) or not 40 <= fov <= 140:
             raise ValueError('视野角度须在 40° 到 140° 之间')
 
+        if 'lock' in payload:
+            lock = payload['lock']
+            if type(lock) is not bool:
+                raise ValueError('闭锁参数须为布尔值')
+            self.axes = (0., 0., 0.)
+            if brake or any(axes) or not self.private_view.ready():
+                raise ValueError('请停止轴运动并等待驾驶画面就绪后操作锁具')
+            self.motion.set_lock(lock)
+
         camera_changed = view != self.view or fov != self.fov
         self.axes = (0., 0., 0.) if brake else axes
         self.braking = brake
@@ -207,13 +263,14 @@ class RTG06Driver:
         return self.state()
 
     def _jog(self, dt):
-        x, y, z = self.position
+        current_axes = self.motion.position if self.survey else (
+            self.position[1], self.position[0], self.position[2])
         # Positive trolley input travels from the truck side toward the yard
         # rows in the same direction as the primary operator controls.
         target = []
         at_limit = []
         for current, velocity, bounds, label in zip(
-            (y, x, z), (value * speed for value, speed in zip(self.axes, JOG_SPEED_M_S)),
+            current_axes, (value * speed for value, speed in zip(self.axes, JOG_SPEED_M_S)),
             self.limits, AXIS_LABELS,
         ):
             desired = current + velocity * dt
@@ -221,12 +278,16 @@ class RTG06Driver:
             target.append(bounded)
             if bounded != desired:
                 at_limit.append(label)
-        if at_limit:
-            self.notice = '、'.join(at_limit) + '已到达仿真行程限位'
+        notice = '、'.join(at_limit) + '已到达仿真行程限位' if at_limit else ''
+        if self.survey:
+            notice = self.motion.move(target) or notice
+        else:
+            point = Gf.Vec3d(target[1], target[0], target[2])
+            self.motion.command(point)
+            self.motion.tick(dt)
+        if notice:
+            self.notice = notice
             self.notice_until = self.clock() + 2.
-        point = Gf.Vec3d(target[1], target[0], target[2])
-        self.motion.command(point)
-        self.motion.tick(dt)
         new_position = self.motion.contact()
         if new_position != self.position:
             self.position = new_position
@@ -249,7 +310,7 @@ class RTG06Driver:
 
     def state(self):
         x, y, z = self.position
-        return dict(
+        state = dict(
             status='closed' if self.closed else 'driving', vehicle_id=CRANE, simulation_only=True,
             view=self.view, available_views=VIEWS, fov=self.fov,
             gantry_m=y, trolley_m=x - self.limits[1][0], hoist_m=z,
@@ -259,6 +320,9 @@ class RTG06Driver:
             stream=self.private_view.stats() if hasattr(self.private_view, 'stats') else None,
             update_ms=round(self.update_ms, 2),
         )
+        if self.survey:
+            state.update(self.motion.state())
+        return state
 
     def close(self):
         if self.closed:
@@ -268,7 +332,7 @@ class RTG06Driver:
         if getattr(builtins, '_smartport_rtg06_driver', None) is self:
             builtins._smartport_rtg06_driver = None
         try:
-            if self.motion is not None:
+            if self.motion is not None and not self.survey:
                 self.motion.close()
         finally:
             paths = self.stage.GetSessionLayer().subLayerPaths
@@ -278,18 +342,18 @@ class RTG06Driver:
                 self.private_view.close()
 
 
-def execute_rtg06_driver(panel, stage, action, owner, session, payload):
+def execute_rtg06_driver(panel, stage, action, owner, session, payload, *, stream_role='rtg06_driver'):
     driver = active_rtg06_driver()
     if driver and (driver.stage != stage or driver.expired(driver.clock())):
         driver.close()
         driver = None
-    if driver and owner != driver.owner:
+    if driver and (owner != driver.owner or stream_role != driver.stream_role):
         raise ValueError(OCCUPIED)
     if action == 'acquire':
         if session.get('expires', 0) <= time.time():
             raise ValueError('RTG06 登录已过期，请重新登录')
         if driver is None:
-            driver = RTG06Driver(stage, owner, session)
+            driver = RTG06Driver(stage, owner, session, stream_role=stream_role)
             session['driver_released'] = False
         driver.last_seen = driver.clock()
         return driver.state()

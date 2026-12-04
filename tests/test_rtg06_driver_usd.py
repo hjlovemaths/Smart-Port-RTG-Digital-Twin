@@ -15,9 +15,13 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / 'omniverse/scripts'))
 
 from role_viewport import private_stage
-from rtg06_driver_runtime import CAMERA, ROOT, VIEWS, RTG06Driver, active_rtg06_driver, execute_rtg06_driver
+from rtg06_driver_runtime import (
+    CAMERA, ROOT, VIEWS, RTG06Driver, active_rtg06_driver, execute_rtg06_driver, survey_rtg06_status,
+)
+from rtg_driver_runtime import execute_rtg_driver
 from rtg_live_control import GANTRY_PATH, HOIST_PATH, ROPE_SYSTEM_PATH, TROLLEY_PATH
 from rtg_transfer_motion import PRIMARY_ROOT
+from waigaoqiao_rtg06_motion import BOX as SURVEY_BOX, ROPES as SURVEY_ROPES, SPREADER as SURVEY_SPREADER
 
 
 class PrivateView:
@@ -273,3 +277,74 @@ class RTG06DriverTests(unittest.TestCase):
             self.assertEqual(request('release'), {'status': 'released'})
             self.assertEqual(request('state'), {'status': 'idle'})
             self.assertTrue(self.view.closed)
+
+
+class SurveyRTG06DriverTests(unittest.TestCase):
+    def test_both_browser_roles_share_kit_ownership_and_keep_their_stream_ports(self):
+        stage = Usd.Stage.Open(str(PROJECT / 'outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda'))
+        session = {'expires': time.time() + 300}
+        view = PrivateView(stage)
+        with patch('role_viewport.DriverViewport', return_value=view) as viewport:
+            try:
+                state = execute_rtg_driver(None, stage, 'acquire', 'rtg-page', session, {})
+                self.assertTrue(state['cargo_control'])
+                self.assertEqual(viewport.call_args.args[-2:], (49060, 48008))
+                with self.assertRaises(ValueError):
+                    execute_rtg06_driver(None, stage, 'acquire', 'rtg06-page', session, {})
+                self.assertEqual(execute_rtg_driver(None, stage, 'release', 'rtg-page', session, {}),
+                                 {'status': 'released'})
+            finally:
+                driver = active_rtg06_driver(stage)
+                if driver:
+                    driver.close()
+        self.assertTrue(view.closed)
+
+    def test_kit_browser_driver_transfers_box_and_restores_only_its_session_edits(self):
+        stage = Usd.Stage.Open(str(PROJECT / 'outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda'))
+        session = stage.GetSessionLayer()
+        with Usd.EditContext(stage, session):
+            stage.OverridePrim('/World/ExistingSessionEdit').SetDocumentation('keep')
+        before_session = session.ExportToString()
+        view = PrivateView(stage)
+        box = stage.GetPrimAtPath(SURVEY_BOX)
+        spreader = stage.GetPrimAtPath(SURVEY_SPREADER)
+        rope = UsdGeom.Mesh.Get(stage, SURVEY_ROPES)
+        before_rope = rope.GetPointsAttr().Get()
+        before_box = UsdGeom.XformCache().GetLocalToWorldTransform(box).ExtractTranslation()
+        before = survey_rtg06_status(stage)
+        self.assertFalse(before['driving'])
+
+        driver = RTG06Driver(stage, 'itk06', {'expires': time.time() + 300}, view=view)
+        self.addCleanup(driver.close)
+        self.assertTrue(survey_rtg06_status(stage)['driving'])
+        self.assertTrue(driver.state()['cargo_control'])
+        self.assertNotEqual(view.stage.GetPrimAtPath(CAMERA), stage.GetPrimAtPath(CAMERA))
+        with self.assertRaises(ValueError):
+            driver.command('itk06', {'lock': True})
+        for _ in range(6):
+            driver.command('itk06', {'hoist': -1.})
+            driver.tick(.1)
+        self.assertTrue(driver.command('itk06', {'lock': True})['locked'])
+        for _ in range(10):
+            driver.command('itk06', {'hoist': 1.})
+            driver.tick(.1)
+        with self.assertRaises(ValueError):
+            driver.command('itk06', {'lock': False})
+        self.assertTrue(box.GetAttribute('waigaoqiao:departedSlot').Get())
+        cache = UsdGeom.XformCache()
+        box_delta = cache.GetLocalToWorldTransform(box).ExtractTranslation() - before_box
+        self.assertTrue(Gf.IsClose(box_delta, Gf.Vec3d(0, 0, .8), 1e-7))
+        self.assertAlmostEqual(cache.GetLocalToWorldTransform(spreader).ExtractTranslation()[2],
+                               before['limits_m']['hoist'][0] + .8, places=5)
+        self.assertNotEqual(rope.GetPointsAttr().Get(), before_rope)
+
+        # Move to the adjacent surveyed row and land before release.
+        motion = driver.motion
+        gantry, trolley, hoist = motion.handoff_position(motion.yard_supports[1])
+        self.assertEqual(motion.move((gantry, trolley, motion.position[2])), '')
+        motion.move((gantry, trolley, hoist))
+        self.assertFalse(driver.command('itk06', {'lock': False})['locked'])
+        driver.close()
+        self.assertEqual(session.ExportToString(), before_session)
+        self.assertEqual(rope.GetPointsAttr().Get(), before_rope)
+        self.assertEqual(UsdGeom.XformCache().GetLocalToWorldTransform(box).ExtractTranslation(), before_box)

@@ -44,12 +44,7 @@
           "properties": {
             "block": {
               "type": "string",
-              "enum": [
-                "1C",
-                "2C",
-                "3C",
-                "4C"
-              ]
+              "description": "箱区编号，例如 1C 或 35"
             }
           },
           "required": [],

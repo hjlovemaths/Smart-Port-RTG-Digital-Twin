@@ -322,6 +322,10 @@ class SceneRuntime:
                 raise ValueError("Gamepad manual mode owns the RTG. Stop gamepad mode before Agent movement.")
 
     def rtg_move(self, arguments, bay=False, *, simulation=False):
+        from waigaoqiao_runtime import is_waigaoqiao_kit
+
+        if is_waigaoqiao_kit(self.stage):
+            raise ValueError("外高桥场景的 RTG06 使用独立驾驶页，请在 RTG06 驾驶页操作。")
         self._guard_manual("rtg")
         import rtg_live_control as live
         from yard_coordinate_mapping import bay_id_position_m
@@ -441,8 +445,19 @@ class SceneRuntime:
 
     def equipment_status(self, args, *, simulation=False):
         import rtg_live_control as live
+        from waigaoqiao_runtime import is_waigaoqiao_kit
+
+        kit_site = is_waigaoqiao_kit(self.stage)
         result = {}
-        if args.get("equipment", "all") in {"all", "rtg"}:
+        want_rtg = args.get("equipment", "all") in {"all", "rtg"}
+        if want_rtg and kit_site:
+            from rtg06_driver_runtime import survey_rtg06_status
+
+            site_status = survey_rtg06_status(self.stage)
+            result["rtg"] = dict(site_status, device_id="RTG_06",
+                                 positions_m={axis+"_m": site_status[axis+"_m"] for axis in ("gantry", "trolley", "hoist")},
+                                 limits={axis+"_m": limits for axis, limits in site_status["limits_m"].items()})
+        elif want_rtg:
             try:
                 from pxr import UsdPhysics
                 positions = {}
@@ -492,19 +507,24 @@ class SceneRuntime:
                                       "stopped": controller.stopped if controller else False,
                                       "park_hoist": controller.park_hoist if controller else 7.7 + float(offset[2]),
                                       "units": "local scene control metres; boom degrees"})
-            imported = self.stage.GetPrimAtPath(imported_sts.CRANE_PATH)
-            if imported and args.get("crane_id") in (None, imported_sts.CRANE_ID):
-                controller = self.owned_sts.get(imported_sts.CRANE_ID)
+            imported_root = self.stage.GetPrimAtPath(imported_sts.CRANE_ROOT)
+            imported_cranes = (imported_root.GetChildren() if kit_site and imported_root else
+                               [self.stage.GetPrimAtPath(imported_sts.CRANE_PATH)])
+            for imported in imported_cranes:
+                if not imported or args.get("crane_id") not in (None, imported.GetName()):
+                    continue
+                crane_id = imported.GetName()
+                controller = self.owned_sts.get(crane_id)
                 positions = imported_sts.positions(imported)
                 result["sts"].append({
-                    "crane_id": imported_sts.CRANE_ID, "positions": positions,
+                    "crane_id": crane_id, "positions": positions,
                     "targets": dict(controller.targets) if controller else dict(positions),
                     "limits": imported_sts.limits(imported),
                     "hoist_axis_increases_upward": True,
                     "hoist_lowest_m": imported_sts.limits(imported)["hoist"][0],
                     "hoist_highest_m": imported_sts.limits(imported)["hoist"][1],
                     "stopped": bool(controller and controller.stopped),
-                    "guide_flaps": self.sts_guide_state(),
+                    "guide_flaps": self.sts_guide_state() if crane_id == imported_sts.CRANE_ID else {},
                     "units": "metres; gantry and trolley relative to CAD home; hoist is spreader bottom height, upward positive",
                 })
         return result
@@ -745,6 +765,8 @@ class SceneRuntime:
 
     def _target_bounds(self, args, truck=None):
         from pxr import Gf, Usd, UsdGeom
+        from waigaoqiao_runtime import device_records, is_waigaoqiao_kit, surveyed_bay
+
         target = args["target"]
         path = args.get("device_path") or {"port": "/World/PortAndRTG", "rtg": GANTRY, "trolley": TROLLEY, "spreader": HOIST}.get(target)
         if truck:
@@ -752,6 +774,17 @@ class SceneRuntime:
         if target == "sts":
             crane = args["crane_id"]
             path = (imported_sts.CRANE_ROOT if crane in imported_sts.CRANES else "/World/STSControls") + "/" + crane
+        if is_waigaoqiao_kit(self.stage):
+            if target == "port":
+                return Gf.Vec3d(10, 20, 0), 560
+            if target == "bay":
+                _, _, center, corners = surveyed_bay(self.stage, args["bay_id"])
+                return Gf.Vec3d(*center, 2.5), max((corner-center).GetLength() for corner in corners)
+            if target == "sts":
+                path = next((str(prim.GetPath()) for record, prim in device_records(self.stage)
+                             if record.GetName() == crane), path)
+            if target == "rtg" and "device_path" not in args:
+                path = "/World/RTG_06"
         if target == "task":
             panel = current_sts_panel(self.stage)
             if panel and panel.unload_task:
@@ -955,8 +988,13 @@ class SceneRuntime:
             if order_focus is not None:
                 target_path = order_path
             if args["target"] == "sts":
+                from waigaoqiao_runtime import device_records, is_waigaoqiao_kit
+
                 crane = args["crane_id"]
                 target_path = (imported_sts.CRANE_ROOT if crane in imported_sts.CRANES else "/World/STSControls") + "/" + crane
+                if is_waigaoqiao_kit(self.stage):
+                    target_path = next((str(p.GetPath()) for record, p in device_records(self.stage)
+                                        if record.GetName() == crane), target_path)
                 if self.stage.GetPrimAtPath(target_path + "/Gantry"):
                     target_path += "/Gantry"
             if under_sts_spreader:

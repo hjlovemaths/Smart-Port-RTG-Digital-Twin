@@ -152,18 +152,27 @@ export function createSceneInspector(api) {
         area.className = 'map-region';
         area.dataset.kind = region.kind;
         Object.assign(area.style,{left:`${left}%`,top:`${top}%`,width:`${right-left}%`,height:`${bottom-top}%`});
+        if(region.polygon && right > left && bottom > top) {
+          const points = region.polygon.map(point => {
+            const {x,y} = plot(point,layout.bounds);
+            return `${(x-left)/(right-left)*100}% ${(y-top)/(bottom-top)*100}%`;
+          });
+          area.style.clipPath = `polygon(${points.join(',')})`;
+        }
         area.textContent = region.name;
         canvas.insertBefore(area,canvas.querySelector('.map-direction'));
       }
-      const center = plot(layout.control_center,layout.bounds);
-      const landmark = document.createElement('span');
-      landmark.className = 'map-landmark';
-      landmark.style.left = `${center.x}%`;
-      landmark.style.top = `${center.y}%`;
-      const label = document.createElement('span');
-      label.textContent = '主控台';
-      landmark.append(label);
-      canvas.append(landmark);
+      if(layout.control_center) {
+        const center = plot(layout.control_center,layout.bounds);
+        const landmark = document.createElement('span');
+        landmark.className = 'map-landmark';
+        landmark.style.left = `${center.x}%`;
+        landmark.style.top = `${center.y}%`;
+        const label = document.createElement('span');
+        label.textContent = '主控台';
+        landmark.append(label);
+        canvas.append(landmark);
+      }
     }
     if(devices.map(d=>d.id).join() !== state?.devices.map(d=>d.id).join()) {
       const ids = new Set(devices.map(d=>d.id));

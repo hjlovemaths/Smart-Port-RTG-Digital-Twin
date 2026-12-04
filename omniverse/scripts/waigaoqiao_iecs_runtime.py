@@ -1,0 +1,268 @@
+"""Run the calibrated 1C46 RTG-to-truck handoff in the IECS simulation console."""
+import builtins
+import copy
+import json
+import sqlite3
+from pathlib import Path
+from datetime import datetime, timezone
+
+from pxr import Gf, Sdf, UsdGeom
+
+from waigaoqiao_rtg06_motion import BOX, SurveyRTGMotion, rig_present
+
+TRUCK = '/World/ParkedYardTrucks/Group1_Bay01'
+TRUCK_RECORD = '/World/PortMapData/Equipment/Truck_01'
+VEHICLE = 'ITT-001'
+CONTAINER = '1C46-03'
+DATABASE = Path(__file__).resolve().parents[2] / 'outputs/iecs/waigaoqiao.sqlite3'
+AXIS_SPEEDS = (.5, 1.3, .8)
+
+
+def survey_layout(stage):
+    layer = stage.GetRootLayer() if stage and hasattr(stage, 'GetRootLayer') else None
+    return bool(layer and layer.customLayerData.get('smartPort', {}).get('layout') == 'waigaoqiao_phase4')
+
+
+def active_simulation(stage):
+    runtime = getattr(builtins, '_iecs_runtime', None)
+    return runtime if isinstance(runtime, SurveyHandoff) and not runtime.closed and runtime.stage == stage else None
+
+
+def launch_simulation(stage, *, restart=False, subscribe=True, db_path=None):
+    old = getattr(builtins, '_iecs_runtime', None)
+    if old and not old.closed:
+        if restart:
+            old.close()
+        elif old.stage == stage:
+            return old
+        else:
+            raise ValueError('请先关闭另一场景的 IECS 仿真')
+    runtime = SurveyHandoff(stage, subscribe=subscribe, db_path=db_path)
+    builtins._iecs_runtime = runtime
+    return runtime
+
+
+def truck_deck(stage):
+    record = stage.GetPrimAtPath(TRUCK_RECORD)
+    truck = stage.GetPrimAtPath(TRUCK)
+    if not truck or not record:
+        raise ValueError('缺少 1C46 集卡及其交接坐标')
+    local = record.GetAttribute('vehicle:deckCenterLocal').Get()
+    if local is None:
+        raise ValueError('缺少 1C46 集卡承载面的高度')
+    return UsdGeom.XformCache().GetLocalToWorldTransform(truck).Transform(local)
+
+
+class SurveyHandoff:
+    """Existing IECS workbench protocol with a single reversible local move."""
+
+    def __init__(self, stage, *, subscribe, db_path=None):
+        if not rig_present(stage):
+            raise ValueError('缺少外高桥 1C46 作业示范场景')
+        self.stage, self.engine = stage, self
+        self.external = self.window = self.subscription = None
+        self.closed = self.paused = False
+        self.speed, self.time, self.sequence = 1, 0., 0
+        self.orders, self.vehicles, self.open_waits = {}, {}, {}
+        self.containers = {CONTAINER: dict(id=CONTAINER, location='1C/046/R03')}
+        self.steps, self.mixed_pending = [], []
+        self.order = None
+        self.last_error = ''
+        self.deck = truck_deck(stage)
+        self.vehicle = dict(id=VEHICLE, number='01', position=list(self.deck), status='idle', load=None, order=None)
+        self.vehicles[VEHICLE] = self.vehicle
+        self.scene_report = dict(ok=True, errors=[], scenario='RTG06 · 1C46 ↔ 01号集卡')
+        if db_path is None:
+            DATABASE.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(str(DATABASE if db_path is None else db_path))
+        self.db.execute('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time REAL, kind TEXT, payload TEXT)')
+        self.event('session_started')
+        self.layer = None
+        self.motion = None
+        self.publish()
+        if subscribe:
+            import omni.kit.app
+            stream = omni.kit.app.get_app().get_update_event_stream()
+            self.subscription = stream.create_subscription_to_pop(self.on_update, order=-10, name='Waigaoqiao IECS handoff')
+
+    def event(self, kind, **payload):
+        self.db.execute('INSERT INTO events(time,kind,payload) VALUES(?,?,?)',
+                        (self.time, kind, json.dumps(payload, ensure_ascii=False)))
+        self.db.commit()
+
+    def recent_history(self, before=None):
+        rows = self.db.execute('SELECT id,time,kind,payload FROM events WHERE (? IS NULL OR id < ?) ORDER BY id DESC LIMIT 50',
+                               (before, before))
+        return [dict(id=i,time=t,kind=k,payload=json.loads(p)) for i,t,k,p in rows]
+
+    def snapshot(self):
+        return dict(name='IECS', mode='survey_handoff', simulation_time=self.time, speed=self.speed, paused=self.paused,
+                    orders=copy.deepcopy(list(self.orders.values())), vehicles=[self.vehicle.copy()],
+                    reservations={}, equipment={'RTG_06': 'working' if self.steps else 'idle'}, max_active_trucks=1,
+                    error=self.last_error, events=list(reversed(self.recent_history())),
+                    scene_checks=self.scene_report, supported_flows=['transfer'],
+                    port_available=False, full_port_available=False, mixed_pending=[])
+
+    def publish(self):
+        self.cached = self.snapshot()
+
+    def vehicle_path(self, vehicle):
+        return TRUCK if vehicle == VEHICLE else ''
+
+    def apply_scene(self):
+        # The motion adapter authors the current pose on advance().
+        pass
+
+    def inventory_preview(self):
+        floor = self.motion.box_floor if self.motion else UsdGeom.XformCache().GetLocalToWorldTransform(
+            self.stage.GetPrimAtPath(BOX)).ExtractTranslation()
+        return dict(containers=[dict(id=CONTAINER, size_ft=40, floor=list(floor), path=BOX)])
+
+    def focus(self):
+        from omni.kit.viewport.utility import get_active_viewport
+        from omni.kit.viewport.utility import get_viewport_from_window_name
+
+        viewport = get_viewport_from_window_name('Viewport') or get_active_viewport()
+        if viewport:
+            viewport.camera_path = '/World/Yard_1C46'
+
+    def _create_motion(self):
+        self.layer = Sdf.Layer.CreateAnonymous('waigaoqiao_iecs_handoff.usda')
+        session = self.stage.GetSessionLayer()
+        session.subLayerPaths.insert(0, self.layer.identifier)
+        try:
+            self.motion = SurveyRTGMotion(self.stage, self.layer, truck_floor=self.deck)
+        except Exception:
+            session.subLayerPaths.remove(self.layer.identifier)
+            self.layer = None
+            raise
+
+    def _submit(self, command):
+        if command.get('flow') != 'transfer' or command.get('port') or any(
+                key in command for key in ('source_yard','target_yard','crane','lane','vessel','truck_number')
+        ) or command.get('size_ft',40) != 40:
+            raise ValueError('请选择场内转栈，外高桥当前支持 1C46 与 01号集卡的 40 尺箱交接')
+        if self.steps:
+            raise ValueError('请先完成当前交接')
+        from truck_driver_runtime import active_driver
+
+        rtg = getattr(builtins, '_smartport_rtg06_driver', None)
+        if active_driver(self.stage) or (rtg and rtg.stage == self.stage and not rtg.closed):
+            raise ValueError('请先退出 01号集卡和 RTG06 驾驶，再提交交接任务')
+        if not self.motion:
+            self._create_motion()
+        loaded = self.vehicle['load'] is not None
+        floor = self.motion.box_floor
+        destination = self.motion.box_base if loaded else self.deck
+        pick, drop = map(self.motion.handoff_position, (floor, destination))
+        safe_z = max(pick[2], drop[2]) + .6
+        lifted, traverse = (*pick[:2],safe_z), (*drop[:2],safe_z)
+        self.steps = [
+            ('吊具起升', (*self.motion.position[:2],safe_z), None),
+            ('对位取箱', lifted, None),
+            ('落到箱顶', pick, True),
+            ('提离承载面', lifted, None),
+            ('横移到交接点', traverse, None),
+            ('落箱并开锁', drop, False),
+            ('吊具退出', traverse, None),
+        ]
+        self.sequence += 1
+        oid = f'IECS-{self.sequence:05d}'
+        bay = dict(kind='yard', id='1C/046/R03', block='1C', bay=46, point=list(self.motion.box_base),stop=list(self.deck))
+        truck = dict(kind='truck', id='01号集卡',point=list(self.deck),stop=list(self.deck))
+        source, target = (truck, bay) if loaded else (bay, truck)
+        self.order = dict(id=oid, flow='transfer', status='running', vehicle=VEHICLE, container=CONTAINER,
+                          source=source, target=target, step=1, step_name=self.steps[0][0], wait_reason='',
+                          created_at=self.time, started_at=self.time, elapsed_s=0., wait_s=0.,
+                          size=40, size_ft=40, path=[], port=False)
+        self.orders[oid] = self.order
+        self.vehicle.update(status='handling', order=oid)
+        self.last_error = ''
+        self.event('order_created', order=oid, flow='transfer', source=source['id'], target=target['id'],
+                   box=CONTAINER, size_ft=40, recorded_at=datetime.now(timezone.utc).isoformat())
+        self.event('assigned', order=oid, vehicle=VEHICLE)
+        self.event('transfer_started', order=oid, step=1)
+
+    def process(self, command):
+        action = command['action']
+        if action == 'submit':
+            self._submit(command)
+        elif action == 'reset':
+            self._reset()
+        elif action in ('pause','resume'):
+            self.paused = action == 'pause'
+        elif action == 'speed':
+            speed = command.get('value')
+            if type(speed) not in (int,float) or speed not in (1,5,10,20):
+                raise ValueError('仿真速度可选 1×、5×、10× 或 20×')
+            self.speed = speed
+        elif action not in ('check_scene','inventory_preview'):
+            raise ValueError('外高桥当前仅支持 1C46 单箱交接仿真')
+        self.publish()
+
+    def advance(self, dt):
+        if self.paused or not self.steps:
+            return
+        dt = min(.1, max(0., dt)) * self.speed
+        self.time += dt
+        self.order['elapsed_s'] += dt
+        phase, target, lock = self.steps[0]
+        requested = tuple(dest if abs(dest-current) <= speed*dt else current + (speed*dt if dest > current else -speed*dt)
+                          for current,dest,speed in zip(self.motion.position,target,AXIS_SPEEDS))
+        blocked = self.motion.move(requested)
+        if max(abs(a-b) for a,b in zip(self.motion.position,target)) < 1e-7:
+            if lock is not None:
+                self.motion.set_lock(lock)
+                if not lock:
+                    destination = self.order['target']
+                    self.vehicle['load'] = CONTAINER if destination['kind'] == 'truck' else None
+                    self.containers[CONTAINER]['location'] = destination['id']
+                    self.event('transfer_completed', order=self.order['id'], step=3, location=destination['id'])
+            self.event('step_completed', order=self.order['id'], step=self.order['step'], name=phase)
+            self.steps.pop(0)
+            if self.steps:
+                self.order.update(step=1 if len(self.steps) >= 5 else 3,
+                                  step_name=self.steps[0][0])
+            else:
+                self.order.update(step=5,status='completed',step_name='交接完成')
+                self.vehicle.update(status='idle',order=None)
+                self.event('order_completed', order=self.order['id'], vehicle=VEHICLE,
+                           elapsed_s=self.order['elapsed_s'], queued_s=0.,wait_s=0.)
+            self.publish()
+        elif blocked and self.motion.position != requested:
+            raise ValueError(blocked)
+
+    def on_update(self, event):
+        import omni.usd
+        if omni.usd.get_context().get_stage() != self.stage:
+            self.close()
+            return
+        try:
+            if self.steps and not self.paused:
+                self.advance(float(event.payload.get('dt', 0.)))
+                # Keep the web elapsed timer current without reading history every frame.
+                self.cached['simulation_time'] = self.time
+        except (RuntimeError, ValueError) as error:
+            self.paused = True
+            self.last_error = str(error)
+            self.publish()
+
+    def _reset(self):
+        if self.layer and self.layer.identifier in self.stage.GetSessionLayer().subLayerPaths:
+            self.stage.GetSessionLayer().subLayerPaths.remove(self.layer.identifier)
+        self.motion = self.layer = self.order = None
+        self.steps.clear()
+        self.orders.clear()
+        self.time, self.sequence = 0., 0
+        self.paused, self.last_error = False, ''
+        self.vehicle.update(status='idle',order=None,load=None)
+        self.containers[CONTAINER]['location'] = '1C/046/R03'
+        self.event('reset')
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        self.subscription = None
+        self._reset()
+        self.db.close()

@@ -100,7 +100,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "get_yard_inventory_summary",
         "Read recorded container counts and occupied bay maps for the yard or one "
         "block. Distinguishes live and simulation sources; does not change the scene.",
-        {"block": {"type": "string", "enum": ["1C", "2C", "3C", "4C"]}},
+        {"block": {"type": "string", "description": "箱区编号，例如 1C 或 35"}},
     ),
     _tool(
         "set_environment",
@@ -286,6 +286,13 @@ def normalize_bay_id(value: Any) -> str:
     return f"{match.group(1)}/{int(match.group(2)):03d}"
 
 
+def normalize_survey_bay_id(value: Any) -> str:
+    from waigaoqiao_runtime import parse_bay_id
+
+    area, number = parse_bay_id(value)
+    return f"{area}/{number:03d}"
+
+
 def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, Any]:
     schema = runtime_catalog.SCHEMAS[name]
     properties = schema["properties"]
@@ -328,7 +335,7 @@ def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, An
         if "enum" in prop and value not in prop["enum"]:
             raise ValueError(f"{key} must be one of: {', '.join(map(str, prop['enum']))}")
         if key == "bay_id":
-            value = normalize_bay_id(value)
+            value = normalize_survey_bay_id(value) if name == "set_viewport_view" else normalize_bay_id(value)
         if key == "order_id":
             value = value.upper()
         if key == "crane_id":
@@ -453,13 +460,13 @@ def validate_tool_arguments(name: str, arguments: Mapping[str, Any]) -> dict[str
     if name == "get_scene_status":
         return {}
     if name == "get_bay_inventory":
-        return {"bay_id": normalize_bay_id(args.get("bay_id"))}
+        return {"bay_id": normalize_survey_bay_id(args.get("bay_id"))}
     if name == "get_yard_inventory_summary":
         if "block" not in args:
             return {}
         block = str(args["block"]).strip().upper()
-        if block not in {"1C", "2C", "3C", "4C"}:
-            raise ValueError("block must be 1C, 2C, 3C, or 4C")
+        if not re.fullmatch(r"[A-Z0-9]{2}", block):
+            raise ValueError("箱区编号格式应为 1C 或 35")
         return {"block": block}
     if name == "set_environment":
         mode = str(args.get("mode", "")).strip().lower()

@@ -13,6 +13,15 @@ def launch(restart=False,stage=None,**runtime_options):
         stage = omni.usd.get_context().get_stage()
     if not stage:
         raise ValueError('Open smart_port.usda before launching IECS.')
+    from waigaoqiao_iecs_runtime import survey_layout
+    if survey_layout(stage):
+        if any(runtime_options.get(key) for key in ('edge','edge_config','external_config','external_guard')):
+            raise ValueError('外高桥现场 IECS 需先标定道路、设备编号和交接点。当前场景支持 1C46 模拟交接。')
+        if stage.GetPrimAtPath('/World/PortMapData'):
+            from waigaoqiao_iecs_runtime import launch_simulation
+            return launch_simulation(stage, restart=restart, subscribe=runtime_options.get('subscribe',True),
+                                     db_path=runtime_options.get('db_path'))
+        raise ValueError('请打开 Waigaoqiao_Kit.usda 以运行 1C46 交接仿真。')
     world = stage.GetPrimAtPath('/World')
     layout = world.GetAttribute('smartPort:operatingLayout') if world else None
     if layout and layout.Get() == 'site_visual':

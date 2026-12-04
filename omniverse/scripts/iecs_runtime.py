@@ -97,6 +97,9 @@ class Runtime:
     def __init__(self,stage,port=48730,with_ui=True,subscribe=True,db_path=None,
                  external_config=None,external_guard=None,edge=False,edge_config=None):
         from pxr import Gf,Sdf,Usd,UsdGeom
+        from waigaoqiao_iecs_runtime import survey_layout
+        if survey_layout(stage):
+            raise ValueError('外高桥使用 1C46 交接仿真，请通过 IECS 启动入口加载。')
         self.Gf,self.Usd,self.UsdGeom=Gf,Usd,UsdGeom
         self.stage=stage;self.closed=False;self.commands=queue.Queue();self.last_error=''
         self.external=None
@@ -1260,9 +1263,13 @@ class Runtime:
 
 def start_iecs():
     import omni.usd
+    from waigaoqiao_iecs_runtime import survey_layout
+    stage=omni.usd.get_context().get_stage()
+    if survey_layout(stage):
+        from iecs_launch import launch
+        return launch(stage=stage)
     old=getattr(builtins,'_iecs_runtime',None)
     if old:old.close()
-    stage=omni.usd.get_context().get_stage()
     if not stage:raise ValueError('请先打开 smart_port.usda')
     runtime=Runtime(stage);builtins._iecs_runtime=runtime
     runtime.render_ui();return runtime

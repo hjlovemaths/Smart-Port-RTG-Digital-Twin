@@ -15,6 +15,15 @@ from . import sts_statistics
 from .live_camera import install_camera_routes
 
 
+def iecs_snapshot(stage, runtime):
+    if stage is None:
+        return None
+    if runtime:
+        return {"running": True, **runtime.cached}
+    from waigaoqiao_iecs_runtime import survey_layout
+    return {"running": False, "mode": "survey_handoff"} if survey_layout(stage) else {"running": False}
+
+
 IECS_AGENT_TOOLS = frozenset({
     "get_current_tasks", "get_iecs_order_review", "get_equipment_status", "get_bay_inventory",
     "get_yard_inventory_summary", "list_viewpoints", "set_viewport_view",
@@ -155,7 +164,7 @@ class AgentWebBridge:
         self.closed = False
         self.camera_preview = None
         self._rtg_visibility_stage = None
-        self._iecs_state = (False, None)
+        self._iecs_state = None
         self._iecs_map_stage = None
         self._iecs_map_requests = {}
         self._iecs_map_snapshots = {}
@@ -283,10 +292,9 @@ class AgentWebBridge:
         async def iecs_state():
             if self.closed:
                 raise HTTPException(503, 'Agent is restarting')
-            stage_ready, snapshot = self._iecs_state
-            if not stage_ready:
+            state = self._iecs_state
+            if state is None:
                 raise HTTPException(400, '港区场景尚未打开')
-            state = {'running': False} if snapshot is None else {'running': True, **snapshot}
             # The published snapshot is already JSON-ready. Keep periodic browser
             # polls out of the Kit command queue and skip FastAPI's recursive copy.
             return JSONResponse(state, headers={'Cache-Control': 'private, no-store'})
@@ -444,6 +452,10 @@ class AgentWebBridge:
                 if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}',client_id):raise HTTPException(400,'驾驶页面标识无效')
                 owner=request.scope['smartport_session_token']+':'+client_id
                 driver=getattr(builtins,attribute,None)
+                if role == 'rtg_driver' and driver is None:
+                    survey_driver = getattr(builtins, '_smartport_rtg06_driver', None)
+                    if getattr(survey_driver, 'stream_role', None) == role:
+                        driver = survey_driver
                 if not driver or driver.closed or driver.owner!=owner:raise HTTPException(404,'驾驶会话已结束')
                 encoder=getattr(getattr(driver,'private_view',None),'encoder',None)
                 frame=encoder.jpeg_frame if encoder and encoder.transport=='jpeg' else None
@@ -611,7 +623,7 @@ class AgentWebBridge:
             command["done"].set()
         from .scene_runtime import iecs_runtime
         runtime = iecs_runtime(stage) if stage is not None else None
-        self._iecs_state = (stage is not None, runtime.cached if runtime else None)
+        self._iecs_state = iecs_snapshot(stage, runtime)
         try:
             self._refresh_iecs_map(stage)
         except Exception:
@@ -793,9 +805,7 @@ class AgentWebBridge:
                 if payload['message_id']:
                     return {'message':traffic.read(payload['message_id']) if traffic else None}
                 return {'messages':traffic.read(direction=payload['direction'],telemetry=payload['heartbeat']) if traffic else []}
-            if runtime is None:
-                return {"running": False}
-            state = {"running": True, **runtime.cached}
+            state = iecs_snapshot(stage, runtime)
             if focus is not None:
                 state["focus"] = focus
             return state

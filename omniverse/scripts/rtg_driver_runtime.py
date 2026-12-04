@@ -263,6 +263,10 @@ class RTGDriver:
 def execute_rtg_driver(panel,stage,action,owner,session,payload):
     driver=active_rtg_driver()
     if driver and driver.stage!=stage:driver.close();driver=None
+    from waigaoqiao_rtg06_motion import rig_present
+    if rig_present(stage):
+        from rtg06_driver_runtime import execute_rtg06_driver
+        return execute_rtg06_driver(panel, stage, action, owner, session, payload, stream_role='rtg_driver')
     if action=='acquire':
         if stage is None or not stage.GetPrimAtPath(HOIST_PATH):raise ValueError('RTG场景尚未加载，请稍后重新进入')
         if driver and driver.owner!=owner:raise ValueError('RTG已由另一驾驶会话占用')
