@@ -174,7 +174,8 @@ class PlcEngine:
                 self.stop_reason = "spreader_limit"
             pose[index] = bounded
         if pose != list(before):
-            if self.interaction is not None and self.interaction.enabled:
+            if self.interaction is not None and (self.interaction.enabled or
+                                                 getattr(self.interaction, "always_enforce_limits", False)):
                 accepted = self.interaction.move_trim(pose)
                 if tuple(accepted) != tuple(pose):
                     self.trim_requested = [0., 0.]
@@ -413,6 +414,8 @@ class PlcEngine:
         elif self.gantry_mode == 2 or side == 2:
             speeds[0] = max(-self.config.slow_speed_mps, min(self.config.slow_speed_mps, gantry))
         if sample_dt > 0 and any(speeds) and self.armed:
+            limit_feedback = self.interaction is not None and (self.interaction.enabled or
+                              getattr(self.interaction, "always_enforce_limits", False))
             # max_dt bounds each integration step, not the whole frame.
             # Discarding the rest of a slow/minimized frame reduced real speed.
             remaining = sample_dt
@@ -424,7 +427,7 @@ class PlcEngine:
                         # truck-stop calibration instead of inverse-mapping it.
                         target = self._integrated[index] + speeds[index] * step
                         target = max(self.limits[index][0], min(self.limits[index][1], target))
-                        if self.interaction is not None and self.interaction.enabled:
+                        if limit_feedback:
                             applied = self.interaction.move_axis(index, target)
                             if abs(applied - target) > 1e-8:
                                 self.stop_reason = "collision_stop"

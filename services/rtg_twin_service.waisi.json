@@ -1,0 +1,7 @@
+{
+  "rtgName": "RTG_06",
+  "publish": {"host": "127.0.0.1", "port": 48700, "hz": 10},
+  "plc": {"enabled": true, "host": "127.0.0.1", "port": 5516},
+  "core": {"enabled": false},
+  "timeouts": {"plcStaleSeconds": 3, "taskStaleSeconds": 1800}
+}

@@ -6,7 +6,15 @@ from pathlib import Path
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, Vt
 
+from build_sts_cad_fleet import CAD_ROOT
 from build_waigaoqiao_ground import MAP_ROOT, ORIGIN, PROJECT_ROOT
+from build_waigaoqiao_parking import LAYER_NAME as PARKING_LAYER_NAME, build as build_parking
+from build_waigaoqiao_quay_lanes import LAYER_NAME as QUAY_LANES_LAYER_NAME, build_quay_lanes
+from build_waigaoqiao_reference_facilities import FACILITIES_LAYER
+from build_waigaoqiao_yard_rtgs import (
+    LAYER_NAME as YARD_RTG_LAYER_NAME, OPERATING_LAYER as YARD_RTG_MOTION_LAYER_NAME,
+    build_operating_model, build_yard_rtgs,
+)
 from waigaoqiao_iecs import LocalENU, shapefile_features
 from waigaoqiao_kit_population import build_population
 from waigaoqiao_sts_operations import LAYER_NAME, build_sts_operations
@@ -75,6 +83,8 @@ def link_scene_geometry(stage):
     source_stage = Usd.Stage.Open(str(REVIEW / "waigaoqiao_cad_1c46.usda"))
     UsdGeom.Scope.Define(stage, "/World/PortMapData/Equipment")
     for device, (path, source) in devices.items():
+        if device.startswith("STS_"):
+            source = f"{CAD_ROOT}/{device}"
         record = UsdGeom.Scope.Define(stage, f"/World/PortMapData/Equipment/{device}").GetPrim()
         record.CreateAttribute("smartPort:deviceId", Sdf.ValueTypeNames.String).Set(device)
         record.CreateAttribute("smartPort:sourcePrim", Sdf.ValueTypeNames.String).Set(source)
@@ -105,9 +115,17 @@ def build(export):
     link_scene_geometry(stage)
     population = export.with_name("Waigaoqiao_Population.usdc")
     build_population(stage, population)
-    layer.subLayerPaths = [population.as_posix(), export.as_posix(), data.as_posix()]
+    parking = export.with_name(PARKING_LAYER_NAME)
+    build_parking(parking)
+    layer.subLayerPaths = [parking.as_posix(), population.as_posix(), export.as_posix(), data.as_posix()]
+    yard_rtgs = export.with_name(YARD_RTG_LAYER_NAME)
+    build_yard_rtgs(stage, yard_rtgs)
+    build_operating_model(stage, export.with_name(YARD_RTG_MOTION_LAYER_NAME))
     sts = export.with_name(LAYER_NAME)
     build_sts_operations(stage, sts)
+    layer.subLayerPaths.insert(0, sts.as_posix())
+    quay_lanes = export.with_name(QUAY_LANES_LAYER_NAME)
+    build_quay_lanes(stage, quay_lanes)
     equipment = stage.GetPrimAtPath("/World/PortMapData/Equipment")
     for record in equipment.GetChildren():
         if record.GetName().startswith("STS_"):
@@ -127,6 +145,11 @@ def build(export):
             Sdf.CopySpec(environment.GetRootLayer(), prim.GetPath(), layer, target)
     dome = UsdLux.DomeLight.Get(stage, lights+"/DayHarborSky")
     dome.CreateTextureFileAttr().Set(Sdf.AssetPath("./"+sky.relative_to(export.parent).as_posix()))
+    # Balance direct sunlight against the survey HDR sky for opposing yard views.
+    dome.CreateIntensityAttr(1150.)
+    sun = UsdLux.DistantLight.Get(stage, lights+"/DaySun")
+    sun.CreateIntensityAttr(950.)
+    sun.CreateSpecularAttr(.65)
     camera = next(p for p in stage.Traverse() if p.IsA(UsdGeom.Camera) and "Port_Overview" in str(p.GetPath()))
     # Kit binds this overview camera for interactive navigation. Its Blender
     # render framing uses a far-away near plane that clips the quay on zoom.
@@ -146,8 +169,10 @@ def build(export):
     # Detach the layer from the in-memory stage before making dependencies relative.
     portable = Sdf.Layer.CreateAnonymous(kit.name)
     portable.TransferContent(layer)
-    portable.subLayerPaths = ["./"+sts.name, Path(relpath(trucks, export.parent)).as_posix(),
-                              "./"+population.name, "./"+export.name, "./"+data.name]
+    portable.subLayerPaths = [Path(relpath(FACILITIES_LAYER, export.parent)).as_posix(),
+                              "./"+quay_lanes.name, "./"+sts.name, Path(relpath(trucks, export.parent)).as_posix(),
+                              "./"+parking.name, "./"+yard_rtgs.name, "./"+population.name,
+                              "./"+export.name, "./"+data.name]
     if not portable.Export(str(kit)):
         raise OSError(kit)
     return kit, count

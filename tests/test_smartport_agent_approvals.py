@@ -82,6 +82,29 @@ def request(panel, duration=30):
             "expires_at": panel.clock.monotonic() + duration}
 
 
+def test_numbered_rtg_prompt_selects_equipment_without_a_model_call(panel, monkeypatch):
+    monkeypatch.syspath_prepend(str(SOURCE.parents[2]))
+    from smartport.agent_panel import agent_api
+    from smartport.agent_panel.web_bridge import AgentWebBridge, IECSConversation
+
+    text = "切到rtg_10"
+    panel._input_model = SimpleNamespace(
+        value=text,
+        get_value_as_string=lambda: panel._input_model.value,
+        set_value=lambda value: setattr(panel._input_model, "value", value),
+    )
+    monkeypatch.setitem(panel._send_message.__globals__, "agent_api", agent_api)
+    calls = []
+    panel._execute_tool = lambda name, args: calls.append((name, args))
+
+    assert panel._send_message()
+    assert AgentWebBridge.execute(panel, "send", {"text": text})["accepted"]
+    iecs = IECSConversation().handle(panel, "send", {"text": text}, lambda: True)
+    assert not iecs["busy"]
+    assert "设备 RTG_10" in iecs["chat"][-1]["text"]
+    assert calls == [("set_viewport_view", {"target": "rtg", "rtg_id": "RTG_10"})] * 3
+
+
 @pytest.mark.parametrize(("prompt", "crane"), [
     ("用 STS_01 演示船型扫描", "STS_01"),
     ("船扫演示", "STS_08"),

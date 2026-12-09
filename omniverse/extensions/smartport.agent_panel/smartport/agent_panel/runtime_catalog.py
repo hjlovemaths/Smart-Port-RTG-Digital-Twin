@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from .sts_statistics import ANALYSIS_VIEWS, CHART_VALUES, GROUP_FIELDS, MEASURE_FIELDS, METRICS as STS_REPORT_METRICS
 
+INITIAL_LIVE_RTG_VIEW_SETTING = "/smartport/webrtc/initialLiveRtgView"
+
 
 def enum(*values):
     return {"type": "string", "enum": list(values)}
@@ -22,7 +24,7 @@ TEXT = {"type": "string", "maxLength": 256}
 BOOL = {"type": "boolean"}
 BAY = {"type": "string", "description": "For example 4C41 or 4C/041"}
 CRANE = {"type": "string", "description": "STS_01 through STS_07; specify the requested crane"}
-MANUAL_CRANE = {"type": "string", "description": "STS_01 through STS_08; STS_08 has gantry, trolley and hoist axes"}
+MANUAL_CRANE = {"type": "string", "description": "STS_01 through STS_16. CAD cranes have gantry, trolley and hoist axes."}
 REPORT_CRANE = {"type": "string", "pattern": "^(?:ALL|H[0-9]{3})$"}
 IECS_ORDER_SELECTORS = {
     "order_id": {"type": "string", "pattern": "^[Ii][Ee][Cc][Ss]-[0-9]{5,}$", "description": "IECS order ID, for example IECS-00004"},
@@ -57,6 +59,9 @@ TOOLS = (
          {"bay":number(1,999,True), "zone":enum("H","D"), "location":{"type":"string","pattern":"^[0-9]{6,7}$"},
           "include_slots":BOOL,"offset":number(0,100000,True),"limit":number(1,200,True)}),
     tool("get_agent_capabilities", "List all connected runtime interfaces, allowed actions, parameters and runtime requirements."),
+    tool("query_equipment_directory", "Look up any RTG, STS or vehicle by scene ID, registry number or name. Use first for location, yard, equipment details or fleet counts/lists. For RTG10在哪个堆场 use category=rtg, identifier=RTG10, then report area and operating_mode. RTG10 and RTG_10 resolve to the same scene identity. Vehicles include yard trucks, AIV and other registered vehicles. Includes register-only entries and distinguishes scene visibility. Area is the configured assignment; positions/axes describe the USD scene. Lists are paginated with next_offset; scene_counts counts scene devices and directory_counts includes register-only devices. Read-only.",
+         {"category": enum("all", "rtg", "sts", "vehicle"), "identifier": TEXT, "area": TEXT,
+          "offset": number(0, 100000, True), "limit": number(1, 50, True)}),
     tool("get_equipment_status", "Read RTG/STS positions, motion targets, limits and stop state without moving equipment. For STS, positions.hoist is the displayed hoist coordinate, limits.hoist is [lowest, highest], and larger values raise the spreader. Read the current positions.hoist, not the previously commanded target, before choosing an upward or downward move. RTG work_mode reports TwinState workMode: 1 automatic, 2 assisted, 3 remote manual, 4 local, 5 maintenance. Check is_current/state/source; stopped/stale snapshots are not the current real device mode. Local gamepad/control ownership is separate.",
          {"equipment": enum("all", "rtg", "sts"), "crane_id": MANUAL_CRANE}),
     tool("get_current_tasks", "Read current RTG, STS and IECS tasks, phases, IDs, sources, destinations, queues and snapshot time. Includes RTG work_mode even without a current task; check its freshness and source before reporting the current mode. Never starts a task."),
@@ -65,13 +70,15 @@ TOOLS = (
           "source": enum("current", "simulation", "external"), "run_id": number(1, 2**53 - 1, True),
           "open_panel": BOOL}, ("order_id",)),
     tool("list_viewpoints", "List view presets and existing USD cameras, including camera paths for switch_viewport_camera."),
-    tool("set_viewport_view", "Look at a port overview, RTG, trolley, spreader, bay, STS crane, yard truck, current task or specific IECS order. For 聚焦第4条任务 use target=iecs_order and order_index=4, or order_id for an exact IECS identifier. The camera tracks that order even at the gate; report the returned focus_label and vehicle_visible. Use target=task only for a generic current task. For a numbered yard truck, use target=truck with truck_number=1..20; view=chase (default) follows from outside, cabin looks forward from inside the cab, and angled shows the exterior. For looking vertically down from below the RTG trolley platform, use target=trolley, view=under_trolley. Adjust field_of_view_deg to change the lens. Changes only the viewport.",
+    tool("set_viewport_view", "Look at a port overview, RTG, trolley, spreader, bay, STS crane, yard truck, current task or specific IECS order. For 切到 RTG_10 use target=rtg and rtg_id=RTG_10 to frame the named RTG equipment from outside. Keep the equipment identifier; C10 is a separate virtual camera. For 聚焦第4条任务 use target=iecs_order and order_index=4, or order_id for an exact IECS identifier. The camera tracks that order even at the gate; report the returned focus_label and vehicle_visible. Use target=task only for a generic current task. For a numbered yard truck, use target=truck with truck_number=1..20; view=chase (default) follows from outside, cabin looks forward from inside the cab, and angled shows the exterior. For looking vertically down from below the RTG trolley platform, use target=trolley, view=under_trolley. Adjust field_of_view_deg to change the lens. Changes only the viewport.",
          {"target": enum("port", "rtg", "trolley", "spreader", "bay", "sts", "task", "truck", "iecs_order"),
           "view": enum("angled", "front", "back", "left", "right", "top", "under_trolley", "cabin", "chase"),
-          "bay_id": BAY, "crane_id": MANUAL_CRANE, "truck_number": number(1, 20, True), "distance_m": number(1, 3000),
+          "bay_id": BAY, "crane_id": MANUAL_CRANE,
+          "rtg_id": {"type": "string", "pattern": "^[Rr][Tt][Gg]_?[0-9]{1,3}$", "description": "Equipment ID such as RTG_10 or RTG_220. Requires target=rtg. Set follow=true to track the named device."},
+          "truck_number": number(1, 20, True), "distance_m": number(1, 3000),
           "azimuth_deg": number(-360, 360), "elevation_deg": number(-85, 90),
           "field_of_view_deg": number(30, 140), "follow": BOOL, **IECS_ORDER_SELECTORS}, ("target",)),
-    tool("switch_viewport_camera", "Switch the active viewport to an existing USD camera path, or RTG virtual camera C01-C33 by number. Stops Agent camera following.",
+    tool("switch_viewport_camera", "Switch the active viewport to an existing USD camera path, or to an explicitly requested virtual camera C01-C33 by number. For equipment IDs like RTG_10, use set_viewport_view with rtg_id. Stops Agent camera following.",
          {"camera_path": TEXT, "camera_number": number(1, 33, True)}),
     tool("set_sts_axis_positions", "Move a specified STS crane subject to the existing limits and boom interlock. The displayed hoist coordinate increases upward. For 抬升到10米, pass hoist_m=10 and hoist_direction=raise. For 下降到5米, pass hoist_m=5 and hoist_direction=lower. For 下降5米, pass hoist_distance_m=5 and hoist_direction=lower. Include hoist_direction whenever raising or lowering is explicitly requested; the controller rejects motion in the opposite direction. If a distance or target is missing, ask for it. Query get_equipment_status for current coordinate and limits.",
          {"crane_id": MANUAL_CRANE, "gantry_m": number(), "trolley_m": number(), "hoist_m": number(),
@@ -96,7 +103,7 @@ TOOLS = (
           "block": enum("1C", "2C", "3C", "4C"), "reset_inventory": BOOL,
           "bay_min": number(1, 91, True), "bay_max": number(1, 91, True),
           "inventory_seed": number(0, 2147483647, True)}, ("action",)),
-    tool("control_iecs", "Schedule simulated unload/load/gate-in/gate-out/yard transfer. port_full queues 28 orders covering 24 yards and RTGs, 16 quay cranes and all 26 internal trucks. port_batch queues the eight baseline orders. Use submit with port=true and optional source_yard, target_yard, vessel, crane, lane, and truck_number for single orders. Uses reversible demo layers.",
+    tool("control_iecs", "Schedule simulated orders. In Waigaoqiao survey_handoff mode, mixed, port_batch and port_full queue 5, 8 and 28 ISO 40-foot orders with five simulation trucks. Pass crane=STS_08 to use its CAD spreader and berth, or omit crane for STS_01. Use submit with flow=transfer for the single RTG handoff. In the original demo, port_full covers 24 yards and RTGs, 16 quay cranes and 26 internal trucks. Uses reversible demo layers.",
          {"action": enum("status", "start", "submit", "mixed", "port_batch", "port_full", "pause", "resume", "reset", "speed", "check_scene", "inventory_preview", "focus", "stop"),
           "flow": enum("unload", "load", "gate_in", "gate_out", "transfer"), "speed": {"type": "integer", "enum": [1, 5, 10, 20]},
           "port": BOOL, "source_yard": number(1, 24, True), "target_yard": number(1, 24, True),
@@ -104,8 +111,8 @@ TOOLS = (
           "vessel": enum("berth_01", "berth_02", "berth_03", "berth_04"),
           "size_ft": {"type": "integer", "enum": [20, 40]}, "truck_number": number(1, 26, True),
           **IECS_ORDER_SELECTORS}, ("action",)),
-    tool("control_live_twin", "Read status or start/stop the existing local TwinState receiver. Receives PLC/RCMS data to visualize the twin; never writes PLC commands. Stop simulation before starting a live receiver.",
-         {"action": enum("status", "start", "stop")}, ("action",)),
+    tool("control_live_twin", "Read status, start following local TwinState, or stop the receiver. Waigaoqiao also supports monitor to read forwarded frames without claiming RTG06 and simulate to drive RTG06 with local test samples. Follow accepts calibrated RTG06 coordinates.",
+         {"action": enum("status", "start", "stop", "monitor", "simulate")}, ("action",)),
     tool("control_plc_zmq", "Manage the local RTG ZMQ PLC simulator. start reuses a compatible existing service or launches the fixed service (command SUB 5515, state PUB 5516), then connects Kit. connect attaches only to an existing service. After start/connect completes, physics_on enables ZMQ cargo collision, landing/twistlock interlocks, gravity and stacking through sim_physics=1; it explicitly claims local control without velocity commands. Keep the timeline paused and all axes stopped. physics_off requires landing/unlocking cargo. Use physics_on for ZMQ picking/collision requests, not control_rtg_physics.activate_physics. status reports service, scene_ready, armed, physics_enabled and carried_container. stop/disconnect clear the adapter; stop only terminates an Agent-owned service. start/connect alone never arm control or stop competing drivers. Async actions return operation_id; poll completion. Never sends real PLC commands.",
          {"action": enum("status", "start", "stop", "connect", "disconnect", "physics_on", "physics_off")}, ("action",)),
     tool("control_sea_motion", "Read/start/stop/pause/resume sea and ship movement; set wave strength or quality; hold/release an existing moored ship.",
@@ -198,7 +205,7 @@ def needs_approval(name, arguments):
         name == "control_sts_task" and action in {"start_unload", "start_double20", "reset", "resume"}
         or name == "control_iecs" and action in {"submit", "mixed", "port_batch", "port_full", "reset", "resume"}
         or name == "control_rtg_simulation" and action in {"start", "clear_task", "start_scenarios", "continue_scenarios"}
-        or name == "control_live_twin" and action == "start"
+        or name == "control_live_twin" and action in {"start", "simulate"}
         or name == "control_gamepad" and action in {"start", "position_for_pick"}
         or name == "rtg_slot_operation" and action in {"move", "lower", "lift", "attach", "detach", "pick_demo", "calibrate", "reset_calibration", "move_scene_row"}
         or name == "control_rtg_physics" and action in {"activate_visual", "activate_physics", "deactivate", "set_targets", "freeze"}

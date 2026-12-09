@@ -25,8 +25,13 @@ class WorkbenchUsdTests(unittest.TestCase):
             launch(stage=stage, edge=True, subscribe=False, db_path=":memory:")
         runtime = launch(stage=stage, subscribe=False, db_path=":memory:")
         try:
+            assert runtime.cached["supported_flows"] == ["transfer"]
+            assert not runtime.cached["port_available"]
+            assert not runtime.cached["full_port_available"]
             with self.assertRaises(ValueError):
                 runtime.process({"action": "submit", "flow": "unload"})
+            self.assertEqual(runtime.orders, {})
+            self.assertEqual(runtime.stage, stage)
             runtime.process({"action": "speed", "value": 10})
             for expected, load in ((truck_deck(stage), "1C46-03"), (original, None)):
                 runtime.process({"action": "submit", "flow": "transfer"})
@@ -41,6 +46,170 @@ class WorkbenchUsdTests(unittest.TestCase):
         finally:
             runtime.close()
         self.assertEqual(list(stage.GetSessionLayer().subLayerPaths), original_layers)
+
+    def test_survey_batches_complete_real_quay_and_yard_handoffs(self):
+        try:
+            from pxr import Gf, Usd, UsdGeom
+        except ImportError:
+            self.skipTest("Requires the Kit USD runtime")
+        from collections import Counter
+        from itertools import combinations
+        from math import cos, dist, remainder, sin, tau
+        import json
+
+        from iecs_launch import launch
+        from smartport.agent_panel.web_bridge import iecs_snapshot
+        from waigaoqiao_iecs_batch import TRUCKS
+        from waigaoqiao_iecs_routes import PARKING_DECK_OFFSET
+        from waigaoqiao_iecs_traffic import _overlap, truck_envelope
+        from waigaoqiao_iecs_vehicles import ROOT as BATCH_ROOT, TRUCK, world_floor
+
+        stage = Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+        expected = {"mixed": 5, "port_batch": 8, "port_full": 28}
+        flows = {
+            "mixed": dict(unload=1, load=1, gate_in=1, gate_out=1, transfer=1),
+            "port_batch": dict(unload=7, transfer=1),
+            "port_full": dict(unload=16, transfer=12),
+        }
+        internal_counts = {"mixed": 3, "port_batch": 8, "port_full": 12}
+        crane_counts = {"mixed": 1, "port_batch": 7, "port_full": 16}
+        yard_counts = {"mixed": 6, "port_batch": 8, "port_full": 24}
+        self.assertEqual(iecs_snapshot(stage, None)["survey_batches"], expected)
+        original_layers = list(stage.GetSessionLayer().subLayerPaths)
+        root_text = stage.GetRootLayer().ExportToString()
+        native_truck = UsdGeom.Imageable(stage.GetPrimAtPath(TRUCK))
+        original_visibility = native_truck.ComputeVisibility()
+        runtime = launch(stage=stage, subscribe=False, db_path=":memory:")
+        try:
+            self.assertEqual(runtime.cached["survey_batches"], expected)
+            for action, count in expected.items():
+                with self.subTest(action=action):
+                    if runtime.batch:
+                        runtime.process({"action": "reset"})
+                    runtime.process({"action": action})
+                    batch = runtime.batch
+                    orders = list(runtime.orders.values())
+                    self.assertIs(runtime.stage, stage)
+                    self.assertEqual(len(orders), count)
+                    self.assertEqual(Counter(order["flow"] for order in orders), flows[action])
+                    self.assertEqual(len({order["container"] for order in orders}), count)
+                    stations = [order[key] for order in orders for key in ("source", "target")]
+                    self.assertEqual({slot["equipment"] for slot in stations if slot["kind"] == "quay"},
+                                     {f"STS_{i:02d}" for i in range(1, crane_counts[action] + 1)})
+                    self.assertEqual(len({slot["equipment"] for slot in stations if slot["kind"] == "yard"}),
+                                     yard_counts[action])
+                    truck_count = internal_counts[action]
+                    self.assertEqual(set(batch.homes), set(TRUCKS[:truck_count]))
+                    parking = [stage.GetPrimAtPath(path) for path, _ in batch.roads.homes[:truck_count]]
+                    cache = UsdGeom.XformCache()
+                    for key, prim in zip(TRUCKS, parking):
+                        home = batch.homes[key]
+                        marker = cache.GetLocalToWorldTransform(prim).ExtractTranslation()
+                        cab = (home[0] + PARKING_DECK_OFFSET * cos(home[3]),
+                               home[1] + PARKING_DECK_OFFSET * sin(home[3]), home[2])
+                        self.assertLess(dist(cab, marker), .005, key)
+                        self.assertEqual(batch.poses[key], home)
+                        self.assertEqual(UsdGeom.Imageable(prim).ComputeVisibility(), UsdGeom.Tokens.invisible)
+                    self.assertEqual(native_truck.ComputeVisibility(), UsdGeom.Tokens.invisible)
+                    with self.assertRaisesRegex(ValueError, "复位"):
+                        runtime.process({"action": action})
+                    runtime.process({"action": "pause"})
+                    origins = dict(batch.poses)
+                    runtime.advance(.1)
+                    self.assertEqual(batch.poses, origins)
+                    runtime.process({"action": "resume"})
+                    runtime.process({"action": "speed", "value": 20})
+                    peak_moving = peak_handlers = quiet_ticks = 0
+                    traveled = set()
+                    for tick in range(15_000):
+                        previous = dict(batch.poses)
+                        runtime.advance(.1)
+                        moving = {key for key, pose in batch.poses.items()
+                                  if key in previous and dist(pose[:3], previous[key][:3]) > .001}
+                        traveled.update(moving)
+                        peak_moving = max(peak_moving, len(moving))
+                        peak_handlers = max(peak_handlers, len(batch.handlers))
+                        quiet_ticks = quiet_ticks + 1 if previous == batch.poses and not batch.handlers else 0
+                        self.assertLessEqual(len(batch.trips), batch.max_active_trucks)
+                        if tick % 50 == 0:
+                            envelopes = tuple(map(truck_envelope, batch.poses.values()))
+                            self.assertFalse(any(_overlap(a, b) for a, b in combinations(envelopes, 2)),
+                                             f"{action} truck overlap at {runtime.time:.1f}s")
+                        if not batch.active or quiet_ticks >= 120:
+                            break
+                    self.assertEqual(batch.completed, count, [
+                        (o["id"], o["vehicle"], o["step_name"], o["wait_reason"])
+                        for o in orders if o["status"] != "completed"
+                    ])
+                    self.assertGreater(peak_moving, 1)
+                    self.assertGreater(peak_handlers, 0)
+                    self.assertEqual(traveled, {order["vehicle"] for order in orders})
+                    if action != "mixed":
+                        self.assertTrue(all(order["vehicle"] == order.get("requested_vehicle", order["vehicle"])
+                                            for order in orders))
+                        self.assertEqual(traveled, set(batch.homes))
+                    if action == "port_full":
+                        for key in batch.homes:
+                            trips = sorted((o for o in orders if o["vehicle"] == key), key=lambda order: order["started_at"])
+                            for first, second in zip(trips, trips[1:]):
+                                self.assertLessEqual(first["completed_at"], second["started_at"])
+                    self.assertTrue(all(order["status"] == "completed" for order in runtime.cached["orders"]))
+                    self.assertFalse(batch.road or batch.leases or batch.trips or batch.handlers or batch.pending)
+                    self.assertFalse(runtime.open_waits)
+                    self.assertFalse(any(runtime.cached["reservations"].values()))
+                    events = [(kind, json.loads(payload)) for kind, payload in runtime.db.execute(
+                        "SELECT kind,payload FROM events WHERE id > "
+                        "(SELECT MAX(id) FROM events WHERE kind='batch_started')")]
+                    assigned = {payload["order"]: payload for kind, payload in events if kind == "assigned"}
+                    receipts = [payload for kind, payload in events if kind == "order_completed"]
+                    self.assertEqual(len(receipts), count)
+                    completed = {payload["order"]: payload for payload in receipts}
+                    self.assertEqual(set(completed), {order["id"] for order in orders})
+                    self.assertEqual({payload["equipment"] for kind, payload in events if kind == "transfer_completed"},
+                                     {slot["equipment"] for slot in stations if slot["equipment"]})
+                    for order in orders:
+                        oid, flow, key = order["id"], order["flow"], order["vehicle"]
+                        cargo = batch.cargo[order["container"]]
+                        target = order["target"]
+                        self.assertEqual(cargo["location"], target["id"])
+                        self.assertEqual(cargo["station"], target["station"])
+                        self.assertLess((world_floor(cargo["prim"]) - Gf.Vec3d(*target["point"])).GetLength(), .05)
+                        self.assertEqual(completed[oid]["wait_s"], order["wait_s"])
+                        self.assertAlmostEqual(completed[oid]["queued_s"], order["started_at"] - order["created_at"])
+                        self.assertAlmostEqual(completed[oid]["elapsed_s"], order["completed_at"] - order["started_at"])
+                        self.assertGreaterEqual(completed[oid]["elapsed_s"], completed[oid]["wait_s"])
+                        vehicle = batch.vehicles[key]
+                        outside = flow in ("gate_in", "gate_out")
+                        start = batch.stops["gate_in"] if outside else batch.homes[key]
+                        self.assertLess(dist(assigned[oid]["position"][:2], start[:2]), .005)
+                        self.assertEqual(assigned[oid]["origin"], "gate" if outside else "parking")
+                        self.assertEqual(vehicle["status"], "departed" if outside else "idle")
+                        self.assertEqual(completed[oid]["destination"], "gate_out" if outside else "parking")
+                        self.assertEqual(vehicle["load"], cargo["id"] if flow == "gate_out" else None)
+                        if outside:
+                            self.assertNotIn(key, batch.poses)
+                            self.assertLess(dist(vehicle["position"][:2], batch.stops["gate_out"][:2]), .005)
+                            self.assertEqual(UsdGeom.Imageable(stage.GetPrimAtPath(batch.fleet.path(key)))
+                                             .ComputeVisibility(), UsdGeom.Tokens.invisible)
+                    self.assertEqual(batch.poses.keys(), batch.homes.keys())
+                    cache = UsdGeom.XformCache()
+                    for key, home in batch.homes.items():
+                        pose = batch.poses[key]
+                        self.assertLess(dist(pose[:3], home[:3]), .005)
+                        self.assertAlmostEqual(remainder(pose[3] - home[3], tau), 0., places=5)
+                        truck = stage.GetPrimAtPath(batch.fleet.path(key))
+                        deck = cache.GetLocalToWorldTransform(truck).Transform(batch.fleet.deck_local)
+                        self.assertLess(dist(deck, (home[0], home[1], home[2] + batch.fleet.deck_height)), .005)
+                    runtime.process({"action": "reset"})
+                    self.assertEqual(runtime.orders, {})
+                    self.assertFalse(stage.GetPrimAtPath(BATCH_ROOT))
+                    self.assertEqual(native_truck.ComputeVisibility(), original_visibility)
+                    self.assertTrue(all(UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.inherited
+                                        for prim in parking))
+                    self.assertEqual(list(stage.GetSessionLayer().subLayerPaths), original_layers)
+                    self.assertEqual(stage.GetRootLayer().ExportToString(), root_text)
+        finally:
+            runtime.close()
 
     def test_transfer_20ft_uses_front_trailer_position_at_both_bays(self):
         try:

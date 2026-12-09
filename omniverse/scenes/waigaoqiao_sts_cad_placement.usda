@@ -1,0 +1,711 @@
+#usda 1.0
+
+over "World"
+{
+    over "WaigaoqiaoProjectRails"
+    {
+        point3f[] points = [(-267.86, 1018.4514, 0.103), (978.622, 344.5289, 0.103), (-281.48587, 993.2491, 0.103), (964.99615, 319.32657, 0.103)]
+        custom double smartPort:trackGaugeM = 28.649999999999977
+    }
+
+    over "ImportedCranes"
+    {
+        over "STS_01" (
+            displayName = "STS_01 · 防城港 65t–65m 岸桥"
+        )
+        {
+            custom string smartPort:deviceId = "STS_01"
+            custom double3 smartPort:siteAnchor = (-155.91846647473622, 941.6444989682501, 0.105)
+            custom string smartPort:siteArea = "Project main quay rail"
+            custom string smartPort:sitePlacement = "simulated"
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 5.252157142857188
+            custom double sts:gantryMin = -18
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:homeY = 7.850000000000001
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP"
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (-155.91846647473622, 941.6444989682501, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_02" (
+            displayName = "STS_02 · 防城港 65t–65m 岸桥"
+        )
+        {
+            custom string smartPort:deviceId = "STS_02"
+            custom double3 smartPort:siteAnchor = (-125.13027251605375, 924.9985651475673, 0.105)
+            custom string smartPort:siteArea = "Project main quay rail"
+            custom string smartPort:sitePlacement = "simulated"
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 6.252157142857188
+            custom double sts:gantryMin = -5.252157142856978
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:homeY = 39.95
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP"
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (-125.13027251605375, 924.9985651475673, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_03" (
+            displayName = "STS_03 · 防城港 65t–65m 岸桥"
+        )
+        {
+            custom string smartPort:deviceId = "STS_03"
+            custom double3 smartPort:siteAnchor = (-95.22174124190512, 908.8282294360469, 0.105)
+            custom string smartPort:siteArea = "Project main quay rail"
+            custom string smartPort:sitePlacement = "simulated"
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 5.252157142857188
+            custom double sts:gantryMin = -3.252157142856978
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:homeY = 84.9268508686508
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP"
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (-95.22174124190512, 908.8282294360469, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_04" (
+            displayName = "STS_04 · 防城港 65t–65m 岸桥"
+        )
+        {
+            custom string smartPort:deviceId = "STS_04"
+            custom double3 smartPort:siteAnchor = (456.32676196077716, 610.6282149912436, 0.105)
+            custom string smartPort:siteArea = "Project main quay rail"
+            custom string smartPort:sitePlacement = "simulated"
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 5.252157142857131
+            custom double sts:gantryMin = -18
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:homeY = 280.85
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP_BERTH_02"
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (456.32676196077716, 610.6282149912436, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_05" (
+            displayName = "STS_05 · 防城港 65t–65m 岸桥"
+        )
+        {
+            custom string smartPort:deviceId = "STS_05"
+            custom double3 smartPort:siteAnchor = (487.1149559194594, 593.9822811705607, 0.105)
+            custom string smartPort:siteArea = "Project main quay rail"
+            custom string smartPort:sitePlacement = "simulated"
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 6.252157142857216
+            custom double sts:gantryMin = -5.252157142856921
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:homeY = 308.95
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP_BERTH_02"
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (487.1149559194594, 593.9822811705607, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_06" (
+            displayName = "STS_06 · 防城港 65t–65m 岸桥"
+        )
+        {
+            custom string smartPort:deviceId = "STS_06"
+            custom double3 smartPort:siteAnchor = (517.0234871936082, 577.8119454590403, 0.105)
+            custom string smartPort:siteArea = "Project main quay rail"
+            custom string smartPort:sitePlacement = "simulated"
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 5.252157142857188
+            custom double sts:gantryMin = -3.2521571428570066
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:homeY = 330
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP_BERTH_02"
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (517.0234871936082, 577.8119454590403, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_07" (
+            displayName = "STS_07 · 防城港 65t–65m 岸桥"
+        )
+        {
+            custom string smartPort:deviceId = "STS_07"
+            custom double3 smartPort:siteAnchor = (547.8116811522906, 561.1660116383575, 0.105)
+            custom string smartPort:siteArea = "Project main quay rail"
+            custom string smartPort:sitePlacement = "simulated"
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 18
+            custom double sts:gantryMin = -5.252157142856978
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:homeY = 358
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP_BERTH_02"
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (547.8116811522906, 561.1660116383575, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_08"
+        {
+            custom double3 smartPort:siteAnchor = (150.20414774302043, 776.1363569797468, 0.105)
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 5.252157142857216
+            custom double sts:gantryMin = -18
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (150.20414774302043, 776.1363569797468, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_09"
+        {
+            custom double3 smartPort:siteAnchor = (180.99234170170286, 759.4904231590639, 0.105)
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 6.252157142857159
+            custom double sts:gantryMin = -5.252157142857007
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (180.99234170170286, 759.4904231590639, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_10"
+        {
+            custom double3 smartPort:siteAnchor = (210.90087297585148, 743.3200874475435, 0.105)
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 5.252157142857188
+            custom double sts:gantryMin = -3.252157142856978
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (210.90087297585148, 743.3200874475435, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_11"
+        {
+            custom double3 smartPort:siteAnchor = (241.6890669345339, 726.6741536268607, 0.105)
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 18
+            custom double sts:gantryMin = -5.252157142856978
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (241.6890669345339, 726.6741536268607, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_12" (
+            displayName = "STS_12 · 防城港 65t–65m 岸桥"
+        )
+        {
+            custom string smartPort:deviceId = "STS_12"
+            custom double3 smartPort:siteAnchor = (-64.4335472832227, 892.1822956153641, 0.105)
+            custom string smartPort:siteArea = "Project main quay rail"
+            custom string smartPort:sitePlacement = "simulated"
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 18
+            custom double sts:gantryMin = -5.252157142856978
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:homeY = 109.5
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP"
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (-64.4335472832227, 892.1822956153641, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_13"
+        {
+            custom double3 smartPort:siteAnchor = (762.4493761785336, 445.1200730027402, 0.105)
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 5.252157142857188
+            custom double sts:gantryMin = -18
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (762.4493761785336, 445.1200730027402, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_14"
+        {
+            custom double3 smartPort:siteAnchor = (793.237570137216, 428.4741391820574, 0.105)
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 6.252157142857245
+            custom double sts:gantryMin = -5.252157142856921
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (793.237570137216, 428.4741391820574, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_15"
+        {
+            custom double3 smartPort:siteAnchor = (823.1461014113646, 412.30380347053693, 0.105)
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 5.252157142857188
+            custom double sts:gantryMin = -3.252157142856978
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (823.1461014113646, 412.30380347053693, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+
+        over "STS_16"
+        {
+            custom double3 smartPort:siteAnchor = (853.9342953700472, 395.65786964985415, 0.105)
+            custom double sts:displayScale = 0.818571428571428
+            custom double sts:gantryMax = 18
+            custom double sts:gantryMin = -5.252157142856978
+            custom double sts:hoistHome = 29.73394151257931
+            custom double sts:hoistMax = 34.39035999042412
+            custom double sts:trackGaugeMeters = 28.649999999999977
+            custom double sts:trolleyMax = 80.13031120949461
+            custom double sts:trolleyMin = -14.74903458989387
+            matrix4d xformOp:transform = ( (-0.00038931102364290766, -0.0007200667403397963, 0, 0), (-1.5988693487840517e-19, 8.644441243774895e-20, 0.0008185714285714281, 0), (-0.0007200667403397965, 0.0003893110236429077, -1.8175936946006118e-19, 0), (853.9342953700472, 395.65786964985415, 0.06407132864815504, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                matrix4d xformOp:transform = ( (1.2216404886561962, 0, 0, 0), (0, 1.2216404886561965, -4.011419698758847e-32, 0), (0, 4.011419698758847e-32, 1.2216404886561965, 0), (13087.5, 36306.996734296365, 149.9999999999418, 0.9999999999999998) )
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (1, 1, 1)
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-420, 1109.84, -1700), (-516.2162, 11503.399, -2089.4465), (-420, 1109.84, 1700), (-516.2162, 11503.399, 2089.4465), (420, 1109.84, -1700), (516.2162, 11503.399, -2089.4465), (420, 1109.84, 1700), (516.2162, 11503.399, 2089.4465)]
+                }
+            }
+        }
+    }
+
+    over "STSControls"
+    {
+        over "STS_01"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_02"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_03"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_04"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_05"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_06"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_07"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_12"
+        {
+            token visibility = "invisible"
+        }
+    }
+
+    over "PortMapData"
+    {
+        over "Equipment"
+        {
+            over "STS_01"
+            {
+                custom double3 smartPort:siteAnchor = (-155.91846647473622, 941.6444989682501, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_02"
+            {
+                custom double3 smartPort:siteAnchor = (-125.13027251605375, 924.9985651475673, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_03"
+            {
+                custom double3 smartPort:siteAnchor = (-95.22174124190512, 908.8282294360469, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_04"
+            {
+                custom double3 smartPort:siteAnchor = (456.32676196077716, 610.6282149912436, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_05"
+            {
+                custom double3 smartPort:siteAnchor = (487.1149559194594, 593.9822811705607, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_06"
+            {
+                custom double3 smartPort:siteAnchor = (517.0234871936082, 577.8119454590403, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_07"
+            {
+                custom double3 smartPort:siteAnchor = (547.8116811522906, 561.1660116383575, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_08"
+            {
+                custom double3 smartPort:siteAnchor = (150.20414774302043, 776.1363569797468, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_09"
+            {
+                custom double3 smartPort:siteAnchor = (180.99234170170286, 759.4904231590639, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_10"
+            {
+                custom double3 smartPort:siteAnchor = (210.90087297585148, 743.3200874475435, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_11"
+            {
+                custom double3 smartPort:siteAnchor = (241.6890669345339, 726.6741536268607, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_12"
+            {
+                custom double3 smartPort:siteAnchor = (-64.4335472832227, 892.1822956153641, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_13"
+            {
+                custom double3 smartPort:siteAnchor = (762.4493761785336, 445.1200730027402, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_14"
+            {
+                custom double3 smartPort:siteAnchor = (793.237570137216, 428.4741391820574, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_15"
+            {
+                custom double3 smartPort:siteAnchor = (823.1461014113646, 412.30380347053693, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+
+            over "STS_16"
+            {
+                custom double3 smartPort:siteAnchor = (853.9342953700472, 395.65786964985415, 0.105)
+                custom double sts:trackGaugeMeters = 28.649999999999977
+            }
+        }
+    }
+}
+

@@ -459,7 +459,9 @@ def add_quay_fleet(stage, cache, palette):
     bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"])
     for group_name in ("STSControls", "ImportedCranes"):
         src = stage.GetPrimAtPath("/World/" + group_name)
-        roots = [p for p in src.GetChildren() if p.GetName().startswith("STS_")]
+        roots = [p for p in src.GetChildren() if p.GetName().startswith("STS_") and visible(p)]
+        if not roots:
+            continue
         reference = roots[0]
         base = np.asarray(cache.GetLocalToWorldTransform(reference))
         dimensions = np.asarray(bounds.ComputeWorldBound(reference).ComputeAlignedRange().GetSize())

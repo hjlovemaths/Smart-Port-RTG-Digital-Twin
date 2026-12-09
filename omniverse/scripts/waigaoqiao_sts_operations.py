@@ -6,8 +6,9 @@ from pathlib import Path
 
 from pxr import Gf, Sdf, Usd, UsdGeom
 
+from build_sts_cad_fleet import CAD_ROOT, LEGACY_ROOT, REPLACED_IDS
 from rtg_cad_telescope import LOCK_PITCH
-from waigaoqiao_survey_quay import FILENAME as FLEET_FILE
+from waigaoqiao_survey_quay import FILENAME as FLEET_FILE, FLEET_OVERLAYS
 from waigaoqiao_survey_spreader import LOCK_WIDTH
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -19,6 +20,10 @@ CARGO_ROOT = "/World/STSOperationCargo/Vessel_01"
 VESSEL = "/World/PortPopulation/Berths/Vessel_01"
 MODELS = "/World/PortPopulation/Models"
 QUAY_PATH = "/World/MainlineQuay"
+# ISO box floor centers on the outboard covers of hatch 17–19.
+BERTH_LOCALS = ((13.1, 71.05, 9.525), (16.5, 71.05, 9.525),
+                (-11.2, 71.05, 9.525), (-14.5, 71.05, 9.525), (-17.8, 71.05, 9.525))
+SHIP_TRANSFER_Z = 22.
 
 
 def fit_iso_spreader(stage, crane):
@@ -51,32 +56,36 @@ def build_sts_operations(site_stage, output):
     fleet_layer = Sdf.Layer.FindOrOpen(str(SURVEY_FLEET))
     stage = Usd.Stage.CreateInMemory()
     root = stage.GetRootLayer()
-    root.subLayerPaths = [fleet_layer.identifier]
+    root.subLayerPaths = [*(path.as_posix() for path in FLEET_OVERLAYS), fleet_layer.identifier]
     world = UsdGeom.Xform.Define(stage, "/World")
     stage.SetDefaultPrim(world.GetPrim())
     # Both exports use the same surveyed rail prim path, which composes as one asset.
     for vessel in site_stage.GetPrimAtPath("/World/PortPopulation/Berths").GetChildren():
         for crane_id in vessel.GetAttribute("ship:servingCranes").Get():
             record = site_stage.GetPrimAtPath("/World/PortMapData/Equipment/" + crane_id)
-            source_path = record.GetAttribute("smartPort:sourcePrim").Get()
+            source_path = f"{CAD_ROOT}/{crane_id}"
             crane = stage.GetPrimAtPath(source_path)
             if not crane or not site_stage.GetPrimAtPath("/World/" + crane_id):
                 raise ValueError(f"Missing surveyed or Blender fleet equipment: {crane_id}")
             stage.OverridePrim("/World/" + crane_id).SetActive(False)
-            stage.OverridePrim(record.GetPath()).CreateRelationship("smartPort:geometry", custom=True).SetTargets([source_path])
+            device = stage.OverridePrim(record.GetPath())
+            device.CreateAttribute("smartPort:sourcePrim", Sdf.ValueTypeNames.String, custom=True).Set(source_path)
+            device.CreateRelationship("smartPort:geometry", custom=True).SetTargets([source_path])
             crane.CreateAttribute("sts:servingVessel", Sdf.ValueTypeNames.String, custom=True).Set(str(vessel.GetPath()))
+            if crane_id in REPLACED_IDS:
+                legacy = stage.GetPrimAtPath(f"{LEGACY_ROOT}/{crane_id}")
+                legacy.GetAttribute("sts:servingVessel").Set(str(vessel.GetPath()))
 
     crane = stage.GetPrimAtPath(CRANE_PATH)
     fit_iso_spreader(stage, crane)
     vessel = site_stage.GetPrimAtPath(VESSEL)
     cargo = UsdGeom.Xform.Define(stage, CARGO_ROOT)
     cargo.AddTransformOp().Set(UsdGeom.XformCache().GetLocalToWorldTransform(vessel))
-    # Both ISO boxes sit on the landside outer lanes of hatch 17–19. The
-    # existing compact display cargo occupies the middle of the hatch.
+    # Both ISO boxes use the reserved lanes of hatch 17–19.
     references = {}
-    for feet, paint, across in ((40, "faded_teal", 13.1), (20, "oxide_red", 16.5)):
+    for (feet, paint), floor in zip(((40, "faded_teal"), (20, "oxide_red")), BERTH_LOCALS[:2]):
         box = UsdGeom.Xform.Define(stage, f"{CARGO_ROOT}/ISO_{feet}ft")
-        box.AddTranslateOp().Set(Gf.Vec3d(across, 71.05, 9.525))
+        box.AddTranslateOp().Set(Gf.Vec3d(*floor))
         prim = box.GetPrim()
         prim.CreateAttribute("ship:sizeFt", Sdf.ValueTypeNames.Int, custom=True).Set(feet)
         prim.CreateAttribute("ship:location", Sdf.ValueTypeNames.String, custom=True).Set(f"practice-{feet}ft")
@@ -84,7 +93,8 @@ def build_sts_operations(site_stage, output):
         references[mesh.GetPath()] = Sdf.Reference(primPath=Sdf.Path(f"{MODELS}/C{feet}_{paint}"))
     output_layer = Sdf.Layer.CreateAnonymous(LAYER_NAME)
     output_layer.TransferContent(root)
-    output_layer.subLayerPaths = [Path(relpath(SURVEY_FLEET, output.parent)).as_posix()]
+    output_layer.subLayerPaths = [Path(relpath(path, output.parent)).as_posix()
+                                  for path in (*FLEET_OVERLAYS, SURVEY_FLEET)]
     for path, reference in references.items():
         output_layer.GetPrimAtPath(path).referenceList.prependedItems = [reference]
     if not output_layer.Export(str(output)):

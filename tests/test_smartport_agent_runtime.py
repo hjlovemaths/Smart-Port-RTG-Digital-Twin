@@ -154,7 +154,7 @@ def test_motion_module_lookup_handles_launcher_aliases_without_path_allocations(
     ("switch_viewport_camera", {}),
     ("switch_viewport_camera", {"camera_path": "/World/Cam", "camera_number": 1}),
     ("switch_viewport_camera", {"camera_path": "file:/secrets"}),
-    ("set_sts_axis_positions", {"crane_id": "STS_09", "gantry_m": 1}),
+    ("set_sts_axis_positions", {"crane_id": "STS_17", "gantry_m": 1}),
     ("set_sts_axis_positions", {"crane_id": "STS_08", "boom_deg": 1}),
     ("set_sts_axis_positions", {"crane_id": "STS_04"}),
     ("set_sts_axis_positions", {"crane_id": "STS_04", "hoist_m": float("nan")}),
@@ -185,7 +185,63 @@ def test_runtime_boundary_rejects_ambiguous_or_invalid_commands(name, args):
 def test_view_crane_and_duration_arguments_normalize_without_losing_targets():
     assert agent_api.validate_tool_arguments("set_viewport_view", {"target": "BAY", "bay_id": "4c41", "view": "TOP"}) == {"target": "bay", "bay_id": "4C/041", "view": "top"}
     assert agent_api.validate_tool_arguments("set_sts_axis_positions", {"crane_id": "sts4", "gantry_m": 2}) == {"crane_id": "STS_04", "gantry_m": 2.0}
+    assert agent_api.validate_tool_arguments("set_sts_axis_positions", {"crane_id": "sts9", "gantry_m": 1}) == {"crane_id": "STS_09", "gantry_m": 1.0}
     assert agent_api.validate_tool_arguments("move_rtg_to_bay", {"bay_id": "4C3", "duration_s": 4})["duration_s"] == 4
+
+
+def test_numbered_rtg_view_keeps_equipment_and_virtual_camera_ids_distinct():
+    assert agent_api.rtg_view_id("切到rtg_10") == "RTG_10"
+    assert agent_api.rtg_view_id("请切换到设备 RTG_06 的视角。") == "RTG_06"
+    assert agent_api.rtg_view_id("把视角切到当前场景的 RTG_220，并跟随它。") == "RTG_220"
+    assert agent_api.rtg_view_id("切到 C10") is None
+    assert agent_api.rtg_view_id("切到 RTG_10 的 C10 相机") is None
+    assert agent_api.validate_tool_arguments("set_viewport_view", {"target": "rtg", "rtg_id": "rtg10"}) == {
+        "target": "rtg", "rtg_id": "RTG_10",
+    }
+    assert agent_api.validate_tool_arguments("set_viewport_view", {
+        "target": "rtg", "rtg_id": "rtg220", "follow": True,
+    }) == {"target": "rtg", "rtg_id": "RTG_220", "follow": True}
+    with pytest.raises(ValueError, match="Invalid rtg_id"):
+        agent_api.validate_tool_arguments("set_viewport_view", {"target": "rtg", "rtg_id": "C10"})
+    with pytest.raises(ValueError, match="exterior view"):
+        agent_api.validate_tool_arguments("set_viewport_view", {
+            "target": "rtg", "rtg_id": "RTG_10", "view": "under_trolley",
+        })
+
+
+def test_equipment_directory_resolves_yards_renamed_equipment_and_all_categories(tmp_path, monkeypatch):
+    pytest.importorskip("pxr")
+    from pxr import Usd
+    import webrtc_device_store
+    from smartport.agent_panel.web_bridge import IECS_AGENT_TOOLS
+
+    store = webrtc_device_store.DeviceStore(tmp_path / "devices.sqlite3")
+    store.ensure_scene_devices([dict(category="rtg", scene_id="RTG_10", number="RTG10", name="十号场桥")])
+    store.create(dict(category="vehicle", number="EXT-99", name="场外测试车", vehicle_type="external_truck"))
+    monkeypatch.setattr(webrtc_device_store, "DeviceStore", lambda: store)
+    stage = Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+    runtime = scene_runtime.SceneRuntime(ROOT)
+    tool = "query_equipment_directory"
+    assert tool in IECS_AGENT_TOOLS
+
+    def lookup(**args):
+        return runtime.execute(stage, tool, args)
+
+    for alias in ("RTG10", "rtg_10", "十号场桥"):
+        row, = lookup(category="rtg", identifier=alias)["devices"]
+        assert (row["device_id"], row["area"], row["operating_mode"]) == ("RTG_10", "10", "static")
+        assert row["visible_in_scene"] and "scene_axes_m" not in row
+    assert lookup(category="rtg", area="10")["total_matches"] == 1
+    assert lookup(category="rtg", identifier="RTG1")["devices"] == []
+    assert lookup(identifier="STS08")["devices"][0]["category"] == "sts"
+    assert lookup(identifier="AIV001")["devices"][0]["vehicle_type"] == "aiv"
+    external, = lookup(identifier="场外测试车")["devices"]
+    assert not external["present_in_scene"] and "position" not in external
+    first = lookup(category="rtg", limit=1)
+    assert first["total_matches"] == first["scene_counts"]["rtg"] > 50
+    assert first["next_offset"] == 1
+    assert first["devices"] != lookup(category="rtg", limit=1, offset=1)["devices"]
+    assert runtime.execute(None, tool, {"identifier": "EXT-99"})["total_matches"] == 1
 
 
 def test_under_trolley_preset_defaults_to_a_following_vertical_camera():

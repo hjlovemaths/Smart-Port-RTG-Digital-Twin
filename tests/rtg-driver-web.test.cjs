@@ -17,7 +17,7 @@ async function runCase(rtg06,survey=false){
   assert(classList.contains('smartport-driver')&&classList.contains('smartport-video-only'));
   assert(classList.contains('smartport-rtg-driver'));
   assert.equal(classList.contains('smartport-rtg06-driver'),rtg06);
-  const events={},requests=[],intervals=[],nodes={};let hold=false,pending,readyEvents=0,clock=1000,hud,jpegClosed=false;
+  const events={},requests=[],intervals=[],nodes={};let hold=false,pending,readyEvents=0,clock=1000,hud,jpegClosed=false,rejectLock=false;
   const node=()=>({textContent:'',hidden:false,style:{},append(){},setAttribute(){},focus(){},
     remove(){this.removed=true;},insertAdjacentHTML(position,html){this.inserted=html;},
     querySelector(s){return nodes[s]??=node();}});
@@ -36,7 +36,8 @@ async function runCase(rtg06,survey=false){
     fetch:async(url,options)=>{
       assert(url.startsWith('/api/'+route+'/'),'each RTG page must remain within its vehicle commands');
       const action=url.split('/').pop().split('?')[0],body=options.body?JSON.parse(options.body):{};requests.push({url,action,body,method:options.method});
-      const response={ok:true,status:200,json:async()=>({status:'driving',view:body.view||'under',fov:body.fov??140,available_views:['under','side','end','oblique','overview'],stream_ready:action!=='acquire',input_seq:-1,stream:{transport:rtg06?'jpeg':'webrtc'},cargo_control:survey,spreader_size_ft:survey?40:undefined})};
+      if(rejectLock&&body.lock===true)return {ok:false,status:400,json:async()=>({detail:'锁头未插入'})};
+      const response={ok:true,status:200,json:async()=>({status:'driving',view:body.view||'under',fov:body.fov??90,available_views:['under','side','end','oblique','overview'],stream_ready:action!=='acquire',input_seq:-1,stream:{transport:rtg06?'jpeg':'webrtc'},cargo_control:survey,spreader_size_ft:survey?40:undefined})};
       if(action==='input'&&hold){hold=false;return await new Promise(resolve=>pending=()=>resolve(response));}return response;
     }};
   runDriver('smartport-rtg-driver',scope);
@@ -50,21 +51,25 @@ async function runCase(rtg06,survey=false){
     key('keydown',code);await settle();assert.equal(requests.at(-1).body[axis],value);
     key('keyup',code);await settle();assert.equal(requests.at(-1).body[axis],0);
   }
-  for(let fov=130;fov>=40;fov-=10){key('keydown','KeyF');await settle();assert.equal(requests.at(-1).body.fov,fov);}
-  key('keydown','KeyF',true);await settle();assert.equal(requests.at(-1).body.fov,40,'held F must not skip angles');
-  key('keydown','KeyF');await settle();assert.equal(requests.at(-1).body.fov,140);
-  hold=true;intervals[0]();await settle();key('keydown','KeyV');pending();await settle();await intervals[0]();
+  for(let fov=80;fov>=10;fov-=10){key('keydown','KeyF');await settle();assert.equal(requests.at(-1).body.fov,fov);}
+  key('keydown','KeyF',true);await settle();assert.equal(requests.at(-1).body.fov,10,'held F must not skip angles');
+  key('keydown','KeyF');await settle();assert.equal(requests.at(-1).body.fov,10);
+  for(let fov=20;fov<=90;fov+=10){key('keydown','KeyG');await settle();assert.equal(requests.at(-1).body.fov,fov);}
+  hold=true;intervals[0]();await settle();key('keydown','KeyV');pending();await settle();
   assert.equal(requests.at(-1).body.view,'side','late replies must preserve requested view');
   key('keydown','KeyV');await settle();assert.equal(requests.at(-1).body.view,'end');
   key('keydown','KeyV');await settle();assert.equal(requests.at(-1).body.view,'oblique');
-  key('keydown','KeyV');await settle();assert.equal(requests.at(-1).body.view,'overview');assert.equal(requests.at(-1).body.fov,140);
-  key('keydown','KeyF');await settle();assert.equal(requests.at(-1).body.fov,130);
-  key('keydown','KeyG');await settle();assert.equal(requests.at(-1).body.fov,140);
-  key('keydown','KeyG');await settle();assert.equal(requests.at(-1).body.fov,40);
-  key('keydown','KeyV');await settle();assert.equal(requests.at(-1).body.view,'under');assert.equal(requests.at(-1).body.fov,40);
+  key('keydown','KeyV');await settle();assert.equal(requests.at(-1).body.view,'overview');assert.equal(requests.at(-1).body.fov,90);
+  key('keydown','KeyF');await settle();assert.equal(requests.at(-1).body.fov,80);
+  key('keydown','KeyG');await settle();assert.equal(requests.at(-1).body.fov,90);
+  key('keydown','KeyG');await settle();assert.equal(requests.at(-1).body.fov,90);
+  key('keydown','KeyV');await settle();assert.equal(requests.at(-1).body.view,'under');assert.equal(requests.at(-1).body.fov,90);
   if(survey){
     assert.match(nodes['.position'].inserted,/闭锁 K/);
     if(!rtg06)assert(nodes['.tools'].removed);
+    rejectLock=true;key('keydown','KeyK');await settle();await intervals[0]();
+    assert.match(nodes.output.textContent,/锁头未插入/);
+    rejectLock=false;
     for(const [code,value] of [['KeyK',true],['KeyU',false]]){
       key('keydown',code);await settle();assert.equal(requests.at(-1).body.lock,value);
       await intervals[0]();assert.equal(requests.at(-1).body.lock,undefined);
@@ -82,10 +87,15 @@ async function runCase(rtg06,survey=false){
       await intervals[0]();assert.equal(requests.at(-1).body[field],undefined,'tool actions must not repeat on the input heartbeat');
       key('keydown',code,true);await settle();assert.equal(requests.at(-1).body[field],undefined);
     }
-    hold=true;intervals[0]();await settle();key('keydown','Digit2');pending();await settle();await intervals[0]();
+    hold=true;intervals[0]();await settle();key('keydown','Digit2');pending();await settle();
     assert.equal(requests.at(-1).body.size_ft,40,'a pending tool click must survive an in-flight heartbeat');
   }
-  key('keydown','Space');await settle();assert.equal(requests.at(-1).body.brake,true);
+  hold=true;key('keydown','KeyW');key('keyup','KeyW');pending();await settle();
+  assert.equal(requests.at(-1).body.gantry,0,'release must flush as soon as the previous request finishes');
+  hold=true;key('keydown','KeyW');key('keydown','Space');await settle();
+  assert.equal(requests.at(-1).body.brake,true,'space must bypass a slow input request');
+  pending();await settle();await intervals[0]();assert.equal(requests.at(-1).body.brake,true);
+  key('keyup','Space');await settle();assert.equal(requests.at(-1).body.gantry,0);
   events.blur();await settle();assert.equal(requests.at(-1).body.brake,true);
   await intervals[0]();assert.equal(requests.at(-1).body.brake,true,'an unfocused page must not resume auxiliary movement');
   video.readyState=0;key('keydown','KeyW');await settle();assert.equal(requests.at(-1).body.brake,true);
@@ -97,5 +107,23 @@ async function runCase(rtg06,survey=false){
   // Shared video-only class must not cause the truck module to acquire a truck.
   const count=requests.length;runDriver('smartport-driver',scope);assert.equal(requests.length,count);
 }
-runCase(false).then(()=>runCase(true)).then(()=>runCase(false,true)).then(()=>runCase(true,true))
+async function jpegCadence(){
+  let clock=100,decode,scheduled;
+  const picture={style:{},setAttribute(){},remove(){},decode:()=>new Promise(resolve=>{decode=resolve;})};
+  const revoked=[];
+  const scope={document:{createElement:()=>picture,body:{append(){}}},performance:{now:()=>clock},
+    fetch:async()=>({ok:true,blob:async()=>({})}),URL:{createObjectURL:()=>'frame',revokeObjectURL:url=>revoked.push(url)},
+    console,AbortController,setTimeout:(fn,delay)=>{scheduled={fn,delay};},clearTimeout:()=>{scheduled=null;}};
+  vm.runInNewContext(fs.readFileSync('omniverse/web/smartport-jpeg.js','utf8').replace('export function','function'),scope);
+  const stream=scope.startJpegFrames('rtg-driver','test',20);
+  await new Promise(setImmediate);
+  assert.equal(stream.ready(),false);
+  clock+=30;decode();await new Promise(setImmediate);
+  assert.equal(scheduled.delay,20);
+  assert(stream.ready());
+  scheduled.fn();await new Promise(setImmediate);
+  stream.close();decode();await new Promise(setImmediate);
+  assert(!stream.ready());assert.equal(scheduled,null);assert.equal(revoked.length,2);
+}
+jpegCadence().then(()=>runCase(false)).then(()=>runCase(true)).then(()=>runCase(false,true)).then(()=>runCase(true,true))
   .catch(e=>{console.error(e);process.exitCode=1;});

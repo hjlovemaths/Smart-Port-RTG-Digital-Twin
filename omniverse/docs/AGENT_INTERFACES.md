@@ -50,10 +50,11 @@
 | 1 | `get_agent_capabilities` | 当前完整工具目录、参数 schema 和运行条件。无需参数。 |
 | 2 | `get_scene_status` | 当前场景、环境、时间和主 RTG 位置。 |
 | 3 | `get_equipment_status` | RTG／岸桥实际位置、目标、限位、停止状态。`equipment=all/rtg/sts`，可选 `crane_id`。 |
+| | `query_equipment_directory` | 查询场景和台账中的 RTG、STS、车辆。可按 `category`、编号或名称 `identifier`、区域 `area` 筛选，使用 `next_offset` 翻页。返回安装区域、场景可见性及可用的场景位置和轴读数。 |
 | 4 | `get_current_tasks` | RTG 最新任务、仿真任务及队列、岸桥任务阶段、IECS 订单／车辆／暂停状态；保留数据时间。 |
 | 5 | `list_viewpoints` | 可用视角、现有 USD 相机路径、当前相机和跟随状态。 |
-| 6 | `set_viewport_view` | `target=iecs_order` 按 `order_index`（工作台列表从 1 开始）或 `order_id` 聚焦指定订单。集卡用 `target=truck` 和 `truck_number=1..20` 指定，默认 `view=chase` 车后跟随，`view=cabin` 为驾驶室前向视角。`target=trolley` 默认用 `under_trolley` 跟随小车。其他目标为 `port/rtg/spreader/bay/sts/task`，视角支持 `angled/front/back/left/right/top`。贝位和岸桥视角必须明确编号。 |
-| 7 | `switch_viewport_camera` | 选择现有 `camera_path` 或 `camera_number=1..33`，二选一；停止 Agent 相机跟随。 |
+| 6 | `set_viewport_view` | 用 `target=rtg` 和 `rtg_id=RTG_10` 指定设备，默认从斜上方观察整台 RTG。`target=iecs_order` 按 `order_index`（工作台列表从 1 开始）或 `order_id` 聚焦指定订单。集卡用 `target=truck` 和 `truck_number=1..20` 指定，默认 `view=chase` 车后跟随，`view=cabin` 为驾驶室前向视角。`target=trolley` 默认用 `under_trolley` 跟随小车。其他目标为 `port/spreader/bay/sts/task`，视角支持 `angled/front/back/left/right/top`。贝位和岸桥视角必须明确编号。 |
+| 7 | `switch_viewport_camera` | 选择现有 `camera_path` 或明确指定的虚拟相机 `camera_number=1..33`，二选一；停止 Agent 相机跟随。 |
 | 8 | `get_bay_inventory` | `bay_id`：贝位六位箱区图、各排层数、箱号、尺寸、ASCII 占用图和 40 英尺覆盖关系。 |
 | 9 | `get_yard_inventory_summary` | 整个堆场或指定箱区的箱数、TEU、已占用逻辑贝位及箱区图，箱区编号随场景读取。 |
 | 10 | `reload_yard_inventory` | 显式重载当前接收器已选择的库存并刷新场景；需要已有接收器或仿真驱动。 |

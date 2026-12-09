@@ -90,6 +90,10 @@ def main() -> int:
     parser.add_argument("--kit-root", type=Path,
                         default=Path(os.environ.get("SMARTPORT_KIT_ROOT", "D:/Software/kit-app-template")))
     parser.add_argument("--stage", type=Path, help="USD stage to open (defaults to the configured project stage)")
+    parser.add_argument("--usd-scene-delegate", action="store_true",
+                        help="Use the USD scene delegate for this Kit launch")
+    parser.add_argument("--live-twin", action="store_true",
+                        help="Start the live TwinState receiver after opening the stage")
     parser.add_argument("--width", type=int, default=2560)
     parser.add_argument("--height", type=int, default=1440)
     parser.add_argument("--fps", type=int, default=60)
@@ -114,10 +118,14 @@ def main() -> int:
     for path in (Path(command[0]), Path(command[1]), args.stage):
         if not path.is_file():
             parser.error(f"Required file does not exist: {path}")
-    iecs_vehicle_type = os.environ.get("SMARTPORT_IECS_VEHICLE_TYPE", "AIV")
+    stage_name = args.stage.name.casefold()
+    default_vehicle_type = "ITK" if stage_name in {"waigaoqiao_kit.usda", "waisi.usda"} else "AIV"
+    usd_scene_delegate = args.usd_scene_delegate or stage_name == "waisi.usda"
+    iecs_vehicle_type = os.environ.get("SMARTPORT_IECS_VEHICLE_TYPE", default_vehicle_type)
     if args.dry_run:
         print(json.dumps({"command": command, "stage": str(args.stage.resolve()),
-                          "render_profile": args.render_profile,
+                          "render_profile": args.render_profile, "usd_scene_delegate": usd_scene_delegate,
+                          "live_twin": args.live_twin,
                           "iecs_vehicle_type": iecs_vehicle_type,
                           "viewer_url": f"http://localhost:{args.http_port}"}, indent=2))
         return 0
@@ -141,6 +149,7 @@ def main() -> int:
               "target_fps": args.fps, "http_port": args.http_port,
               "render_profile": args.render_profile,
               "signal_port": args.signal_port, "stream_port": args.stream_port,
+              "usd_scene_delegate": usd_scene_delegate, "live_twin": args.live_twin,
               "status_path": str(status_path)}
     environment = dict(os.environ, SMARTPORT_HEADLESS_CONFIG=json.dumps(config),
                        SMARTPORT_IECS_VEHICLE_TYPE=iecs_vehicle_type)

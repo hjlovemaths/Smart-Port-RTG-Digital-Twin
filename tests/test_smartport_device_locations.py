@@ -29,7 +29,7 @@ def test_waigaoqiao_kit_device_map_resolves_the_articulated_equipment_and_survey
     devices = {device["name"]: device for device in snapshot["devices"]}
     assert len([d for d in devices.values() if d["kind"] == "sts"]) == 16
     crane = devices["STS_01"]
-    assert crane["id"] == "/World/STSControls/STS_01"
+    assert crane["id"] == "/World/ImportedCranes/STS_01"
     assert 121 < crane["position"]["longitude"] < 122
     assert 31 < crane["position"]["latitude"] < 32
     assert device_for_hit(stage, crane["id"] + "/Gantry/Trolley", time) == crane
@@ -37,6 +37,124 @@ def test_waigaoqiao_kit_device_map_resolves_the_articulated_equipment_and_survey
     assert devices["Truck_01"]["id"] == "/World/ParkedYardTrucks/Group1_Bay01"
     assert query_bay(stage, ROOT, "1C/046")["stacks"][0]["bay_map"] == "001000"
     assert query_bay(stage, ROOT, "35/025")["configured_layout_position_m"].keys() == {"east", "north"}
+
+
+def test_survey_rtg_map_has_one_crane_per_modeled_yard_and_keeps_rtg06_articulated():
+    pytest.importorskip("pxr")
+    from pxr import Usd
+    from waigaoqiao_runtime import yard_records
+
+    stage = Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+    time = Usd.TimeCode.Default()
+    cranes = [device for device in device_map_state(stage, time)["devices"] if device["kind"] == "rtg"]
+    by_yard = {crane["yard"]: crane for crane in cranes}
+    assert len(by_yard) == len(cranes)
+    guided_yards = {yard.GetAttribute("iecs:area").Get() for yard in yard_records(stage)
+                    if yard.GetAttribute("iecs:wheelTrackCenters").Get()}
+    assert guided_yards.issubset(by_yard)
+    assert by_yard["1C"]["name"] == "RTG_06"
+    assert by_yard["1C"]["axes"]["hoist"] > 2.5
+    assert by_yard["2C"]["operating_mode"] == "static"
+    assert by_yard["2C"]["axis_basis"] == "2C 堆场 · 静态布置"
+    assert device_for_hit(stage, by_yard["2C"]["id"], time) == by_yard["2C"]
+    for area in ("3M", "3N"):
+        assert area not in guided_yards
+        assert by_yard[area]["operating_mode"] == "static"
+    assert set(by_yard).isdisjoint({"72", "WL", "WR", "2P", "2Q", "2R", "2S", "2T", "SA", "S1", "S2"})
+
+
+@pytest.mark.parametrize(("scene", "north"), [
+    ("outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda", (0, 1, 0)),
+    ("omniverse/scenes/smart_port.usda", (-1, 0, 0)),
+])
+def test_map_yard_click_frames_every_block_north_up_and_orbits_about_it(scene, north):
+    pytest.importorskip("pxr")
+    from types import SimpleNamespace
+    from pxr import Gf, Usd, UsdGeom
+    from smartport.agent_panel.device_locations import map_yard_bounds
+    from smartport.agent_panel.scene_runtime import SceneRuntime
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+
+    stage = Usd.Stage.Open(str(ROOT / scene))
+    viewport = SimpleNamespace(camera_path="", time=Usd.TimeCode.Default(), get_texture_resolution=lambda: (1920,1080))
+    bridge = AgentWebBridge()
+    bridge.navigation._context = lambda: (stage, viewport)
+    runtime = SceneRuntime(ROOT)
+    panel = SimpleNamespace(_runtime=runtime)
+    layout = device_map_state(stage, viewport.time)["map"]
+    yards = [r["yard_id"] for r in layout["regions"] if r["kind"] == "yard"]
+    assert yards and len(yards) == len(set(yards))
+    try:
+        for yard in yards:
+            (x0,y0,x1,y1), _ = map_yard_bounds(stage, yard)
+            view = bridge._focus_map_device(panel, {"yard_id": yard})
+            assert view["map_heading_deg"] == pytest.approx(0., abs=1e-6)
+            assert view["look_at_m"] == pytest.approx([(x0+x1)/2,(y0+y1)/2,0])
+            camera = UsdGeom.Camera.Get(stage, viewport.camera_path).GetCamera(viewport.time)
+            assert Gf.IsClose(camera.transform.TransformDir(Gf.Vec3d.YAxis()), Gf.Vec3d(*north), 1e-6)
+            assert all(camera.frustum.Intersects(Gf.Vec3d(x,y,18)) for x in (x0,x1) for y in (y0,y1))
+        orbit = bridge.navigation.execute({"orbit_x": 20})
+        assert orbit["map_heading_deg"] == pytest.approx(-4.4, abs=1e-5)
+        assert orbit["target_m"] == pytest.approx(view["look_at_m"])
+        with pytest.raises(ValueError, match="所选堆场"):
+            bridge._focus_map_device(panel, {"yard_id": "unmapped"})
+    finally:
+        runtime.close()
+
+
+def test_waigaoqiao_map_device_zoom_keeps_the_view_at_port_wide_scale():
+    pytest.importorskip("pxr")
+    from types import SimpleNamespace
+    from pxr import Gf, Usd, UsdGeom
+    from rtg_viewport_only_livestream import authored_start_camera
+    from smartport.agent_panel.scene_runtime import SceneRuntime
+    from smartport.agent_panel.viewport_navigation import CAMERA_PATH, map_camera_state
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+
+    stage = Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+    overview = authored_start_camera(stage)
+    viewport = SimpleNamespace(camera_path=overview, time=Usd.TimeCode.Default(),
+                               get_texture_resolution=lambda: (1920, 1080))
+    bridge = AgentWebBridge()
+    bridge.navigation._context = lambda: (stage, viewport)
+    runtime = SceneRuntime(ROOT)
+    panel = SimpleNamespace(_runtime=runtime)
+    overview_width = map_camera_state(stage, viewport)["map_camera"]["span_m"][0]
+    original = stage.GetRootLayer().ExportToString()
+    try:
+        for selection in ({"id": "/World/RTG_06"}, {"id": "/World/ImportedCranes/STS_01"},
+                          {"id": "/World/ParkedYardTrucks/Group1_Bay01"}, {"yard_id": "1C"}):
+            bridge._focus_map_device(panel, selection)
+            detail = bridge.navigation.execute({"orbit_x": 31, "orbit_y": -17, "pan_x": 22, "pan_y": -11})
+            initial_width = detail["map_camera"]["span_m"][0]
+            assert initial_width < overview_width * .5
+            initial_target = Gf.Vec3d(*detail["target_m"])
+            direction = (Gf.Vec3d(*detail["eye_m"]) - initial_target).GetNormalized()
+            camera = UsdGeom.Camera.Get(stage, CAMERA_PATH)
+            initial_window = camera.GetCamera().frustum.GetWindow()
+            previous = detail
+            for _ in range(90):
+                view = bridge.navigation.execute({"zoom": -1.2})
+                assert str(viewport.camera_path) == CAMERA_PATH
+                assert view["focus_path"] == detail["focus_path"]
+                assert view["target_m"] == pytest.approx(detail["target_m"])
+                assert view["map_heading_deg"] == pytest.approx(detail["map_heading_deg"])
+                assert view["map_camera"]["pitch_deg"] == pytest.approx(detail["map_camera"]["pitch_deg"])
+                view_direction = (Gf.Vec3d(*view["eye_m"]) - initial_target).GetNormalized()
+                assert Gf.IsClose(view_direction, direction, 1e-8)
+                assert view["map_camera"]["span_m"][0] >= previous["map_camera"]["span_m"][0] - 1e-5
+                if view["distance_m"] == previous["distance_m"]:
+                    break
+                previous = view
+            assert view["map_camera"]["span_m"][0] >= overview_width, selection
+            assert camera.GetCamera().frustum.GetWindow() == initial_window
+
+            moved = bridge.navigation.execute({"orbit_x": 10, "zoom": 1.2})
+            assert moved["map_heading_deg"] != view["map_heading_deg"]
+            assert moved["map_camera"]["span_m"][0] < view["map_camera"]["span_m"][0]
+        assert stage.GetRootLayer().ExportToString() == original
+    finally:
+        runtime.close()
 
 
 def test_sts_and_moving_truck_use_the_same_map_as_scene_picking():

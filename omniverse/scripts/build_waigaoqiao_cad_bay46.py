@@ -1,4 +1,5 @@
 """Place the native CAD crane and one 40-foot container at mapped double bay 1C/46."""
+from os.path import relpath
 from pathlib import Path
 
 from pxr import Gf, Sdf, Usd, UsdGeom
@@ -10,14 +11,15 @@ from build_waigaoqiao_survey_scale import (
 )
 from waigaoqiao_iecs import LocalENU, shapefile_features
 from waigaoqiao_survey_rtg import author_survey_rtgs, bay_position
+from waigaoqiao_survey_quay import FLEET_OVERLAYS
 
 
 def build(folder=OUTPUT.parent):
     folder = Path(folder).resolve()
     output = folder / "waigaoqiao_cad_1c46.usda"
     model = output.with_name("waigaoqiao_cad_1c46_model.usdc")
-    ground = [folder / filename for filename in
-              ("waigaoqiao_survey_guides.usdc", "waigaoqiao_survey_quay.usdc", DEFAULT_OUTPUT.name)]
+    ground = [folder / "waigaoqiao_survey_guides.usdc", *FLEET_OVERLAYS,
+              folder / "waigaoqiao_survey_quay.usdc", folder / DEFAULT_OUTPUT.name]
     source = folder / "waigaoqiao_survey_cad06.usdc"
     for dep in (source, *ground):
         if not dep.is_file():
@@ -75,7 +77,7 @@ def build(folder=OUTPUT.parent):
         "surveyScale":{"comparison":"1C/46, one 40-foot container and native CAD geometry with telescope ends extended"},
     }
     del stub
-    entry.subLayerPaths = ["./" + p.name for p in (model, *ground)]
+    entry.subLayerPaths = [Path(relpath(path, folder)).as_posix() for path in (model, *ground)]
     if not entry.Export(str(output)):
         raise OSError(f"Cannot write {output}")
     return output

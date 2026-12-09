@@ -22,6 +22,11 @@ class STSDriverTests(unittest.TestCase):
     def setUpClass(cls):cls.base=Usd.Stage.Open(str(ROOT/'omniverse/scenes/smart_port.usda'))
     def setUp(self):
         self.stage=Usd.Stage.Open(self.base.GetRootLayer(),Sdf.Layer.CreateAnonymous())
+        # These cases pin the legacy driver geometry and compact cargo layout.
+        # The surveyed cases below drive the visible replacement CAD crane.
+        with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
+            UsdGeom.Imageable.Get(self.stage, "/World/ImportedCranes/STS_01").MakeInvisible()
+            UsdGeom.Imageable.Get(self.stage, "/World/STSControls/STS_01").MakeVisible()
         self.now=[0.];self.session={'expires':time.time()+1000};self.view=View(self.stage)
         self.driver=STSDriver(self.stage,'owner',self.session,lambda:self.now[0],self.view)
     def tearDown(self):
@@ -44,25 +49,27 @@ class STSDriverTests(unittest.TestCase):
             slot.GetPrim().CreateAttribute('ship:sizeFt',Sdf.ValueTypeNames.Int).Set(size_ft)
             cube=UsdGeom.Cube.Define(self.stage,path+'/Geometry');cube.CreateSizeAttr(1);cube.AddScaleOp().Set(size)
         return slot,size,centre[2]-gap
-    def test_private_vertical_camera_follows_trolley_and_fov(self):
+    def test_private_under_spreader_camera_and_fov(self):
+        self.step(view='under')
+        for _ in range(5):self.step()
         m=self.camera_matrix();eye=m.ExtractTranslation()
         self.assertFalse(self.stage.GetPrimAtPath(CAMERA))
         self.assertLess((m.TransformDir(Gf.Vec3d(0,0,-1))-Gf.Vec3d(0,0,-1)).GetLength(),1e-7)
         trolley=UsdGeom.XformCache().GetLocalToWorldTransform(self.stage.GetPrimAtPath(TROLLEY))
-        old_up=trolley.TransformDir(Gf.Vec3d(1,0,0)).GetNormalized()
-        self.assertLess((m.TransformDir(Gf.Vec3d(0,1,0))-Gf.Vec3d(old_up[1],-old_up[0],0)).GetLength(),1e-7)
+        across=trolley.TransformDir(Gf.Vec3d(1,0,0)).GetNormalized()
+        self.assertLess((m.TransformDir(Gf.Vec3d(0,1,0))-across).GetLength(),1e-7)
         right=m.TransformDir(Gf.Vec3d(1,0,0))
         up=m.TransformDir(Gf.Vec3d(0,1,0))
         root=UsdGeom.XformCache().GetLocalToWorldTransform(self.stage.GetPrimAtPath(self.driver.controller.path))
         gantry=UsdGeom.XformCache().GetLocalToWorldTransform(self.stage.GetPrimAtPath(self.driver.controller.path+'/Gantry'))
-        self.assertGreater(Gf.Dot(root.TransformDir(Gf.Vec3d(-1,0,0)),right),0)
-        self.assertGreater(Gf.Dot(gantry.TransformDir(Gf.Vec3d(0,-1,0)),up),0)
+        self.assertLess(Gf.Dot(root.TransformDir(Gf.Vec3d(-1,0,0)),up),0)
+        self.assertGreater(Gf.Dot(gantry.TransformDir(Gf.Vec3d(0,-1,0)),right),0)
         contact=self.driver.contact()
         self.step(hoist=1)
         self.assertLess((self.camera_matrix().ExtractTranslation()-eye-(self.driver.contact()-contact)).GetLength(),1e-6)
         self.step(trolley=1);self.assertGreater((self.camera_matrix().ExtractTranslation()-eye).GetLength(),.01)
         for view in ('under','side','end','oblique'):
-            for fov in (140,70,40,10):
+            for fov in (90,70,40,10):
                 self.step(view=view,fov=fov)
                 focal=self.driver.camera.GetFocalLengthAttr().Get()
                 self.assertAlmostEqual(math.degrees(2*math.atan(36/(2*focal))),fov,places=4)
@@ -77,10 +84,12 @@ class STSDriverTests(unittest.TestCase):
         self.step(hoist=1,trolley=1)
         self.assertLess((self.camera_matrix().ExtractTranslation()-eye-(self.driver.contact()-contact)).GetLength(),1e-6)
 
-    def test_view_switch_keeps_orbit_radius_and_focal_length(self):
+    def test_view_switch_moves_between_under_mount_and_fixed_orbit(self):
         d=self.driver
-        self.step(fov=30)
-        radius=(self.camera_matrix().ExtractTranslation()-d.contact()).GetLength()
+        self.step(view='under',fov=30)
+        for _ in range(5):self.step()
+        under_radius=(self.camera_matrix().ExtractTranslation()-d.contact()).GetLength()
+        orbit_radius=d._camera_radius
         focal=d.camera.GetFocalLengthAttr().Get()
         for view in ('side','end','oblique','under','side'):
             before=self.camera_matrix()
@@ -89,10 +98,11 @@ class STSDriverTests(unittest.TestCase):
             for _ in range(5):
                 self.step(view=view)
                 matrix=self.camera_matrix()
-                self.assertAlmostEqual((matrix.ExtractTranslation()-d.contact()).GetLength(),radius,places=6)
                 self.assertEqual(d.camera.GetFocalLengthAttr().Get(),focal)
                 direction=matrix.TransformDir(Gf.Vec3d(0,0,-1))
                 self.assertLess((direction-(d.contact()-matrix.ExtractTranslation()).GetNormalized()).GetLength(),1e-7)
+            expected = under_radius if view == 'under' else orbit_radius
+            self.assertAlmostEqual((matrix.ExtractTranslation()-d.contact()).GetLength(), expected, places=6)
     def test_axes_limits_deadman_owner_and_size(self):
         d=self.driver;before=dict(d.controller.state)
         self.step(gantry=1,trolley=1,hoist=1)
@@ -101,7 +111,7 @@ class STSDriverTests(unittest.TestCase):
         d.command('owner',{'seq':100,'brake':True});d.command('owner',{'seq':99,'hoist':1});self.assertEqual(d.axes['hoist'],0)
         d.command('owner',{'seq':101,'hoist':1});self.now[0]+=.5;position=d.controller.state['hoist'];d.tick(.1)
         self.assertEqual(d.controller.state['hoist'],position)
-        for data in ({'hoist':float('nan')},{'fov':9},{'size_ft':30},{'lock':True}):
+        for data in ({'hoist':float('nan')},{'fov':9},{'fov':91},{'size_ft':30},{'lock':True}):
             with self.assertRaises(ValueError):d.command('owner',data)
         with self.assertRaises(ValueError):d.command('other',{})
         with self.assertRaises(ValueError):STSDriver(self.stage,'other',self.session,view=self.view)
@@ -392,10 +402,165 @@ class STSDriverTests(unittest.TestCase):
         finally:rtg.close();truck.close()
 
 class WaigaoqiaoSTSDriverTests(unittest.TestCase):
+    def test_trolley_view_follows_frame_and_fits_both_spreader_sizes(self):
+        stage = Usd.Stage.Open(str(ROOT / 'outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda'))
+        driver = STSDriver(stage, 'sts', {'expires': time.time() + 60}, view=View(stage))
+        self.addCleanup(driver.controller.close)
+        self.addCleanup(driver.close)
+        self.assertEqual(driver.view, 'trolley')
+        camera = driver.camera.GetCamera(Usd.TimeCode.Default())
+        eye = camera.transform.ExtractTranslation()
+        self.assertTrue(Gf.IsClose(camera.transform.TransformDir(-Gf.Vec3d.ZAxis()), -Gf.Vec3d.ZAxis(), 1e-7))
+        self.assertAlmostEqual(camera.GetFieldOfView(Gf.Camera.FOVVertical), 90., places=4)
+        trolley = stage.GetPrimAtPath(driver.trolley_path)
+        box = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
+        self.assertGreater(box.ComputeWorldBound(trolley).ComputeAlignedRange().GetMin()[2], eye[2])
+        controller = driver.controller
+        for size in (20, 40):
+            with self.subTest(size=size):
+                controller.set_spreader_size(size)
+                controller.command(hoist=controller.limits['hoist'][1])
+                controller.tick(60.)
+                driver.apply_camera()
+                camera = driver.camera.GetCamera(Usd.TimeCode.Default())
+                self.assertTrue(Gf.IsClose(camera.transform.ExtractTranslation(), eye, 1e-7))
+                box.Clear()
+                for part in Usd.PrimRange(driver.cargo.hoist, Usd.TraverseInstanceProxies()):
+                    if not part.IsA(UsdGeom.Boundable) or UsdGeom.Imageable(part).ComputeVisibility() == 'invisible':
+                        continue
+                    extent = box.ComputeWorldBound(part)
+                    if not extent.GetRange().IsEmpty():
+                        for corner in range(8):
+                            point = extent.GetMatrix().Transform(extent.GetRange().GetCorner(corner))
+                            self.assertTrue(camera.frustum.Intersects(point), str(part.GetPath()))
+        controller.command(trolley=4., gantry=-2.)
+        controller.tick(60.)
+        driver.apply_camera()
+        moved = driver.camera_op.Get().ExtractTranslation()
+        self.assertGreater((moved - eye).GetLength(), 4.)
+        self.assertAlmostEqual(moved[2], eye[2], places=6)
+
+    def test_cad_spreader_stops_on_neighbouring_visible_ship_boxes(self):
+        from waigaoqiao_sts_operations import VESSEL
+
+        stage = Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+        driver = STSDriver(stage, "sts", {"expires": time.time() + 60}, view=View(stage))
+        self.addCleanup(driver.controller.close)
+        self.addCleanup(driver.close)
+        cargo = driver.cargo
+        controller = driver.controller
+        cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"])
+        boxes = [stage.GetPrimAtPath(f"{VESSEL}/Model/Bay18/{name}") for name in ("R00_T86", "R02_T86")]
+        bounds = [cargo._bound(box, cache) for box in boxes]
+        target = (bounds[0].GetMidpoint() + bounds[1].GetMidpoint()) / 2
+        roof = max(box.GetMax()[2] for box in bounds)
+        target[2] = roof + .60
+        controller.set_spreader_size(40)
+        controller.command(**controller.cargo_pose(cargo.frame.Transform(target)))
+        controller.tick(100.)
+        for _ in range(15):
+            driver.command("sts", {"hoist": -1})
+            driver.tick(.1)
+
+        self.assertIn("吊具接触集装箱", driver.state()["notice"])
+        points = [cargo.inverse_frame.Transform(p) for p in driver.contact_points()]
+        spreader_bounds = cargo._spreader_envelopes(points)
+        for box in bounds:
+            lo, hi = box.GetMin(), box.GetMax()
+            for low, high in spreader_bounds.values():
+                if all(min(hi[i], high[i]) > max(lo[i], low[i]) for i in (0, 1)):
+                    self.assertGreaterEqual(low[2], hi[2] - 1e-5)
+        stopped = controller.state["hoist"]
+        self.assertLess(stopped, cargo.frame.Transform(target)[2])
+        driver.command("sts", {"hoist": 1})
+        driver.tick(.1)
+        self.assertGreater(controller.state["hoist"], stopped)
+
+    def test_cad_under_camera_sits_below_the_frame_and_looks_down(self):
+        from smartport.agent_panel.imported_sts import travel_directions
+
+        stage = Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+        now = [0.]
+        driver = STSDriver(stage, "sts", {"expires": time.time() + 60}, lambda: now[0], view=View(stage))
+        self.addCleanup(driver.controller.close)
+        self.addCleanup(driver.close)
+        self.assertEqual(driver.state()["fov"], 90.)
+        driver.command("sts", {"view": "under", "fov": 90.})
+        now[0] += .5
+        driver.apply_camera()
+        camera = driver.camera_op.Get()
+        across = travel_directions(UsdGeom.XformCache().GetLocalToWorldTransform(driver.cad))[1]
+        across = Gf.Vec3d(across[0], across[1], 0.).GetNormalized()
+        previous_up = Gf.Vec3d(across[1], -across[0], 0.)
+        self.assertTrue(Gf.IsClose(camera.TransformDir(Gf.Vec3d.XAxis()), previous_up, 1e-7))
+        self.assertTrue(Gf.IsClose(camera.TransformDir(Gf.Vec3d.YAxis()), across, 1e-7))
+        self.assertTrue(Gf.IsClose(camera.TransformDir(-Gf.Vec3d.ZAxis()), -Gf.Vec3d.ZAxis(), 1e-7))
+        self.assertTrue(Gf.IsClose((camera.ExtractTranslation() - driver.contact()).GetNormalized(),
+                                   Gf.Vec3d.ZAxis(), 1e-7))
+        self.assertAlmostEqual(math.degrees(2 * math.atan(36 / (2 * driver.camera.GetFocalLengthAttr().Get()))),
+                               90., places=4)
+        for size in (20, 40):
+            with self.subTest(size=size):
+                driver.controller.set_spreader_size(size)
+                driver.apply_camera()
+                eye = driver.camera_op.Get().ExtractTranslation()
+                roof = driver.contact()
+                self.assertTrue(Gf.IsClose(eye, roof + Gf.Vec3d(0, 0, .24), 1e-7))
+                self.assertGreater(eye[2] - roof[2], driver.camera.GetClippingRangeAttr().Get()[0])
+                cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"])
+                solids = []
+                for part in Usd.PrimRange(driver.cargo.hoist, Usd.TraverseInstanceProxies()):
+                    if not part.IsA(UsdGeom.Boundable) or UsdGeom.Imageable(part).ComputeVisibility() == "invisible":
+                        continue
+                    extent = cache.ComputeWorldBound(part).ComputeAlignedRange()
+                    if all(extent.GetMin()[i] <= eye[i] <= extent.GetMax()[i] for i in (0, 1)):
+                        solids.append(extent.GetMin()[2])
+                self.assertTrue(solids)
+                self.assertGreater(min(solids), eye[2])
+
+    def test_cad_driver_can_reenter_after_release_and_only_admin_stop_requires_recovery(self):
+        from smartport.agent_panel import sim_workbench
+        from smartport.agent_panel.scene_runtime import SceneRuntime
+        from sts_driver_runtime import execute_sts_driver
+
+        stage = Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+        runtime = SceneRuntime(ROOT)
+        runtime.bind(stage)
+        self.addCleanup(runtime.close)
+        panel = SimpleNamespace(_runtime=runtime)
+        session = {"expires": time.time() + 1000.}
+
+        def drive(action, **payload):
+            return execute_sts_driver(panel, stage, action, "sts", session, payload)
+
+        with patch("role_viewport.DriverViewport", lambda stage, *args: View(stage)):
+            self.assertEqual(drive("acquire")["status"], "driving")
+            controller = active_sts_driver(stage).controller
+            drive("release")
+            self.assertFalse(controller.stopped)
+            self.assertEqual(drive("acquire")["status"], "driving")
+            driver = active_sts_driver(stage)
+            self.addCleanup(driver.close)
+            drive("input", trolley=1.)
+            runtime.stop_equipment({"equipment": "sts", "crane_id": "STS_01"})
+            held = dict(controller.state)
+            driver.tick(.1)
+            self.assertEqual(controller.state, held)
+            with self.assertRaisesRegex(ValueError, "恢复驾驶"):
+                drive("input", trolley=1.)
+            drive("release")
+            with self.assertRaisesRegex(ValueError, "恢复驾驶"):
+                drive("acquire")
+            recovered = sim_workbench.command(runtime, {"equipment": "sts01", "action": "resume_sts"})
+            self.assertFalse(recovered["stopped"])
+            self.assertEqual(controller.targets, held)
+            self.assertEqual(drive("acquire")["status"], "driving")
+            self.addCleanup(active_sts_driver(stage).close)
+
     def test_sts01_transfers_40ft_box_to_surveyed_quay_truck(self):
         from rtg_driver_cargo import TRUCK, TRUCK_OWNER, attr, world
-        from ship_transfer_plan import solve
         from truck_driver_runtime import TruckDriver
+        from waigaoqiao_iecs_vehicles import quay_deck
         from waigaoqiao_sts_operations import CARGO_ROOT
 
         kit = ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"
@@ -413,7 +578,7 @@ class WaigaoqiaoSTSDriverTests(unittest.TestCase):
         with Usd.EditContext(stage,truck.layer):
             truck.apply()
         driver.cargo.refresh(True)
-        stop = frame.Transform(Gf.Vec3d(30,71.05,0))
+        stop = quay_deck(stage)
         centre = driver.cargo.decks[TRUCK]["pose"].ExtractTranslation()
         truck.engine.x += stop[0]-centre[0]
         truck.engine.y += stop[1]-centre[1]
@@ -422,19 +587,20 @@ class WaigaoqiaoSTSDriverTests(unittest.TestCase):
         driver.cargo.refresh(True)
 
         controller = driver.controller
+        controller.set_spreader_size(40)
         cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(),["default","render"])
         box = stage.GetPrimAtPath(CARGO_ROOT+"/ISO_40ft")
         bounds = driver.cargo._bound(box,cache)
         pick = bounds.GetMidpoint()
         pick[2] = bounds.GetMax()[2]
         def place_spreader(point):
-            controller.state.update(solve(stage,controller,point))
-            controller.hold()
-            controller._apply()
+            controller.command(**controller.cargo_pose(point))
+            controller.tick(100.)
             driver.cargo.update()
 
         place_spreader(frame.Transform(pick))
         driver.command("sts",{"lock":True})
+        controller.tick(1.)
         deck = driver.cargo.decks[TRUCK]
         stop[2] = deck["pose"].ExtractTranslation()[2]+deck["size"][2]/2+bounds.GetSize()[2]
         place_spreader(stop+Gf.Vec3d(0,0,.15))
@@ -473,7 +639,6 @@ class WaigaoqiaoSTSDriverTests(unittest.TestCase):
 
     def test_berth_one_locks_and_lands_both_iso_sizes(self):
         from rtg_driver_cargo import world
-        from ship_transfer_plan import solve
         from waigaoqiao_sts_operations import CARGO_ROOT
 
         kit = ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"
@@ -493,11 +658,15 @@ class WaigaoqiaoSTSDriverTests(unittest.TestCase):
                 target = bounds.GetMidpoint()
                 target[2] = bounds.GetMax()[2]
                 start = world(box)
-                pose = solve(stage,controller,driver.cargo.frame.Transform(target))
-                controller.state.update(pose)
-                controller.hold()
-                controller._apply()
+                approach = driver.cargo.frame.Transform(target + Gf.Vec3d(0, 0, .24))
+                controller.command(**controller.cargo_pose(approach))
+                controller.tick(100.)
+                for _ in range(6):
+                    driver.command("owner", {"hoist": -1})
+                    driver.tick(.1)
+                self.assertAlmostEqual(driver.cargo.inverse_frame.Transform(driver.contact())[2], target[2], places=5)
                 driver.command("owner", {"lock":True})
+                controller.tick(1.)
                 self.assertEqual(driver.cargo.held,str(box.GetPath()))
                 driver.command("owner", {"hoist":1})
                 driver.tick(.1)
@@ -507,6 +676,7 @@ class WaigaoqiaoSTSDriverTests(unittest.TestCase):
                 driver.command("owner", {"hoist":-1})
                 driver.tick(.1)
                 driver.command("owner", {"lock":False})
+                controller.tick(1.)
                 self.assertTrue(Gf.IsClose(world(box),start,1e-7))
 
 

@@ -18,12 +18,38 @@ if (location.pathname === '/sim') {
     <p class="sim-toolbar">
       <button type="button" data-action="focus">聚焦主 RTG</button>
       <button type="button" data-action="stop" disabled>停止调试动作</button>
+      <button type="button" data-action="resume_sts" hidden>恢复驾驶</button>
     </p>
     <p class="sim-notice" role="status"></p>
+    <section data-rtg-links hidden aria-labelledby="sim-plc-title">
+      <h2 id="sim-plc-title">ZMQ PLC 调试</h2>
+      <p class="sim-detail">在此连接 Kit 和 ZMQ 服务。显示场景就绪后，从第三方软件发送控制合和运动指令。</p>
+      <div class="sim-toolbar">
+        <button type="button" data-action="plc_start">启动 ZMQ</button>
+        <button type="button" data-action="plc_connect">连接已有服务</button>
+        <button type="button" data-action="plc_reconnect">重新连接</button>
+        <button type="button" data-action="plc_disconnect">断开</button>
+        <button type="button" data-action="plc_stop">停止服务</button>
+        <button type="button" data-action="plc_physics_on">开启抓放箱联锁</button>
+        <button type="button" data-action="plc_physics_off">关闭抓放箱联锁</button>
+      </div>
+      <p class="sim-detail" data-plc-status></p>
+      <h2>TwinState 演示与监看</h2>
+      <div class="sim-toolbar">
+        <button type="button" data-action="twin_simulate">运行本地自动演示</button>
+        <button type="button" data-action="twin_monitor">只监看转发</button>
+        <button type="button" data-action="twin_start">跟随报文</button>
+        <button type="button" data-action="twin_stop">停止 Twin</button>
+      </div>
+      <p class="sim-detail">自动演示由 Kit 生成姿态并驱动 RTG06。跟随报文使用接收到的 TwinState 姿态驱动。</p>
+      <p class="sim-detail" data-twin-status></p>
+    </section>
     <section aria-labelledby="sim-guide-title" hidden>
       <div class="sim-axis-header"><h2 id="sim-guide-title">四角导板</h2><output class="sim-guide-angle"></output></div>
       <div class="sim-toolbar">
         <button type="button" data-action="view_spreader_guides">查看吊具</button>
+        <button type="button" data-action="set_spreader_size" data-size-ft="20" aria-pressed="false" disabled>20 尺</button>
+        <button type="button" data-action="set_spreader_size" data-size-ft="40" aria-pressed="false" disabled>40 尺</button>
         <button type="button" data-action="lock_spreader" disabled>闭锁</button>
         <button type="button" data-action="unlock_spreader" disabled>开锁</button>
       </div>
@@ -80,7 +106,9 @@ if (location.pathname === '/sim') {
   const operationText = panel.querySelector('.sim-operation');
   const progress = panel.querySelector('progress');
   const stop = panel.querySelector('[data-action="stop"]');
+  const resumeSts = panel.querySelector('[data-action="resume_sts"]');
   const focus = panel.querySelector('[data-action="focus"]');
+  const links = panel.querySelector('[data-rtg-links]');
   const guideSection = panel.querySelector('[aria-labelledby="sim-guide-title"]');
   const guideAngle = guideSection.querySelector('output');
   const lockSpreader = guideSection.querySelector('[data-action="lock_spreader"]');
@@ -131,24 +159,79 @@ if (location.pathname === '/sim') {
       button.disabled = sending;
       button.setAttribute('aria-pressed', String(button.dataset.equipment === equipment));
     }
-    focus.textContent = `聚焦 ${devices[equipment]}`;
+    const title = state?.device_name || devices[equipment];
+    focus.textContent = `聚焦 ${title}`;
+    deviceButtons[0].textContent = equipment === 'rtg' ? title : deviceButtons[0].textContent;
     focus.disabled = !state || sending;
-    guideSection.hidden = equipment !== 'sts08';
+    links.hidden = equipment !== 'rtg' || !state?.plc;
+    if (!links.hidden) {
+      const {plc, twin, link_job: job} = state;
+      const pending = sending || job?.status === 'running';
+      const plcOwnsMotion = plc.armed || plc.contact_enabled;
+      const plcRetainsRig = plcOwnsMotion || plc.lease_active;
+      const twinOwnsMotion = twin.running && twin.mode !== 'monitor';
+      let plcState = 'Kit 适配器未连接';
+      if (plc.scene_ready) plcState = plc.armed ? '场景就绪 · ZMQ 控制合' : '场景就绪 · 控制关';
+      else if (plc.connected) plcState = '服务已连接 · 等待场景状态';
+      else if (plc.running) plcState = '等待连接 ZMQ 服务';
+      const plcDetails = [job?.status === 'running' ? '正在处理 ZMQ 请求…' : plcState];
+      if (plc.connected && !plc.scene_ready && Number.isFinite(plc.telemetry_age_s)) {
+        plcDetails.push(`场景状态已 ${plc.telemetry_age_s.toFixed(1)} 秒未更新`);
+      }
+      if (job?.error || (!plc.scene_ready && plc.error)) plcDetails.push(job?.error || plc.error);
+      if (plc.last_command?.cmd) plcDetails.push(`最近指令 ${plc.last_command.cmd}`);
+      if (plc.scene_ready && plc.spreader_size_ft) plcDetails.push(`吊具 ${plc.spreader_size_ft} 尺`);
+      if (plc.contact_enabled) plcDetails.push('抓放箱联锁已开启');
+      if (twinOwnsMotion) plcDetails.push('先停止 Twin 驱动，再从第三方软件发送控制合');
+      links.querySelector('[data-plc-status]').textContent = plcDetails.join(' · ');
+
+      const modes = {simulate:'本地自动演示', monitor:'只监看转发', follow:'跟随 TwinState 报文'};
+      const twinDetails = [twin.running ? modes[twin.mode] : '未启动'];
+      if (twin.running) {
+        twinDetails.push(twin.mode === 'simulate' ? `Kit 已生成 ${twin.received} 帧姿态` : `已收 ${twin.received} 帧`);
+        if (twin.stale) twinDetails.push('等待新姿态');
+        else if (twin.applied) twinDetails.push('正在驱动 RTG06');
+        if (twin.error) twinDetails.push(twin.error);
+      } else if (plcRetainsRig) {
+        twinDetails.push('ZMQ 占用 RTG06，断开 ZMQ 后可切换 Twin 驱动');
+      }
+      links.querySelector('[data-twin-status]').textContent = twinDetails.join(' · ');
+      for (const button of links.querySelectorAll('button')) {
+        const action = button.dataset.action;
+        if (action === 'twin_stop') button.disabled = pending || !twin.running;
+        else if (action === 'twin_monitor') button.disabled = pending || twin.running;
+        else if (action.startsWith('twin_')) button.disabled = pending || twin.running || plcRetainsRig;
+        else if (action === 'plc_reconnect') button.disabled = pending || !plc.running || plcOwnsMotion;
+        else if (action === 'plc_disconnect') button.disabled = pending || !plc.running;
+        else if (action === 'plc_physics_on') button.disabled = pending || !plc.scene_ready || plc.contact_enabled || twinOwnsMotion;
+        else if (action === 'plc_physics_off') button.disabled = pending || !plc.scene_ready || !plc.contact_enabled;
+        else button.disabled = pending || (['plc_start','plc_connect'].includes(action) && plc.running);
+      }
+    }
     const guides = state?.guide_flaps;
+    guideSection.hidden = !guides;
     if (guides) {
-      const {angle_deg: angle, target_deg: target, moving, iecs_owned: iecsOwned} = guides;
+      const {angle_deg: angle, target_deg: target, moving, size_moving: sizing, size_ft: size} = guides;
       const pose = moving ? (target > angle ? '上翻中' : '下放中') :
         angle === 90 ? '已上翻' : angle === 0 ? '已下放' : '已停止';
-      guideAngle.textContent = `${pose} · ${Math.round(angle)}°`;
+      guideAngle.textContent = sizing ? `伸缩至 ${size} 尺…` :
+        size === 40 ? `旋锁 ${Math.round(angle)}°` : `${pose} · ${Math.round(angle)}°`;
     }
-    lockSpreader.disabled = blocked || !guides || guides.iecs_owned || guides.angle_deg === 90;
+    lockSpreader.disabled = blocked || !guides || guides.iecs_owned || !guides.size_ready || guides.angle_deg === 90;
     unlockSpreader.disabled = blocked || !guides || guides.iecs_owned || guides.angle_deg === 0;
+    for (const button of guideSection.querySelectorAll('[data-size-ft]')) {
+      const selected = guides?.size_ft === Number(button.dataset.sizeFt);
+      button.setAttribute('aria-pressed', String(selected));
+      button.disabled = blocked || !guides || guides.iecs_owned || guides.target_deg !== 0 || (selected && guides.size_ready);
+    }
     pointcloudSection.hidden = false;
     scan.disabled = blocked || !capture || capture.busy;
     scanRange.disabled = scan.disabled;
     scanView.textContent = equipment === 'rtg' ? '查看箱区' : '查看船箱区';
     scanView.disabled = !state || sending;
-    stop.disabled = sending || (operation?.status !== 'running' && !(equipment === 'sts08' && state?.busy));
+    stop.disabled = sending || (operation?.status !== 'running' && !state?.manual_lease && !(guides && state?.busy));
+    resumeSts.hidden = equipment === 'rtg' || !state?.can_resume_sts || !state.stopped;
+    resumeSts.disabled = blocked || Boolean(guides?.iecs_owned);
     if (capture) {
       const statuses = {idle: '等待采集', running: '正在采集并导出点云…', completed: '采集完成', failed: '采集失败', cancelled: '采集已取消'};
       const text = statuses[capture.status] + (capture.error ? ' · ' + capture.error : '');
@@ -251,6 +334,7 @@ if (location.pathname === '/sim') {
     render();
     try {
       state = await request('command', {equipment, ...payload});
+      if (payload.action === 'resume_sts' && !state.stopped) notice.textContent = '已恢复驾驶，岸桥保持原位。';
     } catch (error) {
       notice.textContent = error.message;
     } finally {
@@ -285,12 +369,15 @@ if (location.pathname === '/sim') {
   }
   panel.addEventListener('click', event => {
     const button = event.target.closest('button[data-action]');
-    if (!button || button.type === 'submit') return;
+    if (!button || button.disabled || button.type === 'submit') return;
     const {action, direction} = button.dataset;
+    if (action === 'twin_simulate' && !window.confirm('Kit 会连续生成本地姿态并自动驱动 RTG06。开始演示？')) return;
     if (action === 'jog') {
       send({action, axis: button.closest('[data-axis]').dataset.axis, direction: Number(direction)});
     } else if (action === 'capture_pointcloud') {
       send({action, range_m: Number(scanRange.value)});
+    } else if (action === 'set_spreader_size') {
+      send({action, size_ft: Number(button.dataset.sizeFt)});
     } else {
       send({action});
     }

@@ -27,13 +27,24 @@ LEGACY_LAYOUT_INTERFACES = {
     "preview_yard_to_ship_transfer", "start_yard_to_ship_transfer", "control_yard_to_ship_transfer",
     "preview_ship_to_yard_transfer", "start_ship_to_yard_transfer", "control_ship_to_yard_transfer",
     "control_sts_task", "submit_rtg_task", "control_rtg_simulation", "set_rtg_spreader_size",
-    "control_plc_zmq", "control_live_twin", "control_gamepad", "rtg_slot_operation",
+    "control_gamepad", "rtg_slot_operation",
     "control_rtg_physics", "reload_yard_inventory", "control_lidar", "capture_lidar",
 }
 
 
 def load(name):
     return existing_module(name) or importlib.import_module(name)
+
+
+def survey_twin(owner, action):
+    from waigaoqiao_twin_driver import control_twin
+
+    def guard():
+        if owner.motion:
+            raise ValueError('请先停止 RTG 调试动作')
+        owner._guard_manual('rtg', survey_owner='twin')
+
+    return control_twin(owner.stage, action, guard)
 
 
 def _clear_idle_task_panel(stage):
@@ -149,8 +160,8 @@ def _iecs(owner, args, *, web=False):
         selection = {key: args[key] for key in ("order_id", "order_index") if key in args}
         if selection:
             return owner.set_view({"target": "iecs_order", **selection})
-        if runtime.cached.get("mode") == "survey_handoff":
-            order = runtime.order
+        if runtime.cached.get("mode") == "survey_handoff" or runtime.cached.get("external", {}).get("scene_qc"):
+            order = next((order for order in runtime.orders.values() if order['status'] == 'running'), runtime.order)
             if order:
                 return owner.set_view({"target": "iecs_order", "order_id": order["id"]})
             runtime.focus()
@@ -159,29 +170,35 @@ def _iecs(owner, args, *, web=False):
         if web:owner.set_view({"target":"task","view":"angled","follow":True,"distance_m":24})
         else:runtime.focus()
     else:
+        survey = runtime.cached.get("mode") == "survey_handoff"
+        cad_cranes = ()
         if action in {"submit", "mixed", "port_batch", "port_full"}:
             require_idle(owner,allow_iecs=True)
-            if action in {"port_batch", "port_full"} or args.get("port") or args.get("truck_number", 0) >= 21:
+            if survey:
+                crane = args.get("crane", "STS_01")
+                owner._guard_manual("sts", crane, allow_iecs=True)
+                cad_cranes = (crane,)
+            elif (action in {"port_batch", "port_full"} or args.get("port") or args.get("crane")
+                  or args.get("truck_number", 0) >= 21):
                 if action in {"port_batch", "port_full"} or args.get("flow") in {"unload", "load"}:
-                    cranes=(args["crane"],) if "crane" in args else tuple(f"STS_{i:02d}" for i in range(1,17))
-                    for crane in cranes:owner._guard_manual("sts",crane,allow_iecs=True)
+                    cad_cranes = (args["crane"],) if args.get("crane") else imported_sts.CRANES
+                    for crane in cad_cranes:
+                        owner._guard_manual("sts", crane, allow_iecs=True)
             else:
                 owner._guard_manual("sts", "STS_01", allow_iecs=True)
+                cad_cranes = ("STS_01",)
+                if action == "submit" and args.get("vessel") in {"berth_03", "berth_04"}:
+                    cad_cranes = imported_sts.CRANES
         command = {"action": action}
         for key in ("flow","port","source_yard","target_yard","crane","lane","size_ft","truck_number","vessel"):
             if key in args:command[key] = args[key]
-        if action == "port_full":
-            for crane in imported_sts.CRANES:
+        for crane in cad_cranes:
+            if imported_sts.cad_crane(owner.stage, crane):
                 if controller := owner.owned_sts.pop(crane, None):
                     controller.close()
-        if action == "submit":
-            selected = args.get("crane")
-            cad_cranes = (selected,) if selected in imported_sts.CRANES else ()
-            if not selected and args.get("vessel") in {"berth_03", "berth_04"}:
-                cad_cranes = imported_sts.CRANES
-            for crane in cad_cranes:
-                if controller := owner.owned_sts.pop(crane, None):
-                    controller.close()
+                panel = current_sts_panel(owner.stage)
+                if panel and hasattr(panel, 'release_cad'):
+                    panel.release_cad(crane)
         if action == "speed": command["value"] = args["speed"]
         runtime.process(command)
         runtime.apply_scene()
@@ -195,9 +212,10 @@ def external_iecs(owner, payload):
     action = payload.get("action")
     runtime = iecs_runtime(owner.stage)
     if action in ("start", "start_edge"):
-        from waigaoqiao_iecs_runtime import survey_layout
-        if survey_layout(owner.stage):
-            raise ValueError("外高桥现场 IECS 需先标定道路、设备编号和交接点。当前场景支持 1C46 模拟交接。")
+        from waigaoqiao_iecs_runtime import external_scene_crane, survey_layout
+        surveyed = survey_layout(owner.stage)
+        if surveyed and action == "start_edge":
+            raise ValueError("外高桥 Kit 支持 IECS 下发数字孪生任务，边缘设备控制需现场配置。")
         if runtime and runtime.external:
             if (runtime.external.snapshot().get("role") == "iecs") != (action == "start_edge"):
                 raise ValueError("请先关闭当前 IECS 接入")
@@ -205,20 +223,36 @@ def external_iecs(owner, payload):
         if runtime and any(order["status"]!="completed" for order in runtime.engine.orders.values()):
             raise ValueError("请先完成或复位当前模拟任务")
 
+        config = None
+        crane = "STS_01"
+        if action == "start":
+            # Read deployment settings before opening the listener or taking controller ownership.
+            import runpy
+            config = runpy.run_path(str(Path(__file__).resolve().parents[5]/"services"/"iecs_external_http.py"))["ExternalConfig"].environment()
+            if surveyed:
+                crane = external_scene_crane(config)
+
         def guard():
-            from iecs_runtime import require_rtg06_available
-            require_rtg06_available(owner.stage)
+            if surveyed:
+                driver = existing_module("rtg06_driver_runtime")
+                if driver and driver.active_rtg06_driver(owner.stage):
+                    raise ValueError("RTG06 正在现场驾驶页操作，请先退出驾驶")
+            else:
+                from iecs_runtime import require_rtg06_available
+                require_rtg06_available(owner.stage)
             require_idle(owner,allow_iecs=True)
-            owner._guard_manual("sts","STS_01",allow_iecs=True)
+            owner._guard_manual("sts",crane,allow_iecs=True)
 
         guard()
         if action == "start_edge":
             return load("iecs_launch").launch(restart=runtime is not None,stage=owner.stage,port=None,
                                              with_ui=False,edge=True,external_guard=guard)
-        # Use the deployment environment for peer and addresses. Operators can
-        # start the link without changing where machine callbacks are sent.
-        import runpy
-        config = runpy.run_path(str(Path(__file__).resolve().parents[5]/"services"/"iecs_external_http.py"))["ExternalConfig"].environment()
+        if surveyed:
+            if controller := owner.owned_sts.pop(crane, None):
+                controller.close()
+            panel = current_sts_panel(owner.stage)
+            if panel and hasattr(panel, 'release_cad'):
+                panel.release_cad(crane)
         return load("iecs_launch").launch(restart=runtime is not None,stage=owner.stage,port=None,
                                          with_ui=False,external_config=config,external_guard=guard)
     if not runtime or not runtime.external:
@@ -518,6 +552,12 @@ def execute_project_interface(owner, name, args):
         from .plc_interface import control_plc_zmq
         return control_plc_zmq(owner, args, load)
     if name == "control_live_twin":
+        from waigaoqiao_iecs_runtime import survey_layout
+
+        if survey_layout(stage):
+            return survey_twin(owner, action)
+        if action not in {'status', 'start', 'stop'}:
+            raise ValueError('此 Twin 调试模式用于外高桥 RTG06 场景')
         driver = getattr(builtins, "_smart_port_rtg_panel_facing_driver", None)
         if action == "start":
             require_idle(owner)

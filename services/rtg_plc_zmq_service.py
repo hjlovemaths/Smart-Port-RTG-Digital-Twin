@@ -117,7 +117,7 @@ class PlcZmqService:
             if kind != "hello" or packet.get("role") != "smartport-rtg-kit":
                 raise ValueError("invalid scene handshake")
             self.handshake = True
-            self._queue({"type": "welcome", "motion": asdict(self.engine_config)})
+            self._queue({"type": "welcome", "motion": asdict(self.engine_config), "scene_stale_s": self.stale_s})
         elif kind == "state":
             snapshot = packet.get("snapshot")
             if not isinstance(snapshot, dict) or not isinstance(snapshot.get("content"), dict):
@@ -205,6 +205,7 @@ class PlcZmqService:
             poller = zmq.Poller()
             poller.register(subscriber, zmq.POLLIN)
             next_publish = 0.0
+            next_unavailable = 0.0
             if self.ready_file is not None:
                 # The Agent uses a unique file per child; publish only after all binds succeed.
                 temporary = self.ready_file.with_suffix(".tmp")
@@ -229,9 +230,14 @@ class PlcZmqService:
                     next_publish = now + 1 / self.hz
                     if self.latest is not None and now - self.latest_at <= self.stale_s:
                         self.publish(1, self.latest["content"], digital_twin=self.latest["digital_twin"])
-                    else:
+                        next_unavailable = 0.0
+                    elif now >= next_unavailable:
+                        next_unavailable = now + 1.0
+                        scene_state = ("no_kit_link" if not self.handshake else
+                                       "stale" if self.latest is not None else "waiting_for_state")
                         self.publish(3, {"exp_type": 1, "exp_desc": "RTG scene unavailable or stale"},
-                                     digital_twin={"scene_connected": False, "simulated": True})
+                                     digital_twin={"scene_connected": False, "simulated": True,
+                                                   "scene_state": scene_state})
         except Exception as exc:
             self.error = exc
             self.ready.set()
@@ -248,11 +254,14 @@ class PlcZmqService:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--bind-host", help="Override the configured ZMQ listen address")
     parser.add_argument("--command-port", type=int)
     parser.add_argument("--state-port", type=int)
     parser.add_argument("--ready-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     config = json.loads(args.config.read_text(encoding="utf-8-sig"))
+    if args.bind_host is not None:
+        config["bind_host"] = args.bind_host
     if args.command_port is not None:
         config["command_port"] = args.command_port
     if args.state_port is not None:

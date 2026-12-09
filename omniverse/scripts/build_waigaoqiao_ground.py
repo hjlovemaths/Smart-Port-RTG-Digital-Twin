@@ -20,7 +20,7 @@ BLENDER_SCRIPTS = PROJECT_ROOT / "blender"
 if str(BLENDER_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(BLENDER_SCRIPTS))
 
-from waigaoqiao_arrows import LEFT, RIGHT, STRAIGHT, U_TURN, lane_arrows
+from waigaoqiao_arrows import ARROW_Z, mapped_lane_arrows
 from waigaoqiao_iecs import LocalENU, geojson_features, shapefile_features
 from waigaoqiao_operations import (
     CAD_GEAR, CAD_YARD, FIXED_GEAR_CLEARANCE_HEIGHT_M, GANTRY_STOP_MARGIN_M, STANDARD_GEAR,
@@ -36,6 +36,7 @@ from yard_coordinate_mapping import BAY_WIDTH_M
 
 MAP_ROOT = PROJECT_ROOT / "doc" / "map" / "iecs"
 GROUND_ROOT = "/World/WaigaoqiaoGround"
+LANE_MARKING_PATHS = tuple(f"{GROUND_ROOT}/Markings/{name}" for name in ("WhiteMarkings", "YellowMarkings"))
 ORIGIN = (121.6457, 31.3348)
 QUAY_ANGLE = radians(-28.3983)
 QUAY_COS = cos(QUAY_ANGLE)
@@ -337,37 +338,73 @@ def build_markings_and_rails(stage, dividers, moved_runs):
     return sum(len(batch.source_ids) for batch in markings.values())
 
 
-def build_arrows(stage, lane_features):
-    source = MAP_ROOT / "lane_vector.shp"
-    turns = defaultdict(set)
-    lanes = []
-    directed_endpoints = defaultdict(set)
-    for props, parts in lane_features:
-        if props["dummy"] == "1" and props["direction"] in {STRAIGHT, LEFT, RIGHT, U_TURN}:
-            turns[props["slnid"]].add(props["direction"])
-        if props["dummy"] == "2" and parts and parts[0]:
-            start, end = (tuple(round(v, 2) for v in p) for p in (parts[0][0], parts[0][-1]))
-            lanes.append((props, parts, start, end))
-            directed_endpoints[(start, end)].add(props["lvid"])
+def lane_paint(stage, paths, overlay=None):
+    """Index the authored lane strokes in world space."""
+    strokes = LabelSpace()
+    transforms = UsdGeom.XformCache()
+    for path in paths:
+        prim = stage.GetPrimAtPath(path)
+        updated = overlay.GetPrimAtPath(path) if overlay else None
+        source = updated if updated and updated.HasAttribute("faceVertexIndices") else prim
+        if not source or not source.HasAttribute("faceVertexIndices"):
+            continue
+        matrix = transforms.GetLocalToWorldTransform(prim or source)
+        points = [tuple(matrix.Transform(Gf.Vec3d(p))[:2]) for p in source.GetAttribute("points").Get()]
+        indices = source.GetAttribute("faceVertexIndices").Get()
+        start = 0
+        for count in source.GetAttribute("faceVertexCounts").Get():
+            face = [points[i] for i in indices[start:start + count]]
+            start += count
+            signed_area = area(face)
+            if abs(signed_area) > .00001:
+                strokes.add(face if signed_area > 0 else face[::-1])
+    return strokes
 
+
+def _arrow_clear_of_lane_paint(arrow, paint):
+    faces = [[p[:2] for p in face] for face in arrow.faces]
+    if paint is None:
+        return faces
+    cx, cy = arrow.center
+    for scale in (1., .9, .8):
+        adjusted = [[(cx + scale * (x - cx), cy + scale * (y - cy)) for x, y in face] for face in faces]
+        if not any(_overlaps_lane_stroke(face, stroke)
+                   for face in adjusted for stroke in paint.nearby(face)):
+            return adjusted
+    return []
+
+
+def _overlaps_lane_stroke(face, stroke):
+    for a, b in zip(stroke, stroke[1:] + stroke[:1]):
+        face = clip_side(face, a, b, keep_inside=True)
+        if not face:
+            return False
+    return abs(area(face)) > .00001
+
+
+def build_arrows(stage, lane_features=None, path=f"{GROUND_ROOT}/Markings/DirectionalArrows", *,
+                 include=None, paint=None):
+    source = MAP_ROOT / "lane_vector.shp"
+    if lane_features is None:
+        lane_features = projected(shapefile_features(source), LocalENU(*ORIGIN))
     batch = MeshBatch()
-    count = 0
-    for props, parts, start, end in lanes:
-        shared = bool(directed_endpoints[(end, start)] - {props["lvid"]})
-        marks = list(lane_arrows(props, parts, turns, shared))
-        faces_to_draw = []
-        for faces, _, _ in marks:
-            xy = [[(x, y) for x, y, _ in face] for face in faces]
-            faces_to_draw.extend(xy)
-            count += 1
-        if faces_to_draw:
-            batch.feature(props["lvid"], faces_to_draw, 0.075)
-    mesh = batch.write(stage, f"{GROUND_ROOT}/Markings/DirectionalArrows", "E1E4D9", source.name)
+    directions = []
+    for arrow in mapped_lane_arrows(lane_features):
+        if include is not None and not include(arrow):
+            continue
+        faces = _arrow_clear_of_lane_paint(arrow, paint)
+        if not faces:
+            continue
+        batch.feature(arrow.lane["lvid"], faces, ARROW_Z)
+        directions.append(",".join(sorted(arrow.maneuvers, key=int)))
+    mesh = batch.write(stage, path, "E1E4D9", source.name)
     if mesh:
-        attribute(mesh.GetPrim(), "geometryBasis", Sdf.ValueTypeNames.String,
-                  "Modeled pavement symbols inferred from IECS lane heading and turn connectivity")
-        attribute(mesh.GetPrim(), "arrowCount", Sdf.ValueTypeNames.Int, count)
-    return count
+        prim = mesh.GetPrim()
+        attribute(prim, "geometryBasis", Sdf.ValueTypeNames.String,
+                  "One modeled approach marking per unambiguous IECS lane and its mapped maneuvers")
+        attribute(prim, "arrowCount", Sdf.ValueTypeNames.Int, len(directions))
+        attribute(prim, "arrowManeuvers", Sdf.ValueTypeNames.StringArray, Vt.StringArray(directions))
+    return len(directions)
 
 
 def center(points):
@@ -971,7 +1008,8 @@ def build(output: Path) -> dict[str, int | dict[str, int]]:
         divider_properties,
     )
     markings = build_markings_and_rails(stage, divider_features, MovedDividerRuns(dividers, replacements))
-    arrows = build_arrows(stage, lane_features)
+    paint = lane_paint(stage, LANE_MARKING_PATHS)
+    arrows = build_arrows(stage, lane_features, paint=paint)
     if not stage.GetRootLayer().Export(str(output)):
         raise OSError(f"Could not export Waigaoqiao ground to {output}")
     return {"roads": roads, "bridges": bridges, "physical_lane_markings": markings, "arrows": arrows,

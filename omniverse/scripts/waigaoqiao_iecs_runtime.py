@@ -1,7 +1,8 @@
-"""Run the calibrated 1C46 RTG-to-truck handoff in the IECS simulation console."""
+"""Run calibrated Waigaoqiao operations in the IECS simulation console."""
 import builtins
 import copy
 import json
+import re
 import sqlite3
 from pathlib import Path
 from datetime import datetime, timezone
@@ -16,6 +17,13 @@ VEHICLE = 'ITT-001'
 CONTAINER = '1C46-03'
 DATABASE = Path(__file__).resolve().parents[2] / 'outputs/iecs/waigaoqiao.sqlite3'
 AXIS_SPEEDS = (.5, 1.3, .8)
+BATCH_COUNTS = {'mixed': 5, 'port_batch': 8, 'port_full': 28}
+BATCH_SCENARIO = '场内集卡从停车场出发，外集卡从大门进场，岸桥与场桥并行作业'
+SCENARIOS = {
+    5: '混合作业 · 装卸船、外车进出场、场内转栈',
+    8: '基础联动 · 7 台岸桥卸船、场内转栈',
+    28: '全港联动 · 16 台岸桥卸船、12 单场内转栈',
+}
 
 
 def survey_layout(stage):
@@ -23,21 +31,50 @@ def survey_layout(stage):
     return bool(layer and layer.customLayerData.get('smartPort', {}).get('layout') == 'waigaoqiao_phase4')
 
 
+def external_scene_crane(config):
+    match = re.fullmatch(r'STS_?0*([1-9][0-9]*)', config.qc.upper())
+    if not match or not 1 <= int(match[1]) <= 16:
+        raise ValueError('外高桥桥吊映射请使用 STS01 至 STS16')
+    return f'STS_{int(match[1]):02d}'
+
+
+def batch_controls(stage):
+    if not survey_layout(stage) or not rig_present(stage):
+        return {}
+    from waigaoqiao_sts_operations import CARGO_ROOT, CRANE_PATH
+    from smartport.agent_panel.imported_sts import cad_crane
+
+    if not all(stage.GetPrimAtPath(path) for path in (BOX, TRUCK, TRUCK_RECORD, CARGO_ROOT)):
+        return {}
+    if not (cad_crane(stage, 'STS_01') or stage.GetPrimAtPath(CRANE_PATH)):
+        return {}
+    cranes = ['STS_01']
+    if cad_crane(stage, 'STS_08'):
+        cranes.append('STS_08')
+    return dict(survey_batches=BATCH_COUNTS.copy(), survey_batch_scenario=BATCH_SCENARIO,
+                survey_batch_cranes=cranes)
+
+
 def active_simulation(stage):
     runtime = getattr(builtins, '_iecs_runtime', None)
     return runtime if isinstance(runtime, SurveyHandoff) and not runtime.closed and runtime.stage == stage else None
 
 
-def launch_simulation(stage, *, restart=False, subscribe=True, db_path=None):
+def launch_simulation(stage, *, restart=False, subscribe=True, db_path=None, config=None, guard=None, shadow_store=None):
     old = getattr(builtins, '_iecs_runtime', None)
     if old and not old.closed:
         if restart:
             old.close()
-        elif old.stage == stage:
+        elif old.stage == stage and bool(old.external) == bool(config):
             return old
         else:
             raise ValueError('请先关闭另一场景的 IECS 仿真')
-    runtime = SurveyHandoff(stage, subscribe=subscribe, db_path=db_path)
+    if config:
+        from waigaoqiao_iecs_external import SurveyExternalRuntime
+        runtime = SurveyExternalRuntime(stage, subscribe=subscribe, db_path=db_path, config=config,
+                                        guard=guard, shadow_store=shadow_store)
+    else:
+        runtime = SurveyHandoff(stage, subscribe=subscribe, db_path=db_path)
     builtins._iecs_runtime = runtime
     return runtime
 
@@ -54,7 +91,7 @@ def truck_deck(stage):
 
 
 class SurveyHandoff:
-    """Existing IECS workbench protocol with a single reversible local move."""
+    """Serve both the single RTG handoff and the quay-to-yard batch dispatch."""
 
     def __init__(self, stage, *, subscribe, db_path=None):
         if not rig_present(stage):
@@ -76,9 +113,15 @@ class SurveyHandoff:
             DATABASE.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(DATABASE if db_path is None else db_path))
         self.db.execute('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time REAL, kind TEXT, payload TEXT)')
+        previous = self.db.execute("SELECT payload FROM events WHERE kind='order_created' ORDER BY id DESC LIMIT 1").fetchone()
+        if previous:
+            self.sequence = int(json.loads(previous[0])['order'].rsplit('-', 1)[-1])
         self.event('session_started')
         self.layer = None
         self.motion = None
+        self.batch = None
+        self.batch_controls = batch_controls(stage)
+        self.publish_elapsed = 0.
         self.publish()
         if subscribe:
             import omni.kit.app
@@ -95,18 +138,27 @@ class SurveyHandoff:
                                (before, before))
         return [dict(id=i,time=t,kind=k,payload=json.loads(p)) for i,t,k,p in rows]
 
+    def created(self, order):
+        self.event('order_created', order=order['id'], flow=order['flow'], source=order['source']['id'],
+                   target=order['target']['id'], box=order['container'], size_ft=order['size_ft'],
+                   recorded_at=datetime.now(timezone.utc).isoformat())
+
     def snapshot(self):
+        progress = self.batch.snapshot() if self.batch else dict(vehicles=[self.vehicle], reservations={},
+                        equipment={'RTG_06': 'working' if self.steps else 'idle'}, max_active_trucks=1)
         return dict(name='IECS', mode='survey_handoff', simulation_time=self.time, speed=self.speed, paused=self.paused,
-                    orders=copy.deepcopy(list(self.orders.values())), vehicles=[self.vehicle.copy()],
-                    reservations={}, equipment={'RTG_06': 'working' if self.steps else 'idle'}, max_active_trucks=1,
+                    orders=copy.deepcopy(list(self.orders.values())), **copy.deepcopy(progress),
                     error=self.last_error, events=list(reversed(self.recent_history())),
                     scene_checks=self.scene_report, supported_flows=['transfer'],
+                    **self.batch_controls, survey_batch_active=self.batch is not None,
                     port_available=False, full_port_available=False, mixed_pending=[])
 
     def publish(self):
         self.cached = self.snapshot()
 
     def vehicle_path(self, vehicle):
+        if self.batch:
+            return self.batch.fleet.path(vehicle) if vehicle in self.batch.vehicles else ''
         return TRUCK if vehicle == VEHICLE else ''
 
     def apply_scene(self):
@@ -114,6 +166,8 @@ class SurveyHandoff:
         pass
 
     def inventory_preview(self):
+        if self.batch:
+            return dict(containers=self.batch.inventory())
         floor = self.motion.box_floor if self.motion else UsdGeom.XformCache().GetLocalToWorldTransform(
             self.stage.GetPrimAtPath(BOX)).ExtractTranslation()
         return dict(containers=[dict(id=CONTAINER, size_ft=40, floor=list(floor), path=BOX)])
@@ -127,6 +181,10 @@ class SurveyHandoff:
             viewport.camera_path = '/World/Yard_1C46'
 
     def _create_motion(self):
+        from waigaoqiao_rtg_control import active_control
+
+        if active_control(self.stage):
+            raise ValueError('RTG06 已由 ZMQ 或 Twin 调试接管，请先断开该链路')
         self.layer = Sdf.Layer.CreateAnonymous('waigaoqiao_iecs_handoff.usda')
         session = self.stage.GetSessionLayer()
         session.subLayerPaths.insert(0, self.layer.identifier)
@@ -138,6 +196,8 @@ class SurveyHandoff:
             raise
 
     def _submit(self, command):
+        if self.batch:
+            raise ValueError('请先复位外高桥联动批次，再提交单箱交接')
         if command.get('flow') != 'transfer' or command.get('port') or any(
                 key in command for key in ('source_yard','target_yard','crane','lane','vessel','truck_number')
         ) or command.get('size_ft',40) != 40:
@@ -178,15 +238,47 @@ class SurveyHandoff:
         self.orders[oid] = self.order
         self.vehicle.update(status='handling', order=oid)
         self.last_error = ''
-        self.event('order_created', order=oid, flow='transfer', source=source['id'], target=target['id'],
-                   box=CONTAINER, size_ft=40, recorded_at=datetime.now(timezone.utc).isoformat())
+        self.created(self.order)
         self.event('assigned', order=oid, vehicle=VEHICLE)
         self.event('transfer_started', order=oid, step=1)
+
+    def _start_batch(self, count, crane='STS_01'):
+        if not self.batch_controls:
+            raise ValueError('当前场景缺少外高桥联动设备')
+        if crane not in self.batch_controls['survey_batch_cranes']:
+            raise ValueError(f'{crane} 缺少外高桥装卸位标定')
+        if self.batch or self.steps or self.vehicle['load']:
+            raise ValueError('请先完成当前交接并复位演示，再启动联动批次')
+        from rtg06_driver_runtime import active_rtg06_driver
+        from sts_driver_runtime import active_sts_driver
+        from truck_driver_runtime import active_driver
+        from waigaoqiao_iecs_batch import SurveyBatch
+        from waigaoqiao_rtg_control import active_control
+
+        if active_driver(self.stage) or active_rtg06_driver(self.stage) or active_sts_driver(self.stage):
+            raise ValueError('请先退出集卡、RTG06 和 STS01 驾驶，再启动联动批次')
+        if active_control(self.stage):
+            raise ValueError('RTG06 已由 ZMQ 或 Twin 调试接管，请先断开该链路')
+        if self.orders:
+            raise ValueError('请先复位演示，再启动联动批次')
+        batch = SurveyBatch(self, count, crane)
+        try:
+            self.batch = batch
+            self.vehicles, self.containers = batch.vehicles, batch.cargo
+            self.last_error = ''
+            self.scene_report = dict(ok=True, errors=[], scenario=SCENARIOS[count])
+            self.event('batch_started', count=count, scenario=SCENARIOS[count])
+            batch.queue()
+        except Exception:
+            self._reset()
+            raise
 
     def process(self, command):
         action = command['action']
         if action == 'submit':
             self._submit(command)
+        elif action in BATCH_COUNTS:
+            self._start_batch(BATCH_COUNTS[action], command.get('crane', 'STS_01'))
         elif action == 'reset':
             self._reset()
         elif action in ('pause','resume'):
@@ -197,15 +289,27 @@ class SurveyHandoff:
                 raise ValueError('仿真速度可选 1×、5×、10× 或 20×')
             self.speed = speed
         elif action not in ('check_scene','inventory_preview'):
-            raise ValueError('外高桥当前仅支持 1C46 单箱交接仿真')
+            raise ValueError('外高桥 IECS 不支持此仿真指令')
         self.publish()
 
     def advance(self, dt):
+        if self.batch:
+            if self.paused or not self.batch.active:
+                return
+            elapsed = min(.1, max(0., dt))
+            self.time += elapsed * self.speed
+            self.batch.advance(elapsed * self.speed)
+            self.publish_elapsed += elapsed
+            if self.publish_elapsed >= .25 or not self.batch.active:
+                self.publish_elapsed = 0.
+                self.publish()
+            return
         if self.paused or not self.steps:
             return
         dt = min(.1, max(0., dt)) * self.speed
         self.time += dt
         self.order['elapsed_s'] += dt
+        self.motion.advance_lock(dt)
         phase, target, lock = self.steps[0]
         requested = tuple(dest if abs(dest-current) <= speed*dt else current + (speed*dt if dest > current else -speed*dt)
                           for current,dest,speed in zip(self.motion.position,target,AXIS_SPEEDS))
@@ -213,6 +317,8 @@ class SurveyHandoff:
         if max(abs(a-b) for a,b in zip(self.motion.position,target)) < 1e-7:
             if lock is not None:
                 self.motion.set_lock(lock)
+                if self.motion.lock_target is not None:
+                    return
                 if not lock:
                     destination = self.order['target']
                     self.vehicle['load'] = CONTAINER if destination['kind'] == 'truck' else None
@@ -238,7 +344,7 @@ class SurveyHandoff:
             self.close()
             return
         try:
-            if self.steps and not self.paused:
+            if self.steps or (self.batch and self.batch.active):
                 self.advance(float(event.payload.get('dt', 0.)))
                 # Keep the web elapsed timer current without reading history every frame.
                 self.cached['simulation_time'] = self.time
@@ -248,15 +354,21 @@ class SurveyHandoff:
             self.publish()
 
     def _reset(self):
+        if self.batch:
+            self.batch.close()
+            self.batch = None
         if self.layer and self.layer.identifier in self.stage.GetSessionLayer().subLayerPaths:
             self.stage.GetSessionLayer().subLayerPaths.remove(self.layer.identifier)
         self.motion = self.layer = self.order = None
         self.steps.clear()
         self.orders.clear()
-        self.time, self.sequence = 0., 0
+        self.open_waits.clear()
+        self.time, self.publish_elapsed = 0., 0.
         self.paused, self.last_error = False, ''
         self.vehicle.update(status='idle',order=None,load=None)
-        self.containers[CONTAINER]['location'] = '1C/046/R03'
+        self.vehicles = {VEHICLE: self.vehicle}
+        self.containers = {CONTAINER: dict(id=CONTAINER, location='1C/046/R03')}
+        self.scene_report = dict(ok=True, errors=[], scenario='RTG06 · 1C46 ↔ 01号集卡')
         self.event('reset')
 
     def close(self):

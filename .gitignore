@@ -10,6 +10,10 @@ outputs/*
 outputs/waigaoqiao_blender/*
 !outputs/waigaoqiao_blender/Waigaoqiao_STS_Operations.usda
 !outputs/waigaoqiao_blender/Waigaoqiao_Trucks.usda
+!outputs/waigaoqiao_blender/Waigaoqiao_Parking.usdc
+!outputs/waigaoqiao_blender/Waigaoqiao_YardRTGs.usdc
+!outputs/waigaoqiao_blender/Waigaoqiao_YardRTG_Operating.usdc
+!outputs/waigaoqiao_blender/Waigaoqiao_Quay_Lanes.usdc
 services/logs/
 *.log
 *.blend1

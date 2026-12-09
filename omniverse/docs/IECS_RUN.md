@@ -35,6 +35,35 @@ IECS 在靠岸和靠场时分别发送粗停和精停确认。持续运行业务
 进出岸桥时按车道方向选择引桥，并根据当前场景中的岸桥支脚和车身包络检查路线。
 候选通道受阻时改走其他可用引桥，全部受阻时在当前安全位置等待。
 
+### 外高桥 Kit 接入
+
+打开 `Waigaoqiao_Kit.usda`，在 IECS 工作台选「真实 IECS 调度」→「开启接入」。
+每轮核验一条 40 尺 `DSCH` 卸船单，源箱位和目标样例见工作台。桥吊使用配置的
+`STS01` 至 `STS16` 对应的数字设备，场桥使用 `RTG06`，目标为其 `1C46` 的可达空闲地面排位。
+内集卡按 `SMARTPORT_IECS_TRUCK_NUMBER` 选择外高桥停车位 1–12，车辆类型设为 `ITK`。
+本地可用 `python services/iecs_test_peer.py` 走协议闭环，配置了令牌时传入 `--token`。
+
+现场接入前在启动 Kit 的 PowerShell 中设置下方设备编号、监听 IPv4、允许的来源 IPv4、
+IECS 回调源地址和双方约定的 `X-IECS-Token`。外高桥非环回联调要求令牌以及各端实际 IPv4。
+IECS 投递到 Twin 的 `/process`，Twin 回调 IECS 的 `/process` 和 `/landBoxApply`。
+外高桥 RTG `215` 报文标记坐标无效，现场经纬度须用独立的设备遥测来源校验后接入。
+业务来报写入数字孪生影子库，数字设备动画与虚拟落箱由 Kit 会话驱动。
+
+### 同步数字孪生库存和设备姿态
+
+外部系统向网页服务发送 `POST /api/admin/shadows/digital-twin/sync`。在 Kit 启动环境设置
+`SMARTPORT_TWIN_SHADOW_TOKEN`，调用方使用 `Authorization: Bearer <令牌>`。事件示例：
+
+```json
+{"source":"tos","event_id":"inventory-109","sequence":109,
+ "containers":[{"id":"PORT-BOX-109","container_no":"TEST0000001","yard":"1C","bay":46,"row":2,"tier":1,"size_ft":40}],
+ "devices":[{"id":"RTG_06","position_m":[100,250,0],"frame":"waigaoqiao-enu-m"}]}
+```
+
+同一来源可用 `sequence` 防乱序。同一事件重传须保持内容相同。移箱时以相同 `id` 上报新箱位，
+离场时上传 `remove_container_ids`。20 尺箱使用奇数贝，40 尺箱使用偶数贝。设备在只有轴值时
+可提交 `axes_m` 和对应坐标系。管理员「影子系统」默认打开仿真库存，可切换查看数字孪生数据。
+
 ### 本机跑一单
 
 默认数字设备入口为 `http://127.0.0.1:48731/process`，IECS 回调服务为
@@ -51,8 +80,8 @@ python services/iecs_test_peer.py
 
 ### 本机 AIV 单票联调
 
-用 `start_webrtc_balanced.cmd` 或 `start_webrtc_headless_2k.cmd` 启动 Kit 时默认启用 AIV 模式。
-若需使用 ITK，可在启动前设置 `$env:SMARTPORT_IECS_VEHICLE_TYPE = 'ITK'`。
+用 `start_webrtc_balanced.cmd` 或 `start_webrtc_headless_2k.cmd` 启动旧版演示场景时，默认启用 AIV 模式。
+外高桥 `Waigaoqiao_Kit.usda` 默认启用 ITK 模式，启动前可通过 `SMARTPORT_IECS_VEHICLE_TYPE` 显式配置。
 工作台「真实 IECS 调度」开启接入后，运行 `python services/iecs_test_peer.py --pilot`。
 脚本先核对三台设备编号，再走 AIV 报文流程。AIV 模式默认将 `STS01`、`RTG05`、
 `AIV01` 映射到场景的 STS_01、主 RTG（5 号场）和 AIV 1。默认 ITK 模式沿用原路径。
@@ -99,7 +128,7 @@ python services/iecs_test_peer.py
 | `SMARTPORT_IECS_QC` | `STS_01` | 实际 IECS 使用的桥吊编号 |
 | `SMARTPORT_IECS_RTG` | `RTG` | 实际 IECS 使用的 RTG 编号 |
 | `SMARTPORT_IECS_VEHICLE` | `ITT-001` | 实际 IECS 使用的车辆编号 |
-| `SMARTPORT_IECS_VEHICLE_TYPE` | WebRTC 启动器为 `AIV`，其他启动方式为 `ITK` | 可选 `AIV` 或 `ITK`，AIV 模式的默认设备编号为 STS01、RTG05、AIV01 |
+| `SMARTPORT_IECS_VEHICLE_TYPE` | 外高桥 Kit 为 `ITK`，旧版 WebRTC 演示场景为 `AIV` | 可选 `AIV` 或 `ITK`，AIV 模式的默认设备编号为 STS01、RTG05、AIV01 |
 | `SMARTPORT_IECS_TRUCK_NUMBER` | `1` | 车辆编号对应的场景集卡，1–20 |
 | `SMARTPORT_IECS_TOKEN` | 空 | 双方约定的可选 `X-IECS-Token` 请求头 |
 

@@ -1,10 +1,11 @@
 """Task-owned USD truck, measured scene obstacles and exclusive driver camera."""
 import builtins,math,re,time
 from pxr import Gf,Sdf,Tf,Usd,UsdGeom
+from build_waigaoqiao_parking import PARKING_PATH
 from ship_transfer_plan import PARK,box
 from ship_to_yard_transfer import active_task,task_op,tr
 from truck_driving import TruckDriving
-from waigaoqiao_driving import SITE, SurveyPavement, yard_boxes
+from waigaoqiao_driving import SITE, YARD_RTGS, SurveyPavement, static_rtg_boxes, yard_boxes
 from yard_extension_layout import EXTENSION_ROOT
 
 ROOT='/World/TruckDriverDemo'
@@ -28,6 +29,7 @@ def collision_label(path):
     for token,label in (('CausewayEdgeCurbs','引桥路缘石'),('CausewayGuardrails','引桥护栏'),
                         ('QuayEdgeGuardrails','码头护栏'),('/Edges/','码头边沿'),
                         ('YardInventory','集装箱'),('PortPopulation/Yards','集装箱'),('ParkedYardTrucks','停放集卡'),
+                        ('SoutheastParking/TruckFleet','停放集卡'),('SoutheastParking/AGVFleet','停放 AIV'),
                         ('STSControls','岸桥构件'),('RTG_','RTG构件')):
         if token in (path or ''):return label
     return '场景物体'
@@ -220,6 +222,23 @@ class SceneObstacles(DrivingSurface):
                 rx,ry=self.radius if isinstance(self.radius,tuple) else (self.radius,self.radius)
                 if b.IsEmpty() or b.GetMax()[2]<=.24 or b.GetMin()[2]>=1.15 or b.GetMax()[0]<x-rx or b.GetMin()[0]>x+rx or b.GetMax()[1]<y-ry or b.GetMin()[1]>y+ry:
                     iterator.PruneChildren();continue
+            parked_size = prim.GetAttribute('parking:vehicleSize').Get() if path.startswith(PARKING_PATH + '/') else None
+            if parked_size:
+                matrix = UsdGeom.XformCache().GetLocalToWorldTransform(prim)
+                x, y, _ = matrix.ExtractTranslation()
+                forward = matrix.TransformDir(Gf.Vec3d.YAxis())
+                heading = math.atan2(forward[1], forward[0])
+                width, length = parked_size / 2
+                box = bounds if bounds is not None else cache.ComputeWorldBound(prim).ComputeAlignedRange()
+                low, high = box.GetMin(), box.GetMax()
+                self._index((low[0], low[1], high[0], high[1], (x, y, length, width, heading)), path)
+                iterator.PruneChildren()
+                continue
+            if self.survey and path.startswith(YARD_RTGS + '/') and prim.GetAttribute('smartPort:truckObstacleRects'):
+                for rect, name in static_rtg_boxes(prim):
+                    self._index(rect, name)
+                iterator.PruneChildren()
+                continue
             if not boundable:continue
             if self.survey and prim.IsA(UsdGeom.PointInstancer) and path.startswith('/World/PortPopulation/Yards/'):
                 for rect, name in yard_boxes(prim):
@@ -380,7 +399,7 @@ class TruckDriver:
         if stage.GetPrimAtPath(SITE):
             from waigaoqiao_iecs_runtime import active_simulation
             simulation = active_simulation(stage)
-            if simulation and (simulation.steps or simulation.vehicle['load']):
+            if simulation and (simulation.batch or simulation.steps or simulation.vehicle['load']):
                 raise ValueError('01号集卡正在交接或载有演示箱，请先完成回箱或复位仿真')
         if not stage.GetPrimAtPath(PARK):raise ValueError('场景中没有01号集卡')
         self.stage=stage;self.viewport=viewport;self.owner=owner;self.session=session;self.clock=clock

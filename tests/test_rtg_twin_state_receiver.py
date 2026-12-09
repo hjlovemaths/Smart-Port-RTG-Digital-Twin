@@ -361,10 +361,10 @@ class TaskPositionTests(unittest.TestCase):
         self.assertIsNone(self.driver._container_info_selected_root_path)
         self.assertIsNone(self.driver._truck_info_selected_root_path)
 
-    def test_task_panel_bay_map_draws_r6_to_r1_left_to_right(self) -> None:
+    def test_task_panel_bay_map_draws_r1_to_r6_left_to_right(self) -> None:
         self.assertEqual(
             receiver.TASK_PANEL_BAY_MAP_ROWS_LEFT_TO_RIGHT,
-            (6, 5, 4, 3, 2, 1),
+            (1, 2, 3, 4, 5, 6),
         )
 
     def test_task_panel_content_key_ignores_live_operation_phase(self) -> None:
@@ -567,24 +567,24 @@ class TaskPositionTests(unittest.TestCase):
             }
             route = receiver._task_panel_route_map_points(
                 task,
-                map_left=568,
+                stack_left=506,
                 bottom=692,
                 cell_w=54,
                 cell_h=24,
                 gap=16,
-                lane_left=574,
+                lane_left=926,
                 lane_w=42,
             )
             self.assertIsNotNone(route)
             self.assertEqual(route[2], work_type)
 
-    def test_task_panel_bay_map_keeps_right_margin_after_left_shift(self) -> None:
+    def test_task_panel_bay_map_keeps_right_margin_after_moving_lane(self) -> None:
         cell_w = 54
         gap = 16
-        lane_left = receiver.TASK_PANEL_BAY_MAP_LEFT_PX + 6
+        stack_left = receiver.TASK_PANEL_BAY_MAP_LEFT_PX + 6
+        lane_left = stack_left + len(receiver.TASK_PANEL_BAY_MAP_ROWS_LEFT_TO_RIGHT) * (cell_w + gap)
         lane_w = 42
-        stack_left = lane_left + lane_w + gap
-        right_edge = stack_left + 5 * (cell_w + gap) + cell_w
+        right_edge = lane_left + lane_w
 
         self.assertEqual(receiver.TASK_PANEL_BAY_MAP_LEFT_PX, 500)
         self.assertLessEqual(right_edge, receiver.TASK_PANEL_IMAGE_WIDTH - 24)
@@ -597,12 +597,12 @@ class TaskPositionTests(unittest.TestCase):
                 "endPos": "4C0421",
                 "bayMap": "401332",
             },
-            map_left=568,
+            stack_left=506,
             bottom=692,
             cell_w=54,
             cell_h=24,
             gap=16,
-            lane_left=574,
+            lane_left=926,
             lane_w=42,
         )
         self.assertIsNotNone(route)
@@ -634,12 +634,12 @@ class TaskPositionTests(unittest.TestCase):
         expected_y = bottom - receiver.TASK_PANEL_TRUCK_ROUTE_ANCHOR_FROM_BOTTOM_PX
         common = {
             "bayMap": "144332",
-            "map_left": 568,
+            "stack_left": 506,
             "bottom": bottom,
             "cell_w": 54,
             "cell_h": 24,
             "gap": 16,
-            "lane_left": 574,
+            "lane_left": 926,
             "lane_w": 42,
         }
         load_route = receiver._task_panel_route_map_points(
@@ -661,6 +661,10 @@ class TaskPositionTests(unittest.TestCase):
 
         self.assertIsNotNone(load_route)
         self.assertIsNotNone(unload_route)
+        truck_x = common["lane_left"] + common["lane_w"] / 2
+        row5_x = common["stack_left"] + 4 * (common["cell_w"] + common["gap"]) + common["cell_w"] / 2
+        self.assertEqual((load_route[0][0], load_route[1][0]), (truck_x, row5_x))
+        self.assertEqual((unload_route[0][0], unload_route[1][0]), (row5_x, truck_x))
         self.assertEqual(load_route[0][1], expected_y)
         self.assertEqual(unload_route[1][1], expected_y)
         self.assertLess(expected_y, bottom - 39.0)
@@ -692,12 +696,12 @@ class TaskPositionTests(unittest.TestCase):
                     "startPos": start_pos,
                     "endPos": end_pos,
                 },
-                map_left=568,
+                stack_left=506,
                 bottom=692,
                 cell_w=54,
                 cell_h=24,
                 gap=16,
-                lane_left=574,
+                lane_left=926,
                 lane_w=42,
             )
             self.assertIsNotNone(route)

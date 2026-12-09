@@ -30,6 +30,36 @@ PLC 参数以 RCMS 接收字段为准，同时保留原 Word 协议中的参数�
 
 ## 启动
 
+### 外高桥 RTG06
+
+打开 `outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda`。本机调试时，可在项目根目录运行：
+
+```powershell
+python services/rtg_plc_zmq_service.py --bind-host 127.0.0.1
+```
+
+在仿真调试台 `/sim` 选择 RTG06，点击「连接已有服务」。出现「场景就绪 · 控制关」后，
+即可从本机向 5515 发指令，从 5516 读取 1C46 的 RTG06 状态。Kit 重启后需要重新连接。
+「运行本地自动演示」由 Kit 生成姿态并自动驱动 RTG06。第三方软件通过 ZMQ 调试时，
+使用同一面板的 ZMQ 连接按钮，发送控制合后等指令回执和 `ctr_on_state=1` 再发速度。
+
+5516 上 `exp_type=1` 的 `RTG scene unavailable or stale` 是场景状态提示。
+单条指令的成功或拒绝以包含该指令 `cmd` 和 `command_time` 的回执为准。
+
+```powershell
+python services/rtg_plc_zmq_client.py --demo --hoist 0.4 --seconds 1
+python services/rtg_plc_zmq_client.py --demo --gantry 0.5 --seconds 1
+python services/rtg_plc_zmq_client.py --demo --trolley 0.5 --seconds 1
+```
+
+启动时控制合关闭。每条演示命令会申请控制、刷新速度，结束时停车并关闭控制合。
+外高桥的大车和小车回读为相对 1C46 演示原点的米数，起升回读为绝对高度（米）。
+CAD 吊具支持左旋、右旋、横向微移、回中和 20／40 尺伸缩。默认旋转范围为 ±5°，微移范围为 ±0.3 米。
+20 尺四锁纵向间距为 5.853 米，40 尺为 11.985 米。第一次缩到 20 尺时会在 1C46 空排加入 20 尺演示箱。
+抓放箱联锁开启后，按吊具档位对准相应箱型，落稳后闭锁或开锁。切换尺寸前先停轴、开锁并升离箱顶。
+交还驾驶页或 IECS 时，在调试台点击「断开」。
+如果控制合提示「外高桥 IECS 联动正在使用 STS01、RTG06 和模拟集卡」，在 IECS 工作台确认任务完成后点击「复位演示」，再从第三方软件发送控制合。
+
 ### 通过 Agent 启动
 
 更新代码后完整重启 Kit，在 Smart Port Agent 面板中输入：
@@ -40,8 +70,8 @@ Agent 调用 `control_plc_zmq(action="start")`，在后台启动固定的服务�
 返回操作 ID 时表示正在启动，需查询 `get_operation_status` 确认完成。
 服务重复启动会复用 Agent 已启动的进程；不会自动发送控制使能或运动指令。
 若终端或之前的 Kit 会话已启动兼容服务，`start` 会先连接并复用，不再创建占用相同端口的第二个服务。
-状态分别报告网络服务、适配器连接、`scene_ready` 和 `armed`。必须打开含 RTG 的
-`smart_port.usda` 才有位置数据；Agent 不会替换当前场景。
+状态分别报告网络服务、适配器连接、`scene_ready` 和 `armed`。支持原始 `smart_port.usda`
+和外高桥 `Waigaoqiao_Kit.usda` 中已标定的 RTG06。Agent 保留当前场景。
 
 | 口令 | 接口 |
 |---|---|

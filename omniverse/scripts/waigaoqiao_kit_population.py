@@ -6,13 +6,17 @@ from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
 from build_waigaoqiao_ground import QUAY_ANGLE, east_north, quay_coordinates
 from build_waigaoqiao_survey_scale import install_container_castings
-from large_vessel_layout import LAYER, SHIP
+from large_vessel_details import deck_height
+from large_vessel_layout import DECK_TIERS, DECK_Z, HOLD_TIERS, LAYER, SHIP
 from ship_yard_container_models import PAINTS
+from waigaoqiao_sts_operations import BERTH_LOCALS, SHIP_TRANSFER_Z
 from waigaoqiao_survey_spreader import CONTAINER_LENGTH, add_top_corner_castings
 
 ROOT = "/World/PortPopulation"
 MODELS = ROOT + "/Models"
 WIDTH, HEIGHT = 2.438, 2.591
+SHIP_ROW_PITCH = 2.55
+SHIP_STACK_CLEARANCE = .35
 
 
 def fit_box_corners(stage, mesh, feet):
@@ -37,8 +41,6 @@ def create_models(stage):
     layer = stage.GetRootLayer()
     stage.CreateClassPrim(MODELS)
     stacks = Sdf.Layer.FindOrOpen(str(LAYER.with_name("waigaoqiao_stacks.usdc")))
-    vessel = MODELS + "/Vessel"
-    Sdf.CopySpec(Sdf.Layer.FindOrOpen(str(LAYER)), SHIP, layer, vessel)
     for feet, length in CONTAINER_LENGTH.items():
         for paint in PAINTS:
             name = f"C{feet}_{paint}"
@@ -50,15 +52,83 @@ def create_models(stage):
             points = Vt.Vec3fArray([Gf.CompMult(p, scale) for p in mesh.GetPointsAttr().Get()])
             mesh.GetPointsAttr().Set(points)
             fit_box_corners(stage, mesh, feet)
-            # Ship cargo uses the same box in a compact, centre-origin display frame.
+    create_ship_model(stage)
+
+
+def create_ship_model(stage):
+    vessel = MODELS + "/Vessel"
+    Sdf.CopySpec(Sdf.Layer.FindOrOpen(str(LAYER)), SHIP, stage.GetRootLayer(), vessel)
+    for feet, length in CONTAINER_LENGTH.items():
+        for paint in PAINTS:
+            name = f"C{feet}_{paint}"
+            # Ship instances have centre origins; the shared yard mesh has its origin at the floor.
             proto = stage.GetPrimAtPath(vessel + "/YardContainerPrototypes/" + name)
-            dims = proto.GetAttribute("ship:displayDimensions").Get()
+            proto.GetAttribute("ship:displayDimensions").Set(Gf.Vec3d(WIDTH, length, HEIGHT))
             render_path = proto.GetPath().AppendPath(proto.GetAttribute("ship:geometryPath").Get())
             stage.RemovePrim(render_path)
             cargo = UsdGeom.Mesh.Define(stage, render_path)
-            cargo.GetPrim().GetReferences().AddInternalReference(path)
-            cargo.AddTranslateOp().Set(Gf.Vec3d(0, 0, -dims[2]/2))
-            cargo.AddScaleOp().Set(Gf.Vec3f(dims[0]/WIDTH, dims[1]/length, dims[2]/HEIGHT))
+            cargo.GetPrim().GetReferences().AddInternalReference(MODELS + "/" + name)
+            cargo.AddTranslateOp().Set(Gf.Vec3d(0, 0, -HEIGHT / 2))
+    place_iso_ship_cargo(stage, vessel)
+
+
+def place_iso_ship_cargo(stage, vessel):
+    """Repack the copied ship manifest at ISO width and height on the existing hatches."""
+    covered_bays = {}
+    for hatch in stage.GetPrimAtPath(vessel + "/Hatches").GetAllChildren():
+        first, second = hatch.GetAttribute("ship:bays").Get()
+        covers = []
+        for cover in hatch.GetAllChildren():
+            if cover.GetName().startswith("Cover"):
+                pose = UsdGeom.Xformable(cover).GetLocalTransformation()
+                half = UsdGeom.Cube(cover).GetSizeAttr().Get() / 2
+                covers.append((pose.Transform(Gf.Vec3d(-half)), pose.Transform(Gf.Vec3d(half))))
+        for bay in (first, first + 1, second):
+            covered_bays[bay] = covers
+
+    active = 0
+    hull = stage.GetPrimAtPath(vessel)
+    model = stage.GetPrimAtPath(vessel + "/Model")
+    boxes = [prim for prim in Usd.PrimRange.AllPrims(model) if prim.HasAttribute("ship:tier")]
+    for prim in boxes:
+        feet, bay, row, tier = (prim.GetAttribute("ship:" + key).Get() for key in ("sizeFt", "bay", "row", "tier"))
+        translate = prim.GetAttribute("xformOp:translate")
+        y = translate.Get()[1]
+        x = (row // 2 if row % 2 == 0 else -(row + 1) // 2) * SHIP_ROW_PITCH
+        length = CONTAINER_LENGTH[feet]
+        if tier in HOLD_TIERS:
+            # Fit the upper three ISO tiers below the cover, keeping the source hull taper.
+            tier_index = (HOLD_TIERS[-1] - tier) // 2
+            half_width = 10.7 + (tier - 2) / 14 * 5.4
+            if bay == 2:
+                half_width = min(half_width, 10.3)
+            if tier_index >= 3 or abs(x) + WIDTH / 2 > half_width:
+                prim.SetActive(False)
+                continue
+            floor = DECK_Z - .2 - (tier_index + 1) * HEIGHT
+        else:
+            if bay == 62:
+                # Stern cargo still uses the source poop deck and its narrower rows.
+                deck_floor = deck_height(y, DECK_Z) + .15
+            else:
+                decks = [high[2] for low, high in covered_bays[bay]
+                         if low[0] <= x - WIDTH / 2 and x + WIDTH / 2 <= high[0]
+                         and low[1] <= y - length / 2 and y + length / 2 <= high[1]]
+                if not decks:
+                    prim.SetActive(False)
+                    continue
+                deck_floor = max(decks)
+            floor = deck_floor + (tier - DECK_TIERS[0]) // 2 * HEIGHT
+            pin_clearance = SHIP_TRANSFER_Z - HEIGHT - SHIP_STACK_CLEARANCE
+            obstructs_handoff = any(abs(x - bx) < WIDTH + .05 and
+                                    abs(y - by) < (length + CONTAINER_LENGTH[40]) / 2 + .05
+                                    for bx, by, _ in BERTH_LOCALS)
+            if floor + HEIGHT > pin_clearance or obstructs_handoff:
+                prim.SetActive(False)
+                continue
+        translate.Set(Gf.Vec3d(x, y, floor + HEIGHT / 2))
+        active += 1
+    hull.GetAttribute("ship:containerCount").Set(active)
 
 
 def inside_bay(x, y, length, corners):

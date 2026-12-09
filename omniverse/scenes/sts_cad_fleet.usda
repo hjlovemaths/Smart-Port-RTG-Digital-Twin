@@ -1,0 +1,362 @@
+#usda 1.0
+
+over "World"
+{
+    over "ImportedCranes"
+    {
+        def Xform "STS_01" (
+            displayName = "STS_01 · 防城港 65t–65m 岸桥"
+            references = [
+                @./sts08_spreader.usda@</World/ImportedCranes/STS_08>,
+                @./fangchenggang_sts.usda@</World/ImportedCranes/STS_08>
+            ]
+        )
+        {
+            custom string smartPort:deviceId = "STS_01"
+            custom double sts:gantryMax = 5.80541990564673
+            custom double sts:gantryMin = -7.105419905646556
+            custom double sts:homeY = 7.850000000000001
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP"
+            custom double sts:trolleyMax = 65.13911254878143
+            matrix4d xformOp:transform = ( (0.000666000007186085, 0, 0, 0), (0, -1.4788170847570225e-19, 0.0006660000071860851, 0), (0, -0.0006660000071860851, -1.4788170847570225e-19, 0), (-228.82500034274796, 7.849999999999994, 0.20169994823310214, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (0.5358027, 1, 0.40600392)
+                    uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale:demoCargo"]
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-225.03714, 1109.84, -690.20667), (-225.03714, 9359.311, -690.20667), (-225.03714, 1109.84, 690.20667), (-225.03714, 9359.311, 690.20667), (225.03714, 1109.84, -690.20667), (225.03714, 9359.311, -690.20667), (225.03714, 1109.84, 690.20667), (225.03714, 9359.311, 690.20667)]
+                }
+            }
+        }
+
+        def Xform "STS_02" (
+            displayName = "STS_02 · 防城港 65t–65m 岸桥"
+            references = [
+                @./sts08_spreader.usda@</World/ImportedCranes/STS_08>,
+                @./fangchenggang_sts.usda@</World/ImportedCranes/STS_08>
+            ]
+        )
+        {
+            custom string smartPort:deviceId = "STS_02"
+            custom double sts:gantryMax = 12.24384533997214
+            custom double sts:gantryMin = -5.805419905646559
+            custom double sts:homeY = 39.95
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP"
+            custom double sts:trolleyMax = 65.13911254878143
+            matrix4d xformOp:transform = ( (0.000666000007186085, 0, 0, 0), (0, -1.4788170847570225e-19, 0.0006660000071860851, 0), (0, -0.0006660000071860851, -1.4788170847570225e-19, 0), (-228.82500034274796, 39.94999999999999, 0.20169994823310924, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (0.5358027, 1, 0.40600392)
+                    uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale:demoCargo"]
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-225.03714, 1109.84, -690.20667), (-225.03714, 9359.311, -690.20667), (-225.03714, 1109.84, 690.20667), (-225.03714, 9359.311, 690.20667), (225.03714, 1109.84, -690.20667), (225.03714, 9359.311, -690.20667), (225.03714, 1109.84, 690.20667), (225.03714, 9359.311, 690.20667)]
+                }
+            }
+        }
+
+        def Xform "STS_03" (
+            displayName = "STS_03 · 防城港 65t–65m 岸桥"
+            references = [
+                @./sts08_spreader.usda@</World/ImportedCranes/STS_08>,
+                @./fangchenggang_sts.usda@</World/ImportedCranes/STS_08>
+            ]
+        )
+        {
+            custom string smartPort:deviceId = "STS_03"
+            custom double sts:gantryMax = 1.6919944713213368
+            custom double sts:gantryMin = -12.243845339971969
+            custom double sts:homeY = 84.9268508686508
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP"
+            custom double sts:trolleyMax = 65.13911254878143
+            matrix4d xformOp:transform = ( (0.000666000007186085, 0, 0, 0), (0, -1.4788170847570225e-19, 0.0006660000071860851, 0), (0, -0.0006660000071860851, -1.4788170847570225e-19, 0), (-228.82500034274796, 84.9268508686508, 0.20169994823311924, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (0.5358027, 1, 0.40600392)
+                    uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale:demoCargo"]
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-225.03714, 1109.84, -690.20667), (-225.03714, 9359.311, -690.20667), (-225.03714, 1109.84, 690.20667), (-225.03714, 9359.311, 690.20667), (225.03714, 1109.84, -690.20667), (225.03714, 9359.311, -690.20667), (225.03714, 1109.84, 690.20667), (225.03714, 9359.311, 690.20667)]
+                }
+            }
+        }
+
+        def Xform "STS_04" (
+            displayName = "STS_04 · 防城港 65t–65m 岸桥"
+            references = [
+                @./sts08_spreader.usda@</World/ImportedCranes/STS_08>,
+                @./fangchenggang_sts.usda@</World/ImportedCranes/STS_08>
+            ]
+        )
+        {
+            custom string smartPort:deviceId = "STS_04"
+            custom double sts:gantryMax = 3.805419905646687
+            custom double sts:gantryMin = -13.680419905646573
+            custom double sts:homeY = 280.85
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP_BERTH_02"
+            custom double sts:trolleyMax = 65.13911254878143
+            matrix4d xformOp:transform = ( (0.000666000007186085, 0, 0, 0), (0, -1.4788170847570225e-19, 0.0006660000071860851, 0), (0, -0.0006660000071860851, -1.4788170847570225e-19, 0), (-228.82500034274796, 280.85, 0.20169994823316276, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (0.5358027, 1, 0.40600392)
+                    uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale:demoCargo"]
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-225.03714, 1109.84, -690.20667), (-225.03714, 9359.311, -690.20667), (-225.03714, 1109.84, 690.20667), (-225.03714, 9359.311, 690.20667), (225.03714, 1109.84, -690.20667), (225.03714, 9359.311, -690.20667), (225.03714, 1109.84, 690.20667), (225.03714, 9359.311, 690.20667)]
+                }
+            }
+        }
+
+        def Xform "STS_05" (
+            displayName = "STS_05 · 防城港 65t–65m 岸桥"
+            references = [
+                @./sts08_spreader.usda@</World/ImportedCranes/STS_08>,
+                @./fangchenggang_sts.usda@</World/ImportedCranes/STS_08>
+            ]
+        )
+        {
+            custom string smartPort:deviceId = "STS_05"
+            custom double sts:gantryMax = 0.28041990564676667
+            custom double sts:gantryMin = -3.8054199056465734
+            custom double sts:homeY = 308.95
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP_BERTH_02"
+            custom double sts:trolleyMax = 65.13911254878143
+            matrix4d xformOp:transform = ( (0.000666000007186085, 0, 0, 0), (0, -1.4788170847570225e-19, 0.0006660000071860851, 0), (0, -0.0006660000071860851, -1.4788170847570225e-19, 0), (-228.82500034274796, 308.95, 0.20169994823316897, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (0.5358027, 1, 0.40600392)
+                    uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale:demoCargo"]
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-225.03714, 1109.84, -690.20667), (-225.03714, 9359.311, -690.20667), (-225.03714, 1109.84, 690.20667), (-225.03714, 9359.311, 690.20667), (225.03714, 1109.84, -690.20667), (225.03714, 9359.311, -690.20667), (225.03714, 1109.84, 690.20667), (225.03714, 9359.311, 690.20667)]
+                }
+            }
+        }
+
+        def Xform "STS_06" (
+            displayName = "STS_06 · 防城港 65t–65m 岸桥"
+            references = [
+                @./sts08_spreader.usda@</World/ImportedCranes/STS_08>,
+                @./fangchenggang_sts.usda@</World/ImportedCranes/STS_08>
+            ]
+        )
+        {
+            custom string smartPort:deviceId = "STS_06"
+            custom double sts:gantryMax = 3.7554199056467326
+            custom double sts:gantryMin = -0.2804199056465393
+            custom double sts:homeY = 330
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP_BERTH_02"
+            custom double sts:trolleyMax = 65.13911254878143
+            matrix4d xformOp:transform = ( (0.000666000007186085, 0, 0, 0), (0, -1.4788170847570225e-19, 0.0006660000071860851, 0), (0, -0.0006660000071860851, -1.4788170847570225e-19, 0), (-228.82500034274796, 330, 0.20169994823317366, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (0.5358027, 1, 0.40600392)
+                    uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale:demoCargo"]
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-225.03714, 1109.84, -690.20667), (-225.03714, 9359.311, -690.20667), (-225.03714, 1109.84, 690.20667), (-225.03714, 9359.311, 690.20667), (225.03714, 1109.84, -690.20667), (225.03714, 9359.311, -690.20667), (225.03714, 1109.84, 690.20667), (225.03714, 9359.311, 690.20667)]
+                }
+            }
+        }
+
+        def Xform "STS_07" (
+            displayName = "STS_07 · 防城港 65t–65m 岸桥"
+            references = [
+                @./sts08_spreader.usda@</World/ImportedCranes/STS_08>,
+                @./fangchenggang_sts.usda@</World/ImportedCranes/STS_08>
+            ]
+        )
+        {
+            custom string smartPort:deviceId = "STS_07"
+            custom double sts:gantryMax = 14.755419905646733
+            custom double sts:gantryMin = -3.755419905646562
+            custom double sts:homeY = 358
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP_BERTH_02"
+            custom double sts:trolleyMax = 65.13911254878143
+            matrix4d xformOp:transform = ( (0.000666000007186085, 0, 0, 0), (0, -1.4788170847570225e-19, 0.0006660000071860851, 0), (0, -0.0006660000071860851, -1.4788170847570225e-19, 0), (-228.82500034274796, 358, 0.20169994823317988, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (0.5358027, 1, 0.40600392)
+                    uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale:demoCargo"]
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-225.03714, 1109.84, -690.20667), (-225.03714, 9359.311, -690.20667), (-225.03714, 1109.84, 690.20667), (-225.03714, 9359.311, 690.20667), (225.03714, 1109.84, -690.20667), (225.03714, 9359.311, -690.20667), (225.03714, 1109.84, 690.20667), (225.03714, 9359.311, 690.20667)]
+                }
+            }
+        }
+
+        over "STS_08"
+        {
+            custom double sts:gantryMax = 2.561207188484019
+            custom double sts:gantryMin = -2.9496326228092755
+            custom double sts:trolleyMax = 65.13911254878143
+        }
+
+        over "STS_09"
+        {
+            custom double sts:gantryMax = 2.949632622809446
+            custom double sts:gantryMin = -12.505419905646562
+            custom double sts:trolleyMax = 65.13911254878143
+        }
+
+        over "STS_10"
+        {
+            custom double sts:gantryMax = 2.7554199056467326
+            custom double sts:gantryMin = -2.5612071884838485
+            custom double sts:trolleyMax = 65.13911254878143
+        }
+
+        over "STS_11"
+        {
+            custom double sts:gantryMax = 13.680419905646744
+            custom double sts:gantryMin = -2.755419905646562
+            custom double sts:trolleyMax = 65.13911254878143
+        }
+
+        def Xform "STS_12" (
+            displayName = "STS_12 · 防城港 65t–65m 岸桥"
+            references = [
+                @./sts08_spreader.usda@</World/ImportedCranes/STS_08>,
+                @./fangchenggang_sts.usda@</World/ImportedCranes/STS_08>
+            ]
+        )
+        {
+            custom string smartPort:deviceId = "STS_12"
+            custom double sts:gantryMax = 12.505419905646733
+            custom double sts:gantryMin = -2.391994471321155
+            custom double sts:homeY = 109.5
+            custom string sts:servingVessel = "/World/PortAndRTG/SMART_PORT_LARGE_CONTAINER_SHIP"
+            custom double sts:trolleyMax = 65.13911254878143
+            matrix4d xformOp:transform = ( (0.000666000007186085, 0, 0, 0), (0, -1.4788170847570225e-19, 0.0006660000071860851, 0), (0, -0.0006660000071860851, -1.4788170847570225e-19, 0), (-228.82500034274796, 109.5, 0.2016999482331247, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            over "HongKongSpreader"
+            {
+                over "spreader"
+                {
+                    float3 xformOp:scale:demoCargo = (0.5358027, 1, 0.40600392)
+                    uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale:demoCargo"]
+                }
+
+                over "SuspensionCables"
+                {
+                    point3f[] points = [(-225.03714, 1109.84, -690.20667), (-225.03714, 9359.311, -690.20667), (-225.03714, 1109.84, 690.20667), (-225.03714, 9359.311, 690.20667), (225.03714, 1109.84, -690.20667), (225.03714, 9359.311, -690.20667), (225.03714, 1109.84, 690.20667), (225.03714, 9359.311, 690.20667)]
+                }
+            }
+        }
+
+        over "STS_13"
+        {
+            custom double sts:gantryMax = 2.7554199056467326
+            custom double sts:gantryMin = -14.755419905646562
+            custom double sts:trolleyMax = 65.13911254878143
+        }
+
+        over "STS_14"
+        {
+            custom double sts:gantryMax = 4.255419905646733
+            custom double sts:gantryMin = -2.755419905646562
+            custom double sts:trolleyMax = 65.13911254878143
+        }
+
+        over "STS_15"
+        {
+            custom double sts:gantryMax = 4.255419905646733
+            custom double sts:gantryMin = -4.255419905646562
+            custom double sts:trolleyMax = 65.13911254878143
+        }
+
+        over "STS_16"
+        {
+            custom double sts:gantryMax = 7.255419905646733
+            custom double sts:gantryMin = -4.255419905646562
+            custom double sts:trolleyMax = 65.13911254878143
+        }
+    }
+
+    over "STSControls"
+    {
+        over "STS_01"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_02"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_03"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_04"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_05"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_06"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_07"
+        {
+            token visibility = "invisible"
+        }
+
+        over "STS_12"
+        {
+            token visibility = "invisible"
+        }
+    }
+}

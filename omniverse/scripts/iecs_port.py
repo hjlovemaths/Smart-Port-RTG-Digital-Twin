@@ -6,6 +6,7 @@ from pxr import Gf, Usd, UsdGeom
 
 from iecs_core import quay_crossings, yard
 from iecs_geometry import QUAY_PICKUP_LANE_X, TRUCK_LANE_X, front_20ft_load_forward
+from iecs_ship_pickup import quay_clear_height
 from large_vessel_layout import SHIP
 from rtg_transfer_motion import YARD_OFFSETS, rtg_id, rtg_path
 from ship_transfer_plan import crane_state, solve
@@ -23,12 +24,20 @@ QUAY_HANDOFF_LANES = (1, 2, 3, 4, 5)
 SIM_SHIP_HOIST_MIN = -.16  # The native compact vessel's lowest deck box is below the original demo lift datum.
 # The landside trolley rail on the composed STS model continues beyond lane 5.
 SIM_SHIP_TROLLEY_MIN = -18.5
+CAD_CRANE_ROOT = '/World/ImportedCranes'
 YARD_BOX = re.compile(r'/Bay_([1234]C)_(\d+)/R01_T\d+_Container$')
 
 
 def crane_prim(stage, crane):
-    root = '/World/STSControls/' if crane in (*LEGACY_CRANES, 'STS_12') else '/World/ImportedCranes/'
-    return stage.GetPrimAtPath(root + crane)
+    cad = stage.GetPrimAtPath(f'{CAD_CRANE_ROOT}/{crane}')
+    if (cad and cad.IsActive() and cad.GetChild('HongKongSpreader')
+            and UsdGeom.Imageable(cad).ComputeVisibility() != UsdGeom.Tokens.invisible):
+        return cad
+    return stage.GetPrimAtPath(f'/World/STSControls/{crane}')
+
+
+def is_cad_crane(prim):
+    return bool(prim and prim.GetParent().GetPath() == CAD_CRANE_ROOT)
 
 
 def set_port_motion_limits(crane):
@@ -165,15 +174,14 @@ class PortPlanner:
         vessel = prim.GetAttribute('sts:servingVessel').Get() if prim else None
         if not vessel:
             raise ValueError(f'{crane} 未配置作业船舶')
-        if crane in (*LEGACY_CRANES, 'STS_12'):
+        cad = is_cad_crane(prim)
+        if cad:
+            from smartport.agent_panel import imported_sts
+            reach = lambda point: imported_sts.pose(self.stage, prim, point)
+        else:
             state = crane_state(self.stage, prim)
             set_port_motion_limits(state)
             reach = lambda point: solve(self.stage, state, point)
-        else:
-            if size != 20:
-                raise ValueError(f'{crane} 当前使用 20 尺吊具')
-            from smartport.agent_panel import imported_sts
-            reach = lambda point: imported_sts.pose(self.stage, prim, point)
         home = prim.GetAttribute('sts:homeY').Get()
         tops = {}
         for folder in ('DemoCargo', 'DispatchCargo', 'StructureSlots'):
@@ -205,7 +213,7 @@ class PortPlanner:
                     continue
                 truck_top = (self.vehicle['deck_z'] if self.vehicle else (.685 if loading else .625)) + box_height
                 box_top = z + box_height / 2
-                high = max(box_top, truck_top) + box_height + 1.5
+                high = quay_clear_height(box_top, truck_top, box_height, cad=cad)
                 try:
                     for point in ((center[0], center[1], box_top), (x, center[1], truck_top),
                                   (center[0], center[1], high), (x, center[1], high)):

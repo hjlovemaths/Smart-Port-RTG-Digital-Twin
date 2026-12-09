@@ -9,6 +9,15 @@ class HoistRopeBinding:
         self.rope = stage.GetPrimAtPath(rope_path)
         if not self.hoist or not self.rope:
             raise RuntimeError("RTG hoist or rope system is missing")
+        cad_lower = self.rope.GetAttribute("rtg:cadRopeLowerAnchors").Get()
+        if cad_lower:
+            points = self.rope.GetAttribute("points").Get()
+            if not points or len(points) != 2 * len(cad_lower):
+                raise RuntimeError("CAD rope point count does not match the hoist anchors")
+            self.upper = [Gf.Vec3f(p) for p in points[::2]]
+            self.lower = [Gf.Vec3d(p) for p in cad_lower]
+            self.measured = True
+            return
         self.upper = [Gf.Vec3f(p) for p in fallback_points[::2]]
         self.lower = [Gf.Vec3d(p) for p in fallback_points[1::2]]
         self.measured = False

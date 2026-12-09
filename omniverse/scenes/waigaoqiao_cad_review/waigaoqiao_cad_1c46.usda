@@ -17,6 +17,8 @@
     subLayers = [
         @./waigaoqiao_cad_1c46_model.usdc@,
         @./waigaoqiao_survey_guides.usdc@,
+        @../waigaoqiao_sts_cad_placement.usda@,
+        @../sts_cad_fleet.usda@,
         @./waigaoqiao_survey_quay.usdc@,
         @./waigaoqiao_survey_scale.usda@
     ]

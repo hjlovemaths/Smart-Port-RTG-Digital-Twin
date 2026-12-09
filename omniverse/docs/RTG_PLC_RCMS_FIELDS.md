@@ -34,7 +34,7 @@
 | `front_beam_light_status 等灯光字段` | `fld1_fb / fld2_fb` | Word 按位置区分灯组；RCMS 为投光灯 1/2，没有明确设备映射。 | 未映射灯光反馈 |
 | `无` | `ctr_off_state` | 控制断，int，等于 1−ctr_on_state。 | 已补齐 |
 | `无严格对应` | `limit_smallcar_front / limit_smallcar_back / limit_lifting_up / limit_lifting_down` | int，场景工程坐标的停止软限位；区别于限速信号。 | 已补齐 |
-| `无` | `current_field_num / current_bay_num` | 当前场号/贝号；RCMS 三维大车定位直接依赖这两个字段，连续大车距离不能代替。 | 尚未从场景推导发布 |
+| `无` | `current_field_num / current_bay_num` | 当前场号/贝号；RCMS 用于三维大车定位。 | 外高桥 RTG06 在已标定的作业范围内发布 `1C` 和 `46` |
 
 起升示例：参考高度 18 米、吊具高度 11 米时，`lifting_pos=11`，原 Word 模式 `rope_pos=7`。RCMS 双侧大车位置是同一模拟编码器的两个输出字段，不代表建模了双侧 GNSS 偏差。
 

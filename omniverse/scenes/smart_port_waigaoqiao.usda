@@ -18,6 +18,8 @@
     metersPerUnit = 1
     startTimeCode = 1
     subLayers = [
+        @./waigaoqiao_reference_facilities.usdc@,
+        @./waigaoqiao_sts_cad_placement.usda@,
         @./waigaoqiao_equipment.usda@,
         @./waigaoqiao_ground.usdc@,
         @./smart_port.usda@

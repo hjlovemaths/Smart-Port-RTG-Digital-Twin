@@ -3,33 +3,35 @@ import math
 from collections import defaultdict
 
 from pxr import Gf, Usd, UsdGeom
+from build_waigaoqiao_parking import PARKING_PATH
 from waigaoqiao_operations import contains
 
 SITE = '/World/PortMapData'
-PAVEMENT = {'Landside', 'MainlineQuay', 'Approaches', 'Roads', 'MappedBaySurfaces'}
+PAVEMENT = {'Landside', 'MainlineQuay', 'Approaches', 'Roads', 'MappedBaySurfaces', 'Parking'}
 CELL = 32.
+YARD_RTGS = '/World/SurveyYardRTGs'
 
 
 class SurveyPavement:
     """Use the horizontal deck faces so diagonal bridges end at real edges."""
 
-    def __init__(self, stage):
+    def __init__(self, stage, *, targets=None):
         self.cells = defaultdict(list)
         self.bounds = []
+        requested = {(math.floor(x / CELL), math.floor(y / CELL)) for x, y in targets} if targets else None
+        route_cells = self._route_cells(requested)
         cache = UsdGeom.XformCache()
-        for prim in stage.GetPrimAtPath('/World').GetChildren():
+        surfaces = list(stage.GetPrimAtPath('/World').GetChildren())
+        parking = stage.GetPrimAtPath(f'{PARKING_PATH}/Pavement')
+        if parking:
+            surfaces.append(parking)
+        for prim in surfaces:
             if not prim.IsA(UsdGeom.Mesh) or prim.GetAttribute('userProperties:site_role').Get() not in PAVEMENT:
                 continue
             mesh = UsdGeom.Mesh(prim)
             matrix = cache.GetLocalToWorldTransform(prim)
-            vertices = [tuple(matrix.Transform(Gf.Vec3d(p))) for p in mesh.GetPointsAttr().Get()]
-            # Copy Vt topology once. Slicing Vt arrays in the face loop repeatedly
-            # copies their backing storage on this densely tessellated stage.
-            indices = list(mesh.GetFaceVertexIndicesAttr().Get())
-            cursor = 0
-            for count in list(mesh.GetFaceVertexCountsAttr().Get()):
-                face = [vertices[i] for i in indices[cursor:cursor + count]]
-                cursor += count
+            faces = self._route_faces(mesh, matrix, route_cells) if route_cells else self._faces(mesh, matrix)
+            for face in faces:
                 z = face[0][2]
                 if z < -.06 or any(abs(p[2] - z) > .0001 for p in face[1:]):
                     continue
@@ -42,9 +44,62 @@ class SurveyPavement:
                 entry = (xmin, ymin, xmax, ymax, polygon, z)
                 for x in range(math.floor(xmin/CELL), math.floor(xmax/CELL) + 1):
                     for y in range(math.floor(ymin/CELL), math.floor(ymax/CELL) + 1):
-                        self.cells[x, y].append(entry)
+                        if requested is None or (x, y) in requested:
+                            self.cells[x, y].append(entry)
         if not self.bounds:
             raise ValueError('外高桥场景缺少已测绘的码头和引桥路面')
+
+    @staticmethod
+    def _faces(mesh, matrix):
+        vertices = [tuple(matrix.Transform(Gf.Vec3d(p))) for p in mesh.GetPointsAttr().Get()]
+        # Slice a Python copy. Slicing Vt arrays repeatedly copies their backing storage.
+        indices = list(mesh.GetFaceVertexIndicesAttr().Get())
+        cursor = 0
+        for count in list(mesh.GetFaceVertexCountsAttr().Get()):
+            yield [vertices[i] for i in indices[cursor:cursor + count]]
+            cursor += count
+
+    @staticmethod
+    def _route_cells(requested):
+        if not requested:
+            return None
+        try:
+            import numpy as np
+        except ImportError:
+            return None
+        nx, ny = zip(*requested)
+        x0, y0, x1, y1 = min(nx), min(ny), max(nx), max(ny)
+        grid = np.zeros((x1 - x0 + 2, y1 - y0 + 2), dtype=np.int32)
+        for x, y in requested:
+            grid[x - x0 + 1, y - y0 + 1] = 1
+        # The prefix sums report whether any sampled cell intersects a face's bounds.
+        return np, grid.cumsum(axis=0).cumsum(axis=1), x0, y0, x1, y1
+
+    @staticmethod
+    def _route_faces(mesh, matrix, route_cells):
+        np, grid, x0, y0, x1, y1 = route_cells
+        counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get())
+        counts = counts[counts > 0]
+        if not len(counts):
+            return
+        indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get())
+        transform = np.asarray(matrix, dtype=np.float64)
+        vertices = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64) @ transform[:3, :3] + transform[3, :3]
+        start = np.r_[0, counts[:-1].cumsum()]
+        ordered = vertices[indices]
+        lo, hi = np.minimum.reduceat(ordered, start, axis=0), np.maximum.reduceat(ordered, start, axis=0)
+        z = ordered[start, 2]
+        low_cell = np.floor(lo[:, :2] / CELL).astype(np.int64)
+        high_cell = np.floor(hi[:, :2] / CELL).astype(np.int64)
+        selected = ((z >= -.06) & (z - lo[:, 2] <= .0001) & (hi[:, 2] - z <= .0001) &
+                    (high_cell[:, 0] >= x0) & (low_cell[:, 0] <= x1) &
+                    (high_cell[:, 1] >= y0) & (low_cell[:, 1] <= y1))
+        candidates = np.flatnonzero(selected)
+        low_x, low_y = np.maximum(0, low_cell[candidates] - (x0, y0)).T
+        high_x, high_y = np.minimum((x1 - x0 + 1, y1 - y0 + 1), high_cell[candidates] - (x0, y0) + 1).T
+        occupied = grid[high_x, high_y] - grid[high_x, low_y] - grid[low_x, high_y] + grid[low_x, low_y]
+        for i in candidates[occupied > 0]:
+            yield ordered[start[i]:start[i] + counts[i]].tolist()
 
     def height(self, x, y):
         return max((z for xmin, ymin, xmax, ymax, polygon, z
@@ -75,3 +130,20 @@ def yard_boxes(prim):
         x, y, _ = matrix.Transform(Gf.Vec3d(*position))
         dx, dy = length*c + width*s, length*s + width*c
         yield ((x-dx, y-dy, x+dx, y+dy, (x, y, length, width, angle)), f'{prim.GetPath()}#{identity}')
+
+
+def static_rtg_boxes(prim):
+    """Project the shared prototype's low hardware into the truck index."""
+    rects = prim.GetAttribute('smartPort:truckObstacleRects').Get()
+    if not rects:
+        return
+    matrix = UsdGeom.XformCache().GetLocalToWorldTransform(prim)
+    axis = matrix.TransformDir(Gf.Vec3d.YAxis())
+    angle = math.atan2(axis[1], axis[0])
+    c, s = abs(axis[0]), abs(axis[1])
+    path = prim.GetPath()
+    for i, (left, near, right, far) in enumerate(rects):
+        x, y, _ = matrix.Transform(Gf.Vec3d((left + right) / 2, (near + far) / 2, 0.))
+        width, length = (right - left) / 2, (far - near) / 2
+        dx, dy = length*c + width*s, length*s + width*c
+        yield (x-dx, y-dy, x+dx, y+dy, (x, y, length, width, angle)), f'{path}#{i}'

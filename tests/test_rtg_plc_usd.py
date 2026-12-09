@@ -81,6 +81,14 @@ class PlcUsdTests(unittest.TestCase):
         for _ in range(5): self.driver.update(self.stage, .1)
         self.assertEqual(stopped, self.controller.get_positions())
 
+    def test_control_ack_follows_fresh_scene_readback(self):
+        self.driver.next_state = float('inf')
+        self.command('ctr_sw_set', 1)
+        state, result = self.sent[-2:]
+        self.assertEqual((state['type'], result['type']), ('state', 'result'))
+        self.assertEqual(state['snapshot']['content']['ctr_on_state'], 1)
+        self.assertEqual(self.driver.telemetry_epoch, self.driver.link.epoch)
+
     def test_trolley_crosses_flat_truck_calibration_interval(self):
         self.controller.set_trolley_safe(.48)
         self.command("ctr_sw_set", 1)

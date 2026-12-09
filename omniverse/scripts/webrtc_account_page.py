@@ -19,6 +19,7 @@ PAGE_STYLE = """
     h2 { font-size:19px; }
     a { color:#a2d8ff; text-underline-offset:4px; }
     a:hover { color:#e0f2ff; }
+    .top-links { display:flex; gap:8px 15px; flex-wrap:wrap; align-items:center; }
     :focus-visible { outline:2px solid #82caff; outline-offset:3px; }
     .layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(270px,340px); gap:18px; align-items:start; }
     .panel { min-width:0; background:#122233; border:1px solid #30485e; border-radius:13px; padding:19px; }
@@ -165,7 +166,9 @@ def account_management_page(accounts, profiles, current_username, *,
       <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
       <title>智慧港口 · 账号管理</title><style>{PAGE_STYLE}</style>
     </head><body><main>
-      <header class="page-head"><h1>账号管理</h1><a href="/">返回港区</a></header>
+      <header class="page-head"><h1>账号管理</h1><nav class="top-links" aria-label="管理导航">
+        <a href="/auth/devices">设备管理</a><a href="/shadows">影子系统</a><a href="/">返回港区</a>
+      </nav></header>
       {notice}
       <div class="layout">
         <section class="panel" aria-labelledby="accounts-title">

@@ -1,0 +1,66 @@
+#usda 1.0
+(
+    customLayerData = {
+        dictionary cameraSettings = {
+            string boundCamera = "/World/Port_Overview"
+        }
+        dictionary smartPort = {
+            bool dispatchCalibrated = 0
+            string layout = "waigaoqiao_phase4"
+            string liveRtg = "RTG_220"
+        }
+    }
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+    subLayers = [
+        @waisi_rtg220_row_spacing.usdc@,
+        @../../outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda@
+    ]
+)
+
+over "World"
+{
+    over "RTG_06"
+    {
+        token visibility = "invisible"
+    }
+    over "SurveyYardRTGs"
+    {
+        over "RTG_2C" (active = false) {}
+        over "RTG_3C" (active = false) {}
+        over "RTG_4C" (displayName = "RTG_220")
+        {
+            custom string smartPort:deviceId = "RTG_220"
+        }
+    }
+    over "PortMapData"
+    {
+        over "Yard_2C"
+        {
+            custom string iecs:mappedLaneId = "1030000110401656301"
+            custom int iecs:truckLaneTravelDirection = -1
+        }
+        over "Yard_3C"
+        {
+            custom string iecs:mappedLaneId = "1030000421451318301"
+            custom int iecs:truckLaneTravelDirection = -1
+        }
+        over "Yard_4C"
+        {
+            custom string iecs:mappedLaneId = "1030000673711278301"
+            custom int iecs:truckLaneTravelDirection = -1
+        }
+        over "Equipment"
+        {
+            over "RTG_06" (active = false) {}
+            over "RTG_2C" (active = false) {}
+            over "RTG_3C" (active = false) {}
+            over "RTG_4C" (displayName = "RTG_220")
+            {
+                custom string smartPort:deviceId = "RTG_220"
+                custom string smartPort:operatingMode = "live"
+            }
+        }
+    }
+}

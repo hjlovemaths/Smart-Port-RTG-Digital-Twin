@@ -40,6 +40,25 @@ class AgentCameraUsdTests(unittest.TestCase):
     def matrix(self):
         return self.UsdGeom.Xformable(self.stage.GetPrimAtPath(self.scene.CAMERA_PATH)).GetLocalTransformation()
 
+    def test_numbered_rtg_view_frames_the_named_equipment(self):
+        from smartport.agent_panel.device_locations import device_for_hit
+        from waigaoqiao_runtime import device_records
+
+        stage = self.Usd.Stage.Open(str(ROOT / "outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda"))
+        path = next(str(prim.GetPath()) for record, prim in device_records(stage) if record.GetName() == "RTG_10")
+        device = device_for_hit(stage, path, self.Usd.TimeCode.Default())
+        self.assertEqual(device["name"], "RTG_10")
+        focused = self.runtime.execute(stage, "set_viewport_view", {"target": "rtg", "rtg_id": "rtg_10"})
+        self.assertEqual(self.viewport.camera_path, self.scene.CAMERA_PATH)
+        self.assertEqual(focused["rtg_id"], "RTG_10")
+        self.assertEqual(focused["device_path"], path)
+        bounds = self.UsdGeom.BBoxCache(self.Usd.TimeCode.Default(), ["default", "render"], useExtentsHint=True)
+        center = bounds.ComputeWorldBound(stage.GetPrimAtPath(path)).ComputeAlignedBox().GetMidpoint()
+        self.assertEqual(focused["look_at_m"], list(center))
+        with self.assertRaisesRegex(ValueError, "RTG_99"):
+            self.runtime.execute(stage, "set_viewport_view", {"target": "rtg", "rtg_id": "RTG_99"})
+        self.assertEqual(self.viewport.camera_path, self.scene.CAMERA_PATH)
+
     def test_fourth_iecs_order_frames_gate_then_tracks_its_own_vehicle(self):
         from iecs_runtime import Runtime
         from iecs_core import IECS

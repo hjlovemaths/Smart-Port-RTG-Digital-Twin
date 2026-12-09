@@ -18,6 +18,7 @@
 #iecs-workbench p { margin: 6px 0; }
 #iecs-workbench .iecs-status { color: #a9c5d1; min-height: 2.8em; }
 #iecs-workbench .iecs-toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin: 9px 0; }
+#iecs-workbench [data-port-options][hidden] { display: none; }
 #iecs-workbench button, #iecs-workbench select, #iecs-workbench [data-review-form] input {
   font: inherit; color: #ecf3f6; background: #234252; border: 1px solid #496777;
   min-height: 34px; padding: 5px 10px; border-radius: 4px;

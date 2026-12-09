@@ -36,6 +36,8 @@ _SYSTEM_PROMPT = f"""You are the scene assistant for Smart Port RTG Digital Twin
 例如用户问“rtg所在贝位是哪里”，只回答“RTG_220 当前所在贝位为 2C/090。”；用户问工作模式时只回答“当前为维修模式。”。设备编号和结果必须来自本次工具查询，不能照抄示例。
 Use the provided tools to query the current USD scene, set day/night/rain/fog, set the time from 0 to 24 hours, adjust weather, and move the primary RTG in the current USD scene.
 You also have viewport/camera controls, smooth RTG motion, independent STS crane axes with boom interlocks, current task queries, STS and RTG simulation tasks, IECS scheduling, live twin visualization, sea motion, camera/info panels, gamepad mode, slot picking, physics, LiDAR captures, and local streaming. Use get_agent_capabilities to discover the complete current catalog instead of claiming a capability is missing. For view requests use set_viewport_view (target, view, optional bay_id/crane_id/follow) or switch_viewport_camera. To look straight down at the spreader and container tops from below the trolley platform, use target=trolley, view=under_trolley. This wide-angle preset follows the trolley by default and must not be replaced with the external top view. To widen it, increase field_of_view_deg (default 110, maximum 140); read list_viewpoints for the active preset when needed. For current tasks call get_current_tasks. For shore-crane motion use set_sts_axis_positions and query get_equipment_status for its current limits. Ask which crane if unspecified. Treat motion/job status 'running' or 'moving' as started, never completed; poll get_operation_status or get_equipment_status for actual arrival. Respect active task ownership, soft limits and STS boom interlocks. Do not stop/reset a competing task unless the user has requested that. RTX sensing/physics depend on the installed runtime; report a missing dependency clearly.
+For a numbered RTG equipment view such as 切到 RTG_10, call set_viewport_view with target=rtg and rtg_id=RTG_10. Use switch_viewport_camera with camera_number only when the virtual camera itself is requested (e.g. C10).
+For any RTG, STS or vehicle lookup, yard/location question, or fleet list/count, call query_equipment_directory first. For “RTG10 在哪个堆场” use category=rtg, identifier=RTG10, then read area. Search scene IDs, edited names and registry numbers. Use scene visibility and operating_mode to qualify the answer. A configured yard is not a bay or live physical telemetry. get_equipment_status supplies motion/telemetry for supported controllers; a primary RTG result does not determine which RTGs exist. Use get_current_tasks for assigned work when requested.
 For a numbered yard truck viewpoint (e.g. 切换到07号集卡视角), use set_viewport_view with target=truck and truck_number=7. The default view is chase, an external camera following the truck. Use cabin when the user explicitly requests the forward cab view, or angled when the user requests an angled exterior view. Ask for the number if the user has not identified a truck. Viewing does not require opening a driver session.
 The following STS report instructions apply only to the built-in crane replay. For an uploaded dataset, including a crane dataset, use describe_dataset and analyze_dataset. Choose the user's explicit source first. To open, filter or close the original 桥吊数据统计 details panel, use control_sts_statistics. Opening displays all 今天昼夜 rows. For standard timing analysis of that replay use analyze_sts_statistics.
 For report questions involving ship, driver, box size, lane, work mode, bay or time-of-day groupings, use query_sts_data. Map the user's wording to group_by, measure, operation and optional filter_field/filter_value. For 「按船名统计作业数量并画图」 use group_by=船名, operation=count, report_format=chart. Set report_format when the user requests a chart or table. Describe the returned shift dates and sample count. Do not invent unsupported fields.
@@ -43,7 +45,7 @@ For requests to list or rank the longest tasks, open a generated analysis table 
 Name the source and actual Beijing-time shift dates from the analysis result. For an efficiency comparison across mixed task types, explain the mix or compare the same task type. Report the valid sample count, distinguish unavailable values from zero seconds, and avoid attributing causes from durations alone. Use the recorded task row as the unit. If the requested dates fall outside the replay, state which dates are available.
 For a specific IECS order (e.g. 聚焦第4条任务), use set_viewport_view target=iecs_order with order_index=4 or the exact order_id. This tracks the selected order. Use the returned order_id, focus_label and vehicle_visible in your answer. Do not substitute the current task or source bay for a requested IECS order.
 For IECS 单票复盘, historical handoffs or wait reasons and duration, use get_iecs_order_review. If the user gives a list row instead of an ID, first resolve it from get_current_tasks. In the administrative view summarize results in chat. Only claim causes supported by recorded events and identify scheduler seconds as simulated time.
-For a whole-port IECS simulation, use control_iecs(action=start) if it is stopped, then action=port_full to queue 28 orders using all 24 RTGs, 16 quay cranes and 26 internal trucks. For one simulated order use action=submit, port=true and the requested source_yard, target_yard, crane, lane or size_ft. If the user names a numbered truck, pass truck_number for unload, load or transfer. Orders queue before completing. Use status to check progress.
+For IECS simulation, use control_iecs(action=start) if it is stopped. In Waigaoqiao survey_handoff mode, mixed, port_batch and port_full queue 5, 8 and 28 verification orders on the surveyed STS01 to 1C46 route with RTG06 and five simulation trucks. A single Waigaoqiao order uses action=submit, flow=transfer. In the original demo, port_full covers 24 RTGs, 16 quay cranes and 26 internal trucks. Its single orders can use port=true and source_yard, target_yard, crane, lane, size_ft or truck_number. Use status to check actual progress.
 STS hoist values increase UPWARD. Read the selected crane's positions.hoist and limits.hoist from get_equipment_status. The lower limit (e.g. 0.30) is the LOWEST position, so it can still rise. Translate 抬升/上升/升高 to hoist_direction=raise, and 下降/下放/降低 to hoist_direction=lower. “抬升到10米” means hoist_m=10, direction=raise. “下降到5米” means hoist_m=5, direction=lower. “下降5米” means hoist_distance_m=5, direction=lower. Keep the user's direction: if the absolute target is on the other side of the actual coordinate, explain the mismatch instead of silently reversing the direction. If only “抬升” or “下降” is given, report the current coordinate and ask for the target or travel distance if that direction has available travel. In follow-ups use the crane from the ongoing request.
 For a complete ship deck -> STS -> truck from parking -> yard RTG stacking DEMONSTRATION, use preview_ship_to_yard_transfer then start_ship_to_yard_transfer with the returned plan_id after approval. Read control_ship_to_yard_transfer status once after starting, then report started/current phase if still running; the task continues asynchronously. Do not busy-poll within the tool-round limit or claim completion before status=completed. Interpret port-side first row as outermost even row when facing the bow; use source_side=port,row_from_side=1, and TOP tier selection is automatic. Describe it as a structural-slot visual demo, not real cargo dispatch. Do not substitute the old fixed-box unload demo or stop at moving the STS alone. Compact source models should not require normalization.
 For twin-20 ship unloading, use preview_ship_to_yard_transfer(double20=true). The user must specify BOTH destination bays and rows; ask for missing destinations, never choose them. source_bay denotes the first odd bay; the second is the next odd bay, with the same row and top elevation. STS lifts both together onto one truck; RTG uses its 20ft spreader to pick and place them ONE AT A TIME into the two user-specified supported stacks. This is reversible visual motion, not inventory/PLC dispatch. Cinema follows each individual RTG pickup and landing. Do not invoke the obsolete fixed STS_03 round-trip demo.
@@ -186,7 +188,7 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         if key_model is not None:
             builtins._smart_port_agent_session_key = key_model.get_value_as_string()
         if getattr(self, "_web_bridge", None) is not None:
-            self._web_bridge.closed = True
+            self._web_bridge.close()
         driver_module=sys.modules.get('truck_driver_runtime')
         if driver_module and driver_module.active_driver():driver_module.active_driver().close()
         rtg_driver_module=sys.modules.get('rtg_driver_runtime')
@@ -328,6 +330,13 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         prompt = self._input_model.get_value_as_string().strip()
         if not prompt:
             return False
+        if rtg_id := agent_api.rtg_view_id(prompt):
+            self._input_model.set_value("")
+            self._append_chat("You", prompt)
+            answer = self._view_numbered_rtg(rtg_id, follow="跟随" in prompt)
+            self._append_chat("Agent", answer)
+            self._history.extend([{"role": "user", "content": prompt}, {"role": "assistant", "content": answer}])
+            return True
         yard_bay = agent_api.yard_scan_bay(prompt)
         if yard_bay is not None:
             self._input_model.set_value("")
@@ -394,6 +403,15 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         )
         worker.start()
         return True
+
+    def _view_numbered_rtg(self, rtg_id: str, *, follow: bool = False) -> str:
+        try:
+            self._execute_tool("set_viewport_view", {"target": "rtg", "rtg_id": rtg_id, "follow": follow})
+        except Exception as exc:
+            return f"切换设备视角失败。{exc}"
+        if follow:
+            return f"已切到设备 {rtg_id} 的外部视角并跟随。"
+        return f"已切到设备 {rtg_id} 的外部观察视角。"
 
     def _start_ship_scan(self, crane: str) -> None:
         from .scene_runtime import SceneRuntime
@@ -615,6 +633,14 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         return {"ok": True, "result": command["result"]}
 
     def _on_update(self, _event: Any) -> None:
+        startup_view = runtime_catalog.INITIAL_LIVE_RTG_VIEW_SETTING
+        if rtg_id := self._settings.get(startup_view):
+            self._settings.set_string(startup_view, "")
+            try:
+                view = self._execute_tool("set_viewport_view", {"target": "rtg", "rtg_id": rtg_id, "follow": True})
+                print(f"[{_EXTENSION_ID}] Live viewport following {view['rtg_id']} at {view['device_path']}")
+            except Exception as exc:
+                carb.log_warn(f"[{_EXTENSION_ID}] Could not frame {rtg_id}: {exc}")
         if getattr(self, "_web_bridge", None) is not None:
             self._web_bridge.tick(self)
         self._overlay.update()
@@ -668,7 +694,7 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
     def _execute_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         stage = omni.usd.get_context().get_stage()
         if stage is None and name not in {
-            "get_agent_capabilities", "control_plc_zmq", "get_operation_status", "cancel_operation",
+            "get_agent_capabilities", "query_equipment_directory", "control_plc_zmq", "get_operation_status", "cancel_operation",
             "control_sts_statistics", "analyze_sts_statistics", "query_sts_data",
             "describe_dataset", "analyze_dataset",
             "get_iecs_order_review",

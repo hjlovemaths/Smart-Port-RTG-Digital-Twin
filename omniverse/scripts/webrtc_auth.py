@@ -1,5 +1,5 @@
 """Account login and role enforcement for the HTTP WebRTC viewer service."""
-import hashlib,hmac,html,secrets,socket,sqlite3,time,threading
+import hashlib,hmac,html,os,secrets,socket,sqlite3,time,threading
 from pathlib import Path
 from urllib.parse import parse_qs,urlencode,urlsplit
 from starlette.requests import Request
@@ -8,6 +8,8 @@ from spectator_stream import DRIVER_SIGNAL_PORTS, ROLE_SIGNAL_PORTS, SPECTATOR_S
 from webrtc_account_catalog import ACCOUNT_PROFILES
 from webrtc_account_page import account_management_page
 from webrtc_account_store import AccountStore
+from webrtc_device_page import API as DEVICE_API, PAGE as DEVICE_PAGE, handle_devices
+from webrtc_device_store import DeviceStore
 
 STORE=Path(__file__).resolve().parents[2]/'.cache/webrtc-auth/accounts.sqlite3'
 COOKIE='smartport_session'
@@ -20,6 +22,16 @@ ACCOUNT_ROLES={'/auth/driver-account':'driver','/auth/rtg-driver-account':'rtg_d
 DRIVER_API_ROLES={'/api/truck-driver/':'driver','/api/rtg-driver/':'rtg_driver',
                   '/api/rtg06-driver/':'rtg06_driver','/api/sts-driver/':'sts_driver'}
 DRIVER_HOME_PATHS={HOME[role] for role in DRIVER_SIGNAL_PORTS}
+SHADOW_API='/api/admin/shadows'
+TWIN_SHADOW_SYNC=f'{SHADOW_API}/digital-twin/sync'
+
+
+def authorized_machine_sync(request, path):
+    if path != TWIN_SHADOW_SYNC or request.method != 'POST':
+        return False
+    token = os.environ.get('SMARTPORT_TWIN_SHADOW_TOKEN')
+    scheme, _, provided = request.headers.get('authorization', '').partition(' ')
+    return bool(token and scheme.lower() == 'bearer' and hmac.compare_digest(token.encode(), provided.encode()))
 
 def password_hash(password,salt):
     return hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),310000).hex()
@@ -146,7 +158,9 @@ def page(setup=False,error=''):
     return HTMLResponse(body+f'<h1>{title}</h1><p>{description}</p><p class="error">{html.escape(error)}</p><form method="post" action="/auth/{"setup" if setup else "login"}">{fields}<button>{"保存账号并登录" if setup else "登录"}</button></form></main></html>',status_code=400 if error else 200)
 
 class ViewerAuth:
-    def __init__(self,app,accounts=None):self.app=app;self.accounts=accounts or Accounts()
+    def __init__(self,app,accounts=None,devices=None):
+        self.app=app;self.accounts=accounts or Accounts()
+        self.devices=devices or DeviceStore(self.accounts.path.with_name('devices.sqlite3'))
     async def __call__(self,scope,receive,send):
         if scope['type']!='http':return await self.app(scope,receive,send)
         request=Request(scope,receive);path=request.url.path
@@ -158,6 +172,9 @@ class ViewerAuth:
         response.headers['X-Frame-Options']='DENY'
         await response(scope,receive,send)
     async def handle(self,r,path):
+        if authorized_machine_sync(r, path):
+            r.scope['smartport_shadow_machine'] = True
+            return None
         host=r.url.hostname
         local=r.client and r.client.host in ('127.0.0.1','::1') and host in ('localhost','127.0.0.1','::1')
         try:
@@ -200,6 +217,19 @@ class ViewerAuth:
             if session['role'] != 'admin':
                 return JSONResponse({'detail':'仅管理员可管理账号'},403)
             return await self.manage_accounts(r, session, ACCOUNT_ROLES.get(path))
+        if path == DEVICE_PAGE or path == DEVICE_API or path.startswith(DEVICE_API + '/'):
+            if session['role'] != 'admin':
+                return JSONResponse({'detail':'仅管理员可管理设备'},403)
+            if not hasattr(self, 'devices'):
+                self.devices = DeviceStore(self.accounts.path.with_name('devices.sqlite3'))
+            try:
+                return await handle_devices(r, path, self.devices, lambda: self.accounts.session(r.cookies.get(COOKIE)) is session)
+            except (OSError, sqlite3.Error):
+                return JSONResponse({'detail':'设备台账暂不可用，请稍后重试'},503)
+        if path in ('/shadows', SHADOW_API) or path.startswith(SHADOW_API + '/'):
+            if session['role'] != 'admin':
+                return JSONResponse({'detail':'仅管理员可访问影子系统'},403)
+            return None
         if path=='/auth/logout':
             if r.method!='POST':return JSONResponse({},405)
             session.update(driver_released=True,expires=0);self.accounts.sessions.pop(r.cookies.get(COOKIE),None)

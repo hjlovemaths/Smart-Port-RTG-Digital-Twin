@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "omniverse/extensions/smartport.agent_panel"))
-from smartport.agent_panel.viewport_navigation import ViewportNavigation, CAMERA_PATH, RTG_PATH, rtg_visibility, ensure_complete_rtg_instances
+from smartport.agent_panel.viewport_navigation import (
+    CAMERA_PATH, RTG_PATH, ViewportNavigation, ensure_complete_rtg_instances, map_camera_state, rtg_visibility,
+)
 
 
 class ViewportNavigationTests(unittest.TestCase):
@@ -61,6 +63,43 @@ class ViewportNavigationTests(unittest.TestCase):
         self.assertEqual(str(self.viewport.camera_path), CAMERA_PATH)
         self.check_bounds(after)
 
+    def test_map_projection_follows_camera_zoom_pitch_and_pan(self):
+        from smartport.agent_panel.device_locations import map_coordinates
+
+        self.viewport.get_texture_resolution = lambda: (1600, 1000)
+        before = self.nav.execute({"action": "reset"})
+        map_before = before["map_camera"]
+        for key, value in map_coordinates(*before["target_m"][:2]).items():
+            self.assertAlmostEqual(map_before["center"][key], value)
+        self.assertAlmostEqual(map_before["span_m"][0] / map_before["span_m"][1], 1.6)
+        self.assertAlmostEqual(map_before["pitch_deg"], before["pitch_deg"])
+        after = self.nav.execute({"zoom": 1.2, "orbit_y": 60, "pan_x": 80, "pan_y": -50})
+        map_after = after["map_camera"]
+        self.assertGreater(map_after["pitch_deg"], map_before["pitch_deg"])
+        self.assertLess(map_after["span_m"][0], map_before["span_m"][0])
+        self.assertAlmostEqual(map_after["span_m"][0] / map_before["span_m"][0], math.exp(-.12))
+        expected = map_coordinates(*after["target_m"][:2])
+        self.assertNotEqual(map_before["center"], expected)
+        for key in expected:
+            self.assertAlmostEqual(map_after["center"][key], expected[key])
+        self.assertGreater(self.nav.execute({"action": "state"})["map_heading_time"], before["map_heading_time"])
+
+    def test_orthographic_map_projection_uses_lens_width_instead_of_altitude(self):
+        self.original.GetProjectionAttr().Set(self.UsdGeom.Tokens.orthographic)
+        self.original.GetHorizontalApertureAttr().Set(1200)
+        self.original.GetVerticalApertureAttr().Set(800)
+        op = self.original.GetPrim().GetAttribute("xformOp:transform")
+        snapshot = None
+        for altitude in (60, 200):
+            op.Set(self.Gf.Matrix4d(1).SetTranslate(self.Gf.Vec3d(100, 160, altitude)))
+            self.authored = self.stage.GetRootLayer().ExportToString()
+            sampled = map_camera_state(self.stage, self.viewport)["map_camera"]
+            if snapshot is not None:
+                self.assertEqual(sampled, snapshot)
+            snapshot = sampled
+        self.assertAlmostEqual(snapshot["pitch_deg"], 90)
+        self.assertEqual(snapshot["span_m"], [120., 80.])
+
     def test_extreme_repeated_inputs_cannot_go_underwater_far_away_or_roll(self):
         for direction in (1, -1):
             for _ in range(100):
@@ -86,6 +125,33 @@ class ViewportNavigationTests(unittest.TestCase):
         eye = self.nav.execute({"action": "state"})["eye_m"]
         self.assertAlmostEqual(eye[0]-before["eye_m"][0], 10)
         self.assertAlmostEqual(eye[2], before["eye_m"][2])
+
+    def test_idle_frames_skip_rebuilding_an_unchanged_camera(self):
+        self.nav.execute({"action": "reset"})
+        with patch.object(self.nav, "_write", wraps=self.nav._write) as write:
+            self.nav.tick()
+            write.assert_not_called()
+            with self.Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
+                self.rtg.GetPrim().GetAttribute("xformOp:translate").Set(self.Gf.Vec3d(101, 200, 0))
+            self.nav.tick()
+            write.assert_called_once()
+
+    def test_pan_publishes_pose_and_focus_in_one_change(self):
+        from pxr import Tf
+
+        self.nav.execute({"action": "reset"})
+        camera_changes = []
+
+        def on_change(notice, _sender):
+            paths = {str(path) for path in notice.GetChangedInfoOnlyPaths()
+                     if str(path).startswith(CAMERA_PATH + ".")}
+            if paths:
+                camera_changes.append(paths)
+
+        listener = Tf.Notice.Register(self.Usd.Notice.ObjectsChanged, on_change, self.stage)
+        self.addCleanup(listener.Revoke)
+        self.nav.execute({"pan_x": 5})
+        self.assertEqual(camera_changes, [{CAMERA_PATH + ".xformOp:transform", CAMERA_PATH + ".omni:kit:centerOfInterest"}])
 
     def test_does_not_override_an_agent_camera_until_user_navigates(self):
         self.nav.execute({"action": "reset"})

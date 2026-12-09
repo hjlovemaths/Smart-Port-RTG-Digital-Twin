@@ -1,4 +1,4 @@
-import {createSceneInspector} from './smartport-device-map.js?v=5';
+import {createSceneInspector} from './smartport-device-map.js?v=11';
 
 // Model-view controls run before the SDK's document handlers, including when
 // its transparent cursor layer (rather than the video) receives the event.
@@ -12,9 +12,11 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   const output = bar.querySelector('output');
   video.tabIndex = 0;
   video.setAttribute('aria-label', '港区模型视图');
-  let drag = null, focused = false, pending = {}, timer = null, busy = false;
+  let drag = null, focused = false, pending = {}, resetPending = false, timer = null, busy = false;
+  let lastSend = -Infinity;
+  const inputInterval = 1000/60;
   const api = iecsView ? '/api/iecs' : '/api/smartport-agent';
-  const inspector = createSceneInspector(api);
+  const inspector = createSceneInspector(api, zoomFromWheel);
   function consume(e) {e.preventDefault(); e.stopImmediatePropagation();}
   function editing(e) {
     return e.target?.closest?.('input,textarea,select,[contenteditable="true"],#web-agent,#web-agent-settings,#web-agent-response,#web-live-camera,#web-ship-scan,#web-yard-scan,.sts-report-panel,#web-navigation,#web-container-info,#web-device-map,#web-device-map-toggle,#transfer-cinema,#iecs-workbench,#spectator-fullscreen,form[action="/auth/logout"]');
@@ -30,7 +32,7 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     const w = video.videoWidth || 2560, h = video.videoHeight || 1440;
     const scale=(iecsView ? Math.max : Math.min)(r.width/w,r.height/h), width=w*scale, height=h*scale;
     const left=r.left+(r.width-width)/2, top=r.top+(r.height-height)/2;
-    const point={x:(e.clientX-left)/width,y:(e.clientY-top)/height};
+    const point={x:(e.clientX-left)/width,y:(e.clientY-top)/height,viewportWidth:r.width,viewportHeight:r.height};
     if(point.x<0 || point.x>=1 || point.y<0 || point.y>=1) return false;
     if(iecsView) return point;
     const x=point.x*w, y=point.y*h;
@@ -44,37 +46,56 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
       !(x>=(w-iw)/2 && x<=(w+iw)/2 && y>=iy && y<=iy+ih) && point;
   }
   function enqueue(change) {
-    if(change.action === 'reset') pending={action:'reset'};
-    else for(const [key,value] of Object.entries(change)) {
+    if(change.action === 'reset') {
+      resetPending=true;
+      pending={};
+    } else for(const [key,value] of Object.entries(change)) {
       const limit=key.startsWith('pan_')?100:180;
       pending[key]=Math.max(-limit,Math.min(limit,(pending[key]||0)+value));
     }
-    if(!timer && !busy) timer=setTimeout(flush,24);
+    scheduleFlush();
+  }
+  function zoomFromWheel(pixels) {
+    if(pixels && !settingsOpen()) enqueue({zoom:-Math.max(-2,Math.min(2,pixels/100))});
+  }
+  function scheduleFlush() {
+    if(timer!==null || busy || (!resetPending && !Object.keys(pending).length)) return;
+    // Respond immediately if the Kit round trip already used this input slot.
+    const wait=inputInterval-(performance.now()-lastSend);
+    if(wait>0) timer=setTimeout(flush,wait);
+    else void flush();
   }
   async function flush() {
-    timer=null; if(busy || !Object.keys(pending).length) return;
-    busy=true; const command=pending; pending={};
+    timer=null;
+    busy=true;
+    lastSend=performance.now();
+    const command=resetPending?{action:'reset'}:pending;
+    if(resetPending) resetPending=false;
+    else pending={};
     // Do not replay a large accumulated wheel burst after a slow response.
     if(command.zoom) command.zoom=Math.max(-3,Math.min(3,command.zoom));
     try {
       const response=await fetch(`${api}/navigate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command)});
       const state=await response.json(); if(!response.ok) throw new Error(state.detail || '视角操作暂不可用');
-      output.textContent=`距离 ${Math.round(state.distance_m)} m`;
+      inspector?.setCamera(state);
+      const label=`距离 ${Math.round(state.distance_m)} m`;
+      if(output.textContent!==label) output.textContent=label;
       output.dataset.distance=state.distance_m; output.dataset.height=state.height_m; output.dataset.pitch=state.pitch_deg;
       output.removeAttribute('data-error');
     } catch(e) {pending={};output.textContent=e.message;output.dataset.error='true';}
-    finally {busy=false;if(Object.keys(pending).length) timer=setTimeout(flush,24);}
+    finally {busy=false;scheduleFlush();}
   }
   bar.querySelector('button').onclick=()=>{focused=true;video.focus({preventScroll:true});enqueue({action:'reset'});};
   window.addEventListener('wheel', e=>{
-    if(!scenePoint(e)) return;
+    const point=scenePoint(e);
+    if(!point) return;
     consume(e); focused=true;
-    const r=video.getBoundingClientRect();
-    const pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?r.height:1);
-    enqueue({zoom:-Math.max(-2,Math.min(2,pixels/100))});
+    const pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?point.viewportHeight:1);
+    zoomFromWheel(pixels);
   },{capture:true,passive:false});
   window.addEventListener('pointerdown', e=>{
-    if(!scenePoint(e)){
+    const point=scenePoint(e);
+    if(!point){
       focused=false;
       if(inspector && e.button===0 && !editing(e) && !settingsOpen()) inspector.dismiss();
       return;
@@ -82,30 +103,34 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     consume(e);focused=true;video.focus({preventScroll:true});
     if(e.button!==0 && e.button!==1) return;
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,pan:e.button===1 || e.shiftKey,moved:false,
+      scale:1000/Math.max(400,point.viewportWidth),
       pick:inspector && e.button===0 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey};
     video.setPointerCapture(e.pointerId);
   },true);
+  function updateDrag(e) {
+    const x=e.clientX-drag.x,y=e.clientY-drag.y;
+    if((!x && !y) || (!drag.moved && Math.hypot(x,y)<5)) return;
+    drag.moved=true;
+    const dx=x*drag.scale,dy=y*drag.scale;
+    drag.x=e.clientX;drag.y=e.clientY;
+    enqueue(drag.pan?{pan_x:dx,pan_y:dy}:{orbit_x:dx,orbit_y:dy});
+  }
   window.addEventListener('pointermove', e=>{
     if(!drag || drag.id!==e.pointerId) return;
     consume(e);
-    if(!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5) return;
-    drag.moved=true;
-    const scale=1000/Math.max(400,video.getBoundingClientRect().width);
-    const dx=(e.clientX-drag.x)*scale,dy=(e.clientY-drag.y)*scale;
-    drag.x=e.clientX;drag.y=e.clientY;
-    enqueue(drag.pan?{pan_x:dx,pan_y:dy}:{orbit_x:dx,orbit_y:dy});
+    updateDrag(e);
   },true);
   function endDrag(e) {
     if(!drag || drag.id!==e.pointerId) return;
-    const point = e.type==='pointerup' && drag.pick && !drag.moved &&
-      Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5 && scenePoint(e);
+    if(e.type==='pointerup') updateDrag(e);
+    const point=e.type==='pointerup' && drag.pick && !drag.moved && scenePoint(e);
     consume(e);drag=null;
     if(video.hasPointerCapture(e.pointerId)) video.releasePointerCapture(e.pointerId);
-    if(point && video.videoWidth) inspector.pick(point);
+    if(point && video.videoWidth) inspector.pick({x:point.x,y:point.y});
   }
   window.addEventListener('pointerup',endDrag,true);
   window.addEventListener('pointercancel',endDrag,true);
-  window.addEventListener('lostpointercapture',()=>{drag=null;},true);
+  window.addEventListener('lostpointercapture',e=>{if(drag?.id===e.pointerId) drag=null;},true);
   // Block legacy mouse events as well; otherwise Kit can also rotate/pan.
   for(const name of ['mousedown','mouseup','auxclick','dblclick','contextmenu'])
     window.addEventListener(name,e=>{if(drag || scenePoint(e)) consume(e);},true);

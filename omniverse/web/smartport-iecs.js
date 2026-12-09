@@ -32,11 +32,15 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       <div class="iecs-toolbar">
         <button class="iecs-primary" data-action="start">启动仿真</button>
         <button class="iecs-primary" data-action="submit">提交一单</button>
-        <button data-action="mixed">混合作业（5 单并行）</button>
+        <button data-action="mixed" hidden>混合作业（5 单并行）</button>
         <button data-action="port_batch" hidden>基础联动（8 单）</button>
         <button class="iecs-primary" data-action="port_full" hidden>全港联动（28 单）</button>
         <button data-action="focus">聚焦当前任务</button>
       </div>
+      <label data-survey-batch-crane hidden>联动岸桥
+        <select id="iecs-survey-crane" aria-label="联动岸桥"></select>
+      </label>
+      <p data-survey-batch-scenario hidden></p>
     </section>
     <section data-simulation>
       <h2>演示控制</h2>
@@ -117,6 +121,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   const sourceYard = host.querySelector('#iecs-source-yard');
   const targetYard = host.querySelector('#iecs-target-yard');
   const craneSelect = host.querySelector('#iecs-crane');
+  const surveyCrane = host.querySelector('#iecs-survey-crane');
   const vesselSelect = host.querySelector('#iecs-vessel');
   const laneSelect = host.querySelector('#iecs-lane');
   const sizeSelect = host.querySelector('#iecs-size');
@@ -152,9 +157,11 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   let evidenceRequest, evidenceSelection;
   const names = Object.fromEntries(Array.from(flow.options, option => [option.value, option.textContent]));
   const statusNames = {queued:'排队中',running:'执行中',completed:'已完成'};
+  const surveyBatchNames = {mixed:'混合作业', port_batch:'基础联动', port_full:'外高桥联动'};
+  const legacyBatchNames = {mixed:'混合作业（5 单并行）', port_batch:'基础联动（8 单）', port_full:'全港联动（28 单）'};
   const eventNames = {order_created:'订单提交',pause:'暂停',resume:'继续',reset:'复位',speed:'调整倍率',
     command_rejected:'指令被拒绝',order_completed:'订单完成',ship_demo_box_bound:'绑定演示船箱',gate_admitted:'外车入闸',
-    session_started:'启动会话',order_prepared:'确认作业箱位',target_confirmed:'确认目标箱位',order_rejected:'订单未能准备',
+    session_started:'启动会话',batch_started:'启动外高桥联动',order_prepared:'确认作业箱位',target_confirmed:'确认目标箱位',order_rejected:'订单未能准备',
     wait_started:'开始等待',wait_ended:'结束等待',assigned:'分配集卡',step_completed:'完成阶段',
     transfer_started:'开始交接',transfer_completed:'交接完成',real_yard_box_bound:'绑定场箱'};
   let state = {running:false};
@@ -196,6 +203,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     const details = event.payload || event;
     if (event.kind === 'iecs_message') return `${event.time.toFixed(1)} 秒 · ${details.direction} ${details.pid ?? ''} · ${details.message}`;
     if (event.kind === 'iecs_fault') return `${event.time.toFixed(1)} 秒 · 联调暂停 · ${details.error}`;
+    if (event.kind === 'batch_started') return `${event.time.toFixed(1)} 秒 · 启动外高桥联动 · ${details.count} 单`;
     if (event.kind === 'wait_started' || event.kind === 'wait_ended') {
       return `${event.time.toFixed(1)} 秒 · ${eventNames[event.kind]} ${details.order} · ${details.reason}`;
     }
@@ -238,7 +246,8 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       const truckLabel = vehicle?.id.startsWith('EXT-') && vehicle.number !== vehicle.id
         ? `${vehicle.id}（${vehicle.number}）` : order.vehicle || '待派车';
       let location = '';
-      const route = order.port ? ` · ${endpoint(order.source)} → ${endpoint(order.target)}` : '';
+      const route = order.port ? ` · ${endpoint(order.source)} → ${endpoint(order.target)}` :
+        state.survey_batch_active ? ` · ${order.source.id} → ${order.target.id}` : '';
       if (order.flow === 'gate_out' && vehicle) {
         if (vehicle.status === 'waiting_gate') location = ' · 入口候场';
         else if (vehicle.status === 'departed') location = ' · 已出场';
@@ -246,8 +255,10 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
         else if (order.step >= 3) location = ' · 出口车道';
       }
       const waitingFor = order.wait_reason?.replace('Collision wait:', '等待前方车辆');
-      const summary = waitingFor || (Number.isFinite(order.elapsed_s) ? `耗时 ${order.elapsed_s.toFixed(1)} 仿真秒` : order.step_name || '');
-      const text = `${order.id} · ${names[order.flow]} · ${statusNames[order.status] || order.status} · ${truckLabel}${route}${location} · ${summary}${vehicle?.load ? ' · 载箱 ' + vehicle.load : ''}`;
+      const summary = waitingFor || ((!state.survey_batch_active || order.status === 'completed') && Number.isFinite(order.elapsed_s)
+        ? `耗时 ${order.elapsed_s.toFixed(1)} 仿真秒` : order.step_name || '');
+      const orderStatus = state.survey_batch_active && order.status === 'queued' ? '待调度' : statusNames[order.status] || order.status;
+      const text = `${order.id} · ${names[order.flow]} · ${orderStatus} · ${truckLabel}${route}${location} · ${summary}${vehicle?.load ? ' · 载箱 ' + vehicle.load : ''}`;
       setText(row.querySelector('span'), text);
       if (orderList.children[index] !== row) {
         orderList.insertBefore(row, orderList.children[index] || null);
@@ -452,6 +463,10 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     const completed = orders.filter(order => order.status === 'completed').length;
     const active = orders.filter(order => order.status === 'running').length;
     const waiting = orders.filter(order => order.status !== 'completed' && order.wait_reason).length;
+    const dispatch = state.survey_batch_active && state.dispatch;
+    const progress = dispatch
+      ? `执行 ${active}/${state.max_active_trucks} 单 · 行驶 ${dispatch.transport} 台 · 交接 ${dispatch.handling} 单 · 待派车 ${dispatch.ready} 单 · 前序未完 ${dispatch.dependent} 单${waiting ? ` · 交通等待 ${waiting} 台` : ''}`
+      : `${survey ? '1C46 ↔ 01号集卡' : `车辆 ${active}/${state.max_active_trucks || 5}`} · 等待 ${waiting} 单`;
     for (const button of modeButtons) {
       const pressed = String(button.dataset.mode === (mode || 'simulation'));
       if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
@@ -465,7 +480,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       ? (external ? `${external.fault || external.phase} · ${state.speed}×` : '真实 IECS 接入尚未开启')
       : external ? '真实 IECS 正在接入，请在其页面关闭接入后启动模拟。'
       : state.running
-      ? `${state.paused ? '已暂停' : '运行中'} · ${state.speed}× · ${Math.floor(state.simulation_time)} 秒 · ${survey ? '1C46 ↔ 01号集卡' : `车辆 ${active}/${state.max_active_trucks || 5}`} · 等待 ${waiting} 单 · 完成 ${completed}/${orders.length} 单`
+      ? `${state.paused ? '已暂停' : '运行中'} · ${state.speed}× · ${Math.floor(state.simulation_time)} 秒 · ${progress} · 完成 ${completed}/${orders.length} 单`
       : '仿真尚未启动');
     const details = externalTab && external ? [
       [edge ? 'IECS 回执入口' : '设备入口', external.listen + '/process'],
@@ -488,8 +503,8 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       descriptionList(linkDetails, details);
       linkDetailsKey = detailsKey;
     }
-    host.querySelector('[data-link="start"]').disabled = survey || pending || !!external || activeOrders.some(order => order.status !== 'completed');
-    host.querySelector('[data-link="start_edge"]').disabled = host.querySelector('[data-link="start"]').disabled;
+    host.querySelector('[data-link="start"]').disabled = pending || !!external || activeOrders.some(order => order.status !== 'completed');
+    host.querySelector('[data-link="start_edge"]').disabled = survey || host.querySelector('[data-link="start"]').disabled;
     const edgeDispatch = host.querySelector('[data-link="dispatch_edge"]');
     edgeDispatch.hidden = !edge;
     edgeDispatch.disabled = pending || !edge || Boolean(external?.fault) || activeOrders.length > 0;
@@ -500,25 +515,42 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     setText(checks, state.scene_checks
       ? (state.scene_checks.ok ? (state.scene_checks.scenario || '场景检查通过') : state.scene_checks.errors.join(' / ')) : '');
     renderOrders(orders, !externalTab);
+    const batchScenario = host.querySelector('[data-survey-batch-scenario]');
+    batchScenario.hidden = !survey || state.survey_batch_active || !state.survey_batch_scenario;
+    const surveyCranes = state.survey_batch_cranes ?? [];
+    const surveyCraneKey = surveyCranes.join(',');
+    if (surveyCrane.dataset.options !== surveyCraneKey) {
+      const old = surveyCrane.value;
+      surveyCrane.replaceChildren(...surveyCranes.map(crane => new Option(crane, crane)));
+      if (surveyCranes.includes(old)) surveyCrane.value = old;
+      surveyCrane.dataset.options = surveyCraneKey;
+    }
+    surveyCrane.parentElement.hidden = !survey || surveyCranes.length < 2 || state.survey_batch_active;
+    surveyCrane.disabled = pending || Boolean(orders.length);
+    setText(batchScenario, (state.survey_batch_scenario || '').replace('STS01', surveyCrane.value.replace('_', '') || 'STS01'));
     if (!browsingHistory) {
       const events = (state.events || []).slice(-8).reverse();
       list(eventList, events.map(eventLine), '暂无事件');
     }
     for (const button of host.querySelectorAll('button[data-action]')) {
       const action = button.dataset.action;
-      if (action === 'port_batch') button.hidden = !state.port_available;
-      if (action === 'port_full') button.hidden = !state.full_port_available;
-      if (action === 'mixed') button.hidden = survey || !!state.port_available;
+      const batch = Object.hasOwn(surveyBatchNames, action);
+      if (batch) {
+        const count = state.survey_batches?.[action];
+        const available = {mixed:!state.port_available, port_batch:state.port_available, port_full:state.full_port_available};
+        button.hidden = survey ? !count : !available[action];
+        setText(button, survey && count ? `验证 ${count} 单（${surveyBatchNames[action]}）` : legacyBatchNames[action]);
+      }
       button.disabled = pending || !!external || (action === 'start' ? state.running :
         !state.running ||
-        (['mixed','port_batch','port_full'].includes(action) && orders.length > 0) || (action === 'focus' && !working) ||
+        (batch && orders.length > 0) || (action === 'submit' && state.survey_batch_active) || (action === 'focus' && !working) ||
         (action === 'pause' && state.paused) || (action === 'resume' && !state.paused));
     }
     for (const option of flow.options) {
-      option.disabled = survey && option.value !== 'transfer';
+      option.hidden = option.disabled = survey && option.value !== 'transfer';
     }
     if (survey) flow.value = 'transfer';
-    portOptions.hidden = !state.port_available;
+    portOptions.hidden = survey || !state.port_available;
     for (const select of [sourceYard, targetYard]) {
       const count = state.full_port_available ? 24 : 8;
       if (select.options.length !== count + 1) {
@@ -541,8 +573,6 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       !!compactBerth?.cranes.includes(craneSelect.value));
     sizeSelect.querySelector('option[value="40"]').disabled = compactCargo;
     if (compactCargo && sizeSelect.value === '40') sizeSelect.value = '20';
-    sizeSelect.options[1].disabled = quay;
-    if (quay) sizeSelect.value = '20';
     flow.disabled = pending;
     speed.disabled = pending || !!external || !state.running;
     externalSpeed.disabled = pending || !external;
@@ -557,6 +587,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     try {
       const next = await api('state');
       if (!pending && generation === commandGeneration) {
+        if (next.error && next.error !== state.error) setText(feedback, next.error);
         if (Boolean(state.external) !== Boolean(next.external)) {
           browsingHistory = false; historyCursor = null; resetTraffic();
         }
@@ -673,6 +704,9 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     } else if (button.dataset.action) {
       const action = button.dataset.action;
       const payload = action === 'submit' ? {flow:flow.value} : {};
+      if (Object.hasOwn(surveyBatchNames, action) && state.survey_batch_cranes?.includes(surveyCrane.value)) {
+        payload.crane = surveyCrane.value;
+      }
       if (action === 'submit' && state.port_available) {
         Object.assign(payload, {port:true, size_ft:Number(sizeSelect.value)});
         if (sourceYard.value && !sourceYard.parentElement.hidden) payload.source_yard = Number(sourceYard.value);
@@ -701,6 +735,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   flow.addEventListener('change', render);
   vesselSelect.addEventListener('change', render);
   craneSelect.addEventListener('change', render);
+  surveyCrane.addEventListener('change', render);
   externalSpeed.addEventListener('change', () => externalCommand('speed', {speed:Number(externalSpeed.value)}));
   trafficPanel.addEventListener('toggle', refreshTraffic);
   for (const control of [direction,heartbeat]) {

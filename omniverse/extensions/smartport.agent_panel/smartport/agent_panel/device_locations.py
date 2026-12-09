@@ -34,8 +34,11 @@ def map_coordinates(scene_x_m, scene_y_m):
     return {"longitude": scene_y_m / _EAST_METRES_PER_DEGREE, "latitude": -scene_x_m / _NORTH_METRES_PER_DEGREE}
 
 
-def _region(name, x_min, y_min, x_max, y_max, kind):
-    return {"name": name, "kind": kind, "sw": map_coordinates(x_max, y_min), "ne": map_coordinates(x_min, y_max)}
+def _region(name, x_min, y_min, x_max, y_max, kind, yard_id=None):
+    region = {"name": name, "kind": kind, "sw": map_coordinates(x_max, y_min), "ne": map_coordinates(x_min, y_max)}
+    if yard_id:
+        region.update(yard_id=yard_id, scene_bounds=[x_min, y_min, x_max, y_max])
+    return region
 
 
 def _map_layout(stage):
@@ -54,7 +57,7 @@ def _map_layout(stage):
     regions.extend(_region("", -202, y - 3.7, -101, y + 3.7, "bridge") for y in CAUSEWAYS)
     regions.extend(
         _region(block.name, -73, YARD_LAYOUT_START_Y_M + block.start_m,
-                88, YARD_LAYOUT_START_Y_M + block.end_m, "yard")
+                88, YARD_LAYOUT_START_Y_M + block.end_m, "yard", "main/"+block.name)
         for block in YARD_BLOCKS
     )
     x_max = 166
@@ -62,7 +65,8 @@ def _map_layout(stage):
         x_max = DECK_END_X + 12
         regions.append(_region("扩建堆场", DECK_START_X, DECK_Y_RANGE[0], DECK_END_X, DECK_Y_RANGE[1], "land"))
         regions.extend(_region(block.name, min(EXTENSION_YARDS.values()) - 5, YARD_LAYOUT_START_Y_M + block.start_m,
-                               max(EXTENSION_YARDS.values()) + 11, YARD_LAYOUT_START_Y_M + block.end_m, "yard")
+                               max(EXTENSION_YARDS.values()) + 11, YARD_LAYOUT_START_Y_M + block.end_m, "yard",
+                               "extension/"+block.name)
                        for block in YARD_BLOCKS)
         if stage.GetPrimAtPath(PUBLIC_AREA_ROOT):
             regions.append(_region("公共服务区", PUBLIC_AREA_X_RANGE[0], PUBLIC_AREA_Y_RANGE[0],
@@ -77,6 +81,7 @@ def _map_layout(stage):
         "origin": map_coordinates(0, 0),
         "bounds": _region("", -276, -26, x_max, 522, "water"),
         "aspect_ratio": 548 / (x_max + 276),
+        "size_m": {"width": 548, "height": x_max + 276},
         "regions": regions,
         # Center of the existing control center in build_port_service_areas.py.
         "control_center": map_coordinates(138 + shift, 470),
@@ -97,44 +102,69 @@ def _survey_coordinates(stage):
     return convert
 
 
+def _survey_yard_corners(yard):
+    import numpy as np
+
+    points = np.asarray(_attr(yard, "iecs:bayCornersENU"))
+    centers = _attr(yard, "iecs:bayCentersENU")
+    dx, dy = (centers[-1] - centers[0]).GetNormalized()
+    # Fit the measured footprint in yard axes, then return it in east/north.
+    x, y = points.T
+    along, across = dx*x + dy*y, -dy*x + dx*y
+    lo, hi = float(along.min()), float(along.max())
+    left, right = float(across.min()), float(across.max())
+    return [(dx*a-dy*b, dy*a+dx*b) for a, b in ((lo,left), (hi,left), (hi,right), (lo,right))]
+
+
 def _survey_layout(stage, to_geo):
-    from waigaoqiao_runtime import yard_records
+    from build_waigaoqiao_parking import PARKING_ID, PARKING_PATH
+    from build_waigaoqiao_port_basemap import basemap_metadata
     from build_waigaoqiao_stacks import bounds
+    from waigaoqiao_runtime import yard_records
 
     regions = []
-    all_points = []
     for yard in yard_records(stage):
-        points = list(_attr(yard, "iecs:bayCornersENU"))
-        all_points.extend(points)
-        x0, y0, x1, y1 = bounds(points)
-        # Orient the panel along the bay row so adjacent blocks stay readable.
-        centers = _attr(yard, "iecs:bayCentersENU")
-        direction = (centers[-1] - centers[0]).GetNormalized()
-        dx, dy = direction
-        along, across = zip(*((dx*x + dy*y, -dy*x + dx*y) for x, y in points))
-        lo, hi = min(along), max(along)
-        left, right = min(across), max(across)
-        polygon = [to_geo(dx*a-dy*b, dy*a+dx*b)
-                   for a, b in ((lo,left), (hi,left), (hi,right), (lo,right))]
-        regions.append({"name": _attr(yard, "iecs:area"), "kind": "yard", "polygon": polygon,
+        corners = _survey_yard_corners(yard)
+        x0, y0, x1, y1 = bounds(corners)
+        area = _attr(yard, "iecs:area")
+        regions.append({"name": area, "kind": "yard", "yard_id": area,
+                        "polygon": [to_geo(*p) for p in corners],
                         "sw": to_geo(x0, y0), "ne": to_geo(x1, y1)})
-    from build_waigaoqiao_ground import east_north
-
-    quay = [east_north(p) for p in ((-741, 715), (728, 715), (728, 772), (-741, 772))]
-    all_points.extend(quay)
-    x0, y0, x1, y1 = bounds(quay)
-    regions.append({"name": "岸桥码头", "kind": "land", "polygon": [to_geo(*p) for p in quay],
-                    "sw": to_geo(x0, y0), "ne": to_geo(x1, y1)})
-    x0, y0, x1, y1 = bounds(all_points)
-    margin = 50
+    parking = stage.GetPrimAtPath(PARKING_PATH)
+    if parking:
+        corners = _attr(parking, "parking:cornersENU")
+        x0, y0, x1, y1 = bounds(corners)
+        regions.append({"name": "停车场", "kind": "parking", "yard_id": PARKING_ID,
+                        "polygon": [to_geo(*p) for p in corners],
+                        "sw": to_geo(x0, y0), "ne": to_geo(x1, y1)})
+    (x0, y0, x1, y1), basemap_url = basemap_metadata()
+    width, height = x1 - x0, y1 - y0
     return {"name": "外高桥四期 · 测绘坐标", "origin": to_geo(0, 0),
-            "bounds": {"sw": to_geo(x0-margin, y0-margin), "ne": to_geo(x1+margin, y1+margin)},
-            "aspect_ratio": (x1-x0+2*margin)/(y1-y0+2*margin), "regions": regions}
+            "bounds": {"sw": to_geo(x0, y0), "ne": to_geo(x1, y1)},
+            "size_m": {"width": width, "height": height}, "aspect_ratio": width / height,
+            "basemap_url": basemap_url, "regions": regions}
+
+
+def map_yard_bounds(stage, yard_id):
+    from build_waigaoqiao_parking import PARKING_ID, PARKING_PATH
+    from waigaoqiao_runtime import is_waigaoqiao_kit, yard_records
+    from build_waigaoqiao_stacks import bounds
+
+    if is_waigaoqiao_kit(stage):
+        parking = stage.GetPrimAtPath(PARKING_PATH)
+        if yard_id == PARKING_ID and parking:
+            return bounds(_attr(parking, "parking:cornersENU")), (0, 1, 0)
+        for yard in yard_records(stage):
+            if _attr(yard, "iecs:area") == yard_id:
+                return bounds(_survey_yard_corners(yard)), (0, 1, 0)
+    else:
+        for region in _map_layout(stage)["regions"]:
+            if region.get("yard_id") == yard_id:
+                return region["scene_bounds"], (-1, 0, 0)
+    raise ValueError("所选堆场不在当前设备地图中")
 
 
 def _survey_device(stage, record, prim, transforms, to_geo):
-    from pxr import UsdGeom
-
     name = record.GetName()
     if name == "Truck_01":
         active = stage.GetPrimAtPath("/World/TruckDriverDemo/Truck")
@@ -163,14 +193,56 @@ def _survey_device(stage, record, prim, transforms, to_geo):
         if state:
             axes = {axis: state[axis+"_m"] for axis in ("gantry", "trolley", "hoist")}
             basis = "大车和小车相对初始位，吊具为场景高度"
-    return {"id": path, "kind": kind, "name": name, "position": to_geo(*anchor[:2]),
-            "axes": axes, "axis_basis": basis, "view_path": path, "visible": True}
+    elif _attr(record, "smartPort:deviceId") == "RTG_220":
+        from waigaoqiao_twin_driver import twin_status
+
+        twin = twin_status(stage)
+        sample = twin.get("sample") or {}
+        pose = sample.get("pose")
+        if sample.get("device") == "RTG_220" and isinstance(pose, dict) and not twin.get("stale", True):
+            for axis, field in (("gantry", "bigcarElecDistance"), ("trolley", "trolleyMeter"), ("hoist", "hoistMeter")):
+                value = pose.get(field)
+                if type(value) in (float, int) and math.isfinite(value):
+                    axes[axis] = value
+        basis = "PLC 米值 · 大车为电气侧位置"
+    display = record.GetDisplayName() or name
+    device = {"id": path, "kind": kind, "name": display, "position": to_geo(*anchor[:2]),
+              "axes": axes, "axis_basis": basis, "view_path": path, "visible": True}
+    if kind == 'truck':
+        from port_equipment_labels import vehicle_type
+
+        key = _attr(record, 'smartPort:deviceId', name)
+        device['vehicle_type'] = vehicle_type(key, prim)
+    if kind == "rtg":
+        if area := (_attr(prim, "smartPort:liveYard") or _attr(record, "smartPort:siteArea")):
+            device["yard"] = area
+        if _attr(record, "smartPort:operatingMode") == "static":
+            device["operating_mode"] = "static"
+            device["axis_basis"] = f"{area} 堆场 · 静态布置" if area else "静态布置"
+    return device
 
 
 def _attr(prim, name, default=None):
     attribute = prim.GetAttribute(name) if prim else None
     value = attribute.Get() if attribute else None
     return default if value is None else value
+
+
+def _parking_device(key, prim, transforms, to_geo):
+    from port_registered_parking import REGISTERED_PREFIXES
+    from port_equipment_labels import vehicle_type
+
+    if not _visible(prim, transforms.GetTime()):
+        return None
+    path = str(prim.GetPath())
+    xyz = transforms.GetLocalToWorldTransform(prim).ExtractTranslation()
+    kind = vehicle_type(key, prim)
+    name = prim.GetDisplayName() or key
+    number = _attr(prim, 'smartPort:registryNumber')
+    if number and number != name and (kind == 'aiv' or key.startswith(REGISTERED_PREFIXES)):
+        name = f'{number} · {name}'
+    return dict(id=path, kind='truck', name=name, position=to_geo(*xyz[:2]), axes={},
+                axis_basis='停车场', view_path=path, visible=True, vehicle_type=kind)
 
 
 def _truck_name(number):
@@ -274,8 +346,12 @@ def _port_rtgs(stage):
     from yard_coordinate_mapping import RTG_LATERAL_ALIGNMENT_X_M, YARD_COLUMN_CENTERS_X
     from yard_extension_layout import EXTENSION_YARDS
 
-    fleet = {rtg_path(number): number for number in (*YARD_OFFSETS, *EXTENSION_YARDS)
-             if stage.GetPrimAtPath(rtg_path(number))}
+    fleet = {}
+    for number in (*YARD_OFFSETS, *EXTENSION_YARDS):
+        path = rtg_path(number)
+        prim = stage.GetPrimAtPath(path)
+        if prim and prim.IsActive():
+            fleet[path] = number
     if not any(path != RTG_ROOT for path in fleet):
         return {}, {}
     centers = tuple(reversed(YARD_COLUMN_CENTERS_X))
@@ -343,6 +419,7 @@ def _device(stage, description, transforms, fleet, static_roots):
     if kind == "rtg" and str(anchor.GetPath()).startswith(RTG_STATIC):
         scene_x = _attr(anchor, "rtg:yardColumnCenterX", scene_x)
         scene_y = _attr(anchor, "rtg:parkingCenterY", scene_y)
+    device_id = _attr(prim, "smartPort:deviceId") if path == RTG_ROOT else None
     device = {
         "id": path, "kind": kind, "name": name, "position": map_coordinates(scene_x, scene_y),
         "axes": axes, "axis_basis": basis,
@@ -350,7 +427,24 @@ def _device(stage, description, transforms, fleet, static_roots):
     if yard_number:
         device.update(name=f"RTG_{yard_number:02d} · {yard_number} 号场" + ("（主 RTG）" if path == RTG_ROOT else ""),
                       yard=yard_number, view_path=str(anchor.GetPath()), visible=visible)
+    if device_id:
+        device.update(name=device_id, view_path=str(anchor.GetPath()), visible=visible)
     return device
+
+
+def rtg_device(stage, rtg_id, time):
+    from waigaoqiao_runtime import device_records, is_waigaoqiao_kit
+
+    if is_waigaoqiao_kit(stage):
+        path = next((str(prim.GetPath()) for record, prim in device_records(stage)
+                     if rtg_id in (record.GetName(), _attr(record, "smartPort:deviceId"))
+                     and _visible(prim, time)), None)
+    else:
+        from rtg_transfer_motion import rtg_path
+
+        primary_id = _attr(stage.GetPrimAtPath(RTG_ROOT), "smartPort:deviceId")
+        path = RTG_ROOT if rtg_id == primary_id else rtg_path(int(rtg_id.split("_")[1]))
+    return device_for_hit(stage, path, time) if path else None
 
 
 def device_for_hit(stage, path, time):
@@ -358,12 +452,26 @@ def device_for_hit(stage, path, time):
     from waigaoqiao_runtime import device_records, is_waigaoqiao_kit
 
     if is_waigaoqiao_kit(stage):
+        from port_equipment_labels import FLEET_LABELS
+
+        if path.startswith(FLEET_LABELS + "/"):
+            mount = stage.GetPrimAtPath("/".join(path.split("/", 4)[:4]))
+            geometry = mount.GetRelationship("smartPort:geometry") if mount else None
+            if geometry and (targets := geometry.GetTargets()):
+                path = str(targets[0])
         for record, prim in device_records(stage):
             root = str(prim.GetPath())
             if path == root or path.startswith(root + "/") or (
                 record.GetName() == "Truck_01" and (path == TRUCK_REPLACEMENTS[0] or path.startswith(TRUCK_REPLACEMENTS[0] + "/"))
             ):
                 return _survey_device(stage, record, prim, UsdGeom.XformCache(time), _survey_coordinates(stage))
+        if path.startswith('/World/SoutheastParking/'):
+            from port_equipment_labels import equipment
+
+            for key, _, prim, record in equipment(stage):
+                root = str(prim.GetPath())
+                if record is None and (path == root or path.startswith(root + '/')):
+                    return _parking_device(key, prim, UsdGeom.XformCache(time), _survey_coordinates(stage))
         return None
 
     if path.startswith(TRUCK_MARKERS):
@@ -390,17 +498,26 @@ def device_for_hit(stage, path, time):
     return _device(stage, description, UsdGeom.XformCache(time), fleet, static_roots)
 
 
-def device_map_scan(stage, time):
+def device_map_scan(stage, time, *, layout=None):
     """Return the layout and a scan that reads at most one device per step."""
     from pxr import UsdGeom
-    from waigaoqiao_runtime import device_records, is_waigaoqiao_kit
+    from waigaoqiao_runtime import is_waigaoqiao_kit
 
     transforms = UsdGeom.XformCache(time)
     if is_waigaoqiao_kit(stage):
+        from port_equipment_labels import equipment
+
         to_geo = _survey_coordinates(stage)
-        return _survey_layout(stage, to_geo), (
-            _survey_device(stage, record, prim, transforms, to_geo) for record, prim in device_records(stage)
+        return (layout if layout is not None else _survey_layout(stage, to_geo)), (
+            _survey_device(stage, record, prim, transforms, to_geo) if record else
+            _parking_device(key, prim, transforms, to_geo) for key, _, prim, record in equipment(stage)
         )
+    return (layout if layout is not None else _map_layout(stage)), (
+        device for _, device in demo_device_scan(stage, transforms)
+    )
+
+
+def demo_device_scan(stage, transforms):
     fleet, static_roots = _port_rtgs(stage)
     paths = list(fleet) or [RTG_ROOT]
     paths.extend((TASK_TRUCK, "/World/STSUnloadTask/Truck", *TRUCK_REPLACEMENTS))
@@ -411,12 +528,9 @@ def device_map_scan(stage, time):
         root = stage.GetPrimAtPath(parent)
         if root:
             paths.extend(str(child.GetPath()) for child in root.GetChildren())
-    def devices():
-        for path in dict.fromkeys(paths):
-            description = _device_root(path)
-            yield _device(stage, description, transforms, fleet, static_roots) if description else None
-
-    return _map_layout(stage), devices()
+    for path in dict.fromkeys(paths):
+        if description := _device_root(path):
+            yield description, _device(stage, description, transforms, fleet, static_roots)
 
 
 def device_map_state(stage, time):

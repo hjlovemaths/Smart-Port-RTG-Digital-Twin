@@ -1,4 +1,5 @@
 """Browser text must preserve Unicode and never expose the in-memory key."""
+import asyncio
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -29,7 +30,7 @@ def test_iecs_map_refresh_publishes_complete_snapshots_and_expires_unused_maps(m
     monkeypatch.setattr(web_bridge, 'time', clock)
     layout = {'name': 'Port'}
     first, second = {'id': '/World/First'}, {'id': '/World/Second'}
-    monkeypatch.setattr(device_locations, 'device_map_scan', lambda *_: (layout, iter([first, second])))
+    monkeypatch.setattr(device_locations, 'device_map_scan', lambda *_, **__: (layout, iter([first, second])))
     monkeypatch.setattr(device_locations, 'device_for_hit', lambda stage, path, time: {'id': path})
 
     bridge._refresh_iecs_map(stage)
@@ -49,6 +50,42 @@ def test_iecs_map_refresh_publishes_complete_snapshots_and_expires_unused_maps(m
     assert bridge._iecs_map_snapshots[first['id']][1] == {'device': first}
     bridge._refresh_iecs_map(object())
     assert not bridge._iecs_map_snapshots
+
+
+def test_map_first_open_uses_incremental_scan_without_a_queued_command(monkeypatch):
+    from smartport.agent_panel import device_locations, web_bridge
+
+    bridge = AgentWebBridge()
+    stage = object()
+    bridge.navigation._context = lambda: (stage, SimpleNamespace(time=0))
+    clock = SimpleNamespace(now=1.0, perf_counter=iter(i * .002 for i in range(50)).__next__)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(web_bridge, 'time', clock)
+    surveyed_layout = {'name': 'Port', 'basemap_url': '/static/smartport-port-basemap.json'}
+    devices = [{'id': '/World/First'}, {'id': '/World/Second'}]
+    reused_layouts = []
+
+    def scan(*_, layout=None):
+        reused_layouts.append(layout)
+        return (layout if layout is not None else surveyed_layout), iter(devices)
+
+    monkeypatch.setattr(device_locations, 'device_map_scan', scan)
+
+    async def open_map():
+        bridge._refresh_iecs_map(stage)
+        pending = asyncio.create_task(bridge._wait_for_device_map(None))
+        await asyncio.sleep(0)
+        for _ in devices:
+            bridge._refresh_iecs_map(stage)
+            assert bridge.commands.empty()
+            assert None not in bridge._iecs_map_snapshots
+        bridge._refresh_iecs_map(stage)
+        assert await asyncio.wait_for(pending, timeout=1) == {'map': surveyed_layout, 'devices': devices}
+        clock.now += .8
+        bridge._refresh_iecs_map(stage)
+        assert reused_layouts == [None, surveyed_layout]
+
+    asyncio.run(open_map())
 
 
 class Model:

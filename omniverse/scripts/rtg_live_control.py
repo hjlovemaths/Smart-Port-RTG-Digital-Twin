@@ -429,6 +429,12 @@ class RTGController:
         self._hoist_translate = stage.GetPrimAtPath(HOIST_PATH).GetAttribute(
             "xformOp:translate"
         )
+        cad_travel = self._gantry_prim.GetParent().GetAttribute(
+            "source:spreaderExtensionTravelM"
+        ).Get()
+        self._spreader_travel_m = cad_travel or SPREADER_TELESCOPE_TRAVEL_M
+        self._spreader_rest_size_ft = 20 if cad_travel else 40
+        self._spreader_front_sign = -1.0 if cad_travel else 1.0
         self._spreader_front_translate = self._spreader_translate_attr(
             SPREADER_FRONT_TELESCOPE_PATH
         )
@@ -585,9 +591,9 @@ class RTGController:
         if value is None:
             return 0.0
         return _clamp(
-            float(value[1]),
+            self._spreader_front_sign * float(value[1]),
             0.0,
-            SPREADER_TELESCOPE_TRAVEL_M,
+            self._spreader_travel_m,
         )
 
     def current_spreader_size_ft(self) -> float | None:
@@ -596,8 +602,8 @@ class RTGController:
         if not self._spreader_front_translate or not self._spreader_rear_translate:
             return None
         self._spreader_offset_m = self._read_spreader_offset()
-        contraction = self._spreader_offset_m / SPREADER_TELESCOPE_TRAVEL_M
-        return 40.0 - 20.0 * contraction
+        progress = self._spreader_offset_m / self._spreader_travel_m
+        return self._spreader_rest_size_ft - self._spreader_front_sign * 20.0 * progress
 
     def _set_gantry_controller_y(self, controller_y: float) -> None:
         """Write one already-calibrated controller Y to both gantry controls."""
@@ -759,7 +765,7 @@ class RTGController:
         # A reversible transfer may have changed/restored the composed session
         # endpoint since this controller instance last issued a command.
         self._spreader_offset_m = self._read_spreader_offset()
-        target = SPREADER_TELESCOPE_TRAVEL_M if size_ft == 20 else 0.0
+        target = 0.0 if size_ft == self._spreader_rest_size_ft else self._spreader_travel_m
         if smooth:
             offset = _move_toward(
                 self._spreader_offset_m,
@@ -770,8 +776,9 @@ class RTGController:
             offset = target
 
         with Usd.EditContext(self.stage, self._session):
-            self._spreader_front_translate.Set(Gf.Vec3d(0.0, offset, 0.0))
-            self._spreader_rear_translate.Set(Gf.Vec3d(0.0, -offset, 0.0))
+            front = self._spreader_front_sign * offset
+            self._spreader_front_translate.Set(Gf.Vec3d(0.0, front, 0.0))
+            self._spreader_rear_translate.Set(Gf.Vec3d(0.0, -front, 0.0))
         self._spreader_offset_m = offset
 
         # Report the composed live control value rather than merely the value

@@ -7,6 +7,7 @@ visual control, not a load-bearing physics/PLC model.
 """
 from __future__ import annotations
 
+import builtins
 import math
 import importlib.util
 import traceback
@@ -319,6 +320,15 @@ def shared_sts_controller(stage, crane='STS_04'):
     return controller
 
 
+def panel_cad_controller(stage, crane):
+    panel = getattr(builtins, '_smart_port_sts_panel', None)
+    if panel and panel.stage == stage:
+        controller = panel.controllers.get(crane)
+        if controller and not controller.closed and hasattr(controller, 'cargo_pose'):
+            return controller
+    return None
+
+
 class STSPanel:
     """Kit panel; imports remain lazy so the math/controller is testable with pxr."""
     def __init__(self, stage):
@@ -328,27 +338,29 @@ class STSPanel:
         self.stage = stage
         self.controllers = {}
         self.unload_task = None
-        self.cranes = [p.GetName() for p in stage.GetPrimAtPath(ROOT).GetChildren()]
+        self._read_cranes()
         self.selected = 'STS_04' if 'STS_04' in self.cranes else self.cranes[0]
         self.window = ui.Window('STS Crane Control', width=510, height=570)
         self.fields = {}
         with self.window.frame:
             with ui.VStack(spacing=8):
-                ui.Label('STS four-axis control (scene metres / degrees)', height=24)
+                self.heading = ui.Label('STS crane control', height=24)
                 with ui.HStack(height=26):
                     ui.Label('Crane', width=75)
                     self.choice = ui.ComboBox(self.cranes.index(self.selected), *self.cranes)
                     self.choice.model.add_item_changed_fn(self._select)
                     ui.Button('Focus', clicked_fn=self.focus, width=65)
-                for axis, label in (('gantry', 'Gantry offset (m)'), ('trolley', 'Seaward reach (m)'),
+                for axis, label in (('gantry', 'Gantry offset (m)'), ('trolley', 'Trolley coordinate (m)'),
                                     ('hoist', 'Hoist coordinate (m)'), ('boom', 'Boom up (deg)')):
-                    with ui.HStack(height=28):
+                    with ui.HStack(height=28) as row:
+                        if axis == 'boom':
+                            self.boom_row = row
                         ui.Label(label, width=160)
                         field = ui.FloatField()
                         self.fields[axis] = field.model
                         field.model.set_value(INITIAL[axis])
                         ui.Button('Go', width=55, clicked_fn=lambda a=axis: self.go(a))
-                with ui.HStack(height=28):
+                with ui.HStack(height=28) as self.luffing_row:
                     ui.Button('Park for luffing', clicked_fn=self.park)
                     ui.Button('Raise 80 deg', clicked_fn=lambda: self.send(boom=80))
                     ui.Button('Lower 0 deg', clicked_fn=lambda: self.send(boom=0))
@@ -358,17 +370,17 @@ class STSPanel:
                     ui.Button('40 ft', clicked_fn=lambda: self.set_spreader(40), width=65)
                 with ui.HStack(height=28):
                     ui.Button('STOP ALL', clicked_fn=self.stop_all)
-                    ui.Button('Resume selected', clicked_fn=lambda: self.controller.resume())
+                    ui.Button('Resume selected', clicked_fn=self.resume_selected)
                 self.status = ui.Label('', height=64, word_wrap=True)
                 self.readout = ui.Label('', height=32, word_wrap=True)
                 with ui.HStack(height=28):
-                    ui.Button('STS_01 -> Truck -> 2C004', clicked_fn=self.start_unload)
-                    ui.Button('STS_03 Double20 Round Trip', clicked_fn=self.start_double20_roundtrip)
+                    self.unload_button = ui.Button('STS_01 -> Truck -> 2C004', clicked_fn=self.start_unload)
+                    self.double20_button = ui.Button('STS_03 Double20 Round Trip', clicked_fn=self.start_double20_roundtrip)
                     ui.Button('Pause / Resume task', clicked_fn=self.pause_unload)
                     ui.Button('Reset task', clicked_fn=self.reset_unload)
                 self.task_status = ui.Label('Single-box task: ship box -> truck -> RTG -> 2C003+005', height=44, word_wrap=True)
                 ui.Button('Focus task vehicle / crane', clicked_fn=self.focus_task, height=26)
-                ui.Label('Raise only after Park finishes.\nLower fully before moving trolley seaward.\nClose panel: stop all axes and restore the home pose.', height=65, word_wrap=True)
+                self.help = ui.Label('', height=65, word_wrap=True)
         self.window.set_visibility_changed_fn(self._visibility)
         self._sub = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(self._update)
         self._stage_sub = omni.usd.get_context().get_stage_event_stream().create_subscription_to_pop(self._stage_event)
@@ -377,9 +389,46 @@ class STSPanel:
     @property
     def controller(self):
         self._sync_stage_context()
-        if self.selected not in self.controllers:
-            self.controllers[self.selected] = shared_sts_controller(self.stage, self.selected)
-        return self.controllers[self.selected]
+        crane = self.selected
+        controller = self.controllers.get(crane)
+        cad = self._cad_prims.get(crane)
+        if cad:
+            self._guard_cad(cad, controller)
+        if controller is None or controller.closed:
+            controller = self._cad.Controller(self.stage, crane) if cad else shared_sts_controller(self.stage, crane)
+            self.controllers[crane] = controller
+        return controller
+
+    def _read_cranes(self):
+        self._cad_prims = {}
+        if self.stage.GetPrimAtPath('/World/ImportedCranes'):
+            from smartport.agent_panel import imported_sts
+
+            self._cad = imported_sts
+            self._cad_prims = {name: prim for name in imported_sts.CRANES
+                               if (prim := imported_sts.cad_crane(self.stage, name))}
+        legacy_root = self.stage.GetPrimAtPath(ROOT)
+        legacy = [prim.GetName() for prim in (legacy_root.GetChildren() if legacy_root else ())
+                  if UsdGeom.Imageable(prim).ComputeVisibility() != UsdGeom.Tokens.invisible]
+        self.cranes = sorted(self._cad_prims.keys() | set(legacy))
+        if not self.cranes:
+            raise ValueError('The stage has no visible STS cranes.')
+
+    def _guard_cad(self, prim, controller):
+        name = prim.GetName()
+        for runtime in getattr(builtins, '_smart_port_agent_scene_runtimes', ()):
+            if runtime.stage == self.stage:
+                runtime._guard_manual('sts', name, allow_sts_panel=True)
+        motion = prim.GetAttribute('xformOp:transform:sts08Motion')
+        if motion and any(controller is None or spec.layer != controller.layer
+                          for spec in motion.GetPropertyStack()):
+            raise ValueError(f'{name} is already controlled by another runtime.')
+
+    def release_cad(self, crane):
+        controller = self.controllers.get(crane)
+        if controller and crane in self._cad_prims:
+            controller.close()
+            self.controllers.pop(crane)
 
     def _sync_stage_context(self):
         """Rebind the panel after Kit replaces the current USD stage."""
@@ -406,7 +455,7 @@ class STSPanel:
                 pass
         self.controllers.clear()
         self.stage = current
-        self.cranes = [p.GetName() for p in current.GetPrimAtPath(ROOT).GetChildren()]
+        self._read_cranes()
         if self.selected not in self.cranes:
             self.selected = self.cranes[0]
 
@@ -418,12 +467,24 @@ class STSPanel:
         self._refresh()
 
     def _refresh(self):
-        c = self.controller
+        prim = self._cad_prims.get(self.selected)
+        c = self.controllers.get(self.selected) if prim else self.controller
+        state = c.targets if c else self._cad.positions(prim)
+        limits = c.limits if c else self._cad.limits(prim)
+        self.boom_row.visible = self.luffing_row.visible = not prim
+        self.unload_button.enabled = 'STS_01' in self.cranes and 'STS_01' not in self._cad_prims
+        self.double20_button.enabled = 'STS_03' in self.cranes and 'STS_03' not in self._cad_prims
+        self.heading.text = 'CAD STS three-axis control (metres)' if prim else 'STS four-axis control (metres / degrees)'
+        self.help.text = ('Standstill is required before changing spreader size.\n'
+                          'Close panel to release its crane controls.' if prim else
+                          'Raise only after Park finishes.\nLower fully before moving trolley seaward.\n'
+                          'Close panel to restore the home pose.')
         for axis, field in self.fields.items():
-            field.set_value(c.targets[axis])
-        self.status.text = (f'{self.selected}: gantry {c.limits["gantry"]}; trolley -10..17; '
-                            f'hoist {c.limits["hoist"][0]:.2f}..{c.limits["hoist"][1]:.2f}; '
-                            f'boom 0..80; spreader {c.spreader_size_ft} ft')
+            if axis in state:
+                field.set_value(state[axis])
+        self.status.text = self.selected + '\n' + ' | '.join(
+            f'{axis}: {lower:.2f}..{upper:.2f}' for axis, (lower, upper) in limits.items()
+        )
 
     def send(self, **values):
         try:
@@ -438,13 +499,20 @@ class STSPanel:
         self.send(**{axis: self.fields[axis].as_float})
 
     def park(self):
-        self.send(trolley=-8.0, hoist=self.controller.park_hoist)
+        if self.selected not in self._cad_prims:
+            self.send(trolley=-8.0, hoist=self.controller.park_hoist)
 
     def set_spreader(self, size_ft):
         try:
             if self.unload_task and self.controller == self.unload_task.c:
                 raise ValueError('Reset the unload task before changing spreader size.')
-            self.controller.set_spreader_size(size_ft)
+            c = self.controller
+            if self.selected in self._cad_prims:
+                if c.state != c.targets:
+                    raise ValueError('Wait until the crane stops before changing spreader size.')
+                c.set_spreader_size(size_ft, smooth=True)
+            else:
+                c.set_spreader_size(size_ft)
             self._refresh()
         except (ValueError, RuntimeError) as exc:
             self.status.text = str(exc)
@@ -452,11 +520,24 @@ class STSPanel:
     def stop_all(self):
         for c in self.controllers.values():
             c.stop()
-        self.status.text = 'Emergency stop: all active STS axes stopped.'
+        self.status.text = 'All panel-controlled STS axes stopped.'
+
+    def resume_selected(self):
+        try:
+            c = self.controller
+            if self.selected in self._cad_prims:
+                c.command(**c.targets)
+            else:
+                c.resume()
+            self._refresh()
+        except (ValueError, RuntimeError) as exc:
+            self.status.text = str(exc)
 
     def start_unload(self):
         try:
             self._sync_stage_context()
+            if 'STS_01' not in self.cranes or 'STS_01' in self._cad_prims:
+                raise ValueError('The legacy unload task requires the legacy STS_01 model.')
             if self.unload_task:
                 raise ValueError('Reset the existing task before starting again.')
             self.task_status.text = 'Loading STS_01 unload task...'
@@ -475,6 +556,8 @@ class STSPanel:
     def start_double20_roundtrip(self):
         try:
             self._sync_stage_context()
+            if 'STS_03' not in self.cranes or 'STS_03' in self._cad_prims:
+                raise ValueError('The legacy Double20 task requires the legacy STS_03 model.')
             if self.unload_task:
                 raise ValueError('请先 Reset 当前任务')
             self.task_status.text = 'Loading double20 round-trip task...'
@@ -505,7 +588,9 @@ class STSPanel:
     def focus(self):
         import omni.usd
         from omni.kit.viewport.utility import get_active_viewport, frame_viewport_selection
-        omni.usd.get_context().get_selection().set_selected_prim_paths([self.controller.path], False)
+        prim = self._cad_prims.get(self.selected)
+        path = str(prim.GetPath()) if prim else self.controller.path
+        omni.usd.get_context().get_selection().set_selected_prim_paths([path], False)
         frame_viewport_selection(get_active_viewport())
 
     def focus_task(self):
@@ -514,7 +599,8 @@ class STSPanel:
         task = self.unload_task
         path = '/World/STSUnloadTask/TruckInbound' if task and hasattr(task, 'inbound_truck') else '/World/STSUnloadTask/Truck'
         if not task:
-            path = '/World/STSControls/STS_01'
+            self.focus()
+            return
         elif task.delivering and 'Truck 1 to' not in task.phase and 'Truck 2 approaching' not in task.phase:
             path = '/World/PortAndRTG/RTG_PRIMARY_DYNAMIC'
         omni.usd.get_context().get_selection().set_selected_prim_paths([path], False)
@@ -544,10 +630,15 @@ class STSPanel:
             except Exception as exc:
                 self.unload_task.paused = True
                 self.task_status.text = 'Task paused: ' + str(exc)
-        s = self.controller.state
+        c = self.controllers.get(self.selected)
+        prim = self._cad_prims.get(self.selected)
+        s = c.state if c else self._cad.positions(prim)
+        boom = f' | Boom {s["boom"]:.1f} deg' if "boom" in s else ''
+        size = f' | S {c.spreader_size_ft} ft' if c else ''
+        if c and getattr(c, 'spreader_moving', False):
+            size += ' (moving)'
         self.readout.text = (f'Actual: G {s["gantry"]:.2f} m | T {s["trolley"]:.2f} m | '
-                             f'H {s["hoist"]:.2f} m | Boom {s["boom"]:.1f} deg | '
-                             f'S {self.controller.spreader_size_ft} ft')
+                             f'H {s["hoist"]:.2f} m{boom}{size}')
 
     def _stage_event(self, event):
         import omni.usd
@@ -579,7 +670,7 @@ def show_sts_controls():
     stage = omni.usd.get_context().get_stage()
     if stage is None:
         raise RuntimeError('Open smart_port.usda first')
-    if not stage.GetPrimAtPath(ROOT):
+    if not (stage.GetPrimAtPath(ROOT) or stage.GetPrimAtPath('/World/ImportedCranes')):
         # Allows activating in a stage that was opened before the layer was added.
         layer_path = Path(__file__).resolve().parents[1] / 'scenes/sts_controls.usda'
         if not layer_path.is_file():

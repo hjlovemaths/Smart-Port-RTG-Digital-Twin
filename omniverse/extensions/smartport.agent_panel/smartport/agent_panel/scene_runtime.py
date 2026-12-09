@@ -24,7 +24,7 @@ CAMERA_PATH = "/World/SmartPortAgent/ViewportCamera"
 # In trolley space, below the upper rope anchors/platform (Z=8.81).
 UNDER_TROLLEY_EYE = (2.55, -5.0, 8.0)
 UNDER_TROLLEY_FOV_DEG = 110.0
-CORE_TOOLS = {"get_agent_capabilities", "get_equipment_status", "get_current_tasks", "get_iecs_order_review", "list_viewpoints",
+CORE_TOOLS = {"get_agent_capabilities", "query_equipment_directory", "get_equipment_status", "get_current_tasks", "get_iecs_order_review", "list_viewpoints",
               "set_viewport_view", "switch_viewport_camera", "set_sts_axis_positions", "stop_equipment",
               "get_operation_status", "cancel_operation", "control_transfer_camera"}
 
@@ -100,6 +100,11 @@ WORK_MODE_LABELS = {0: "未知", 1: "自动模式", 2: "辅助模式", 3: "远�
 def rtg_work_mode(stage):
     """Report the received device mode, never infer it from local controls."""
     from datetime import datetime
+    layer = stage.GetRootLayer() if hasattr(stage, "GetRootLayer") else None
+    if layer and layer.customLayerData.get("smartPort", {}).get("liveRtg") == "RTG_220":
+        from waigaoqiao_twin_driver import rtg220_work_mode
+
+        return rtg220_work_mode(stage)
     status = stage.GetPrimAtPath("/World/LiveTwinState") if stage else None
     raw = read_attr(status, "rtg:workMode")
     try:
@@ -173,10 +178,11 @@ def current_tasks(stage):
     if iecs:
         snapshot = iecs.engine.snapshot()
         iecs_status = {key: value for key, value in snapshot.items() if key in {
-            "name", "simulation_time", "paused", "speed", "orders", "vehicles", "alarms", "reservations", "equipment", "mode"}}
+            "name", "simulation_time", "paused", "speed", "orders", "vehicles", "alarms", "reservations", "equipment", "mode", "dispatch"}}
         iecs_status.update(running=True, error=iecs.last_error, mixed_pending=list(iecs.mixed_pending))
         cached = getattr(iecs,"cached",{})
-        for key in ("port_available", "full_port_available", "port_equipment", "port_vessels"):
+        for key in ("port_available", "full_port_available", "port_equipment", "port_vessels",
+                    "survey_batches", "survey_batch_scenario", "survey_batch_active"):
             if key in cached:iecs_status[key]=cached[key]
         if iecs.external:
             iecs_status.update(mode="external",external=iecs.external.snapshot())
@@ -211,6 +217,7 @@ class SceneRuntime:
         self.sequence = 0
         self.follow = None
         self.follow_viewport = None
+        self._rtg220_follow_bounds = None
         self._follow_iecs_order = None
         self._iecs_truck_bound = None
         self.camera_viewport = None
@@ -265,7 +272,7 @@ class SceneRuntime:
         self.jobs[identifier] = asyncio.ensure_future(run())
         return dict(self.operations[identifier])
 
-    def _guard_manual(self, equipment, crane_id=None, *, allow_truck_driver=False, allow_rtg_driver=False, allow_sts_driver=False, allow_iecs=False, allow_ship_scan=False):
+    def _guard_manual(self, equipment, crane_id=None, *, allow_truck_driver=False, allow_rtg_driver=False, allow_sts_driver=False, allow_iecs=False, allow_ship_scan=False, allow_sts_panel=False, survey_owner=None):
         scanner = sys.modules.get(__package__ + ".cad_ship_scan")
         if equipment == "sts" and not allow_ship_scan and scanner and scanner.active_controller(self.stage, crane_id):
             raise ValueError("激光 110 正在扫贝，请等待完成或先停止扫描。")
@@ -277,7 +284,11 @@ class SceneRuntime:
         sts_driver=getattr(builtins,'_smartport_sts_driver',None)
         if sts_driver and not sts_driver.closed and equipment=='sts' and (not crane_id or crane_id=='STS_01') and not allow_sts_driver:
             raise ValueError('STS司机正在操作STS_01，请先退出驾驶模式')
-        sts_hoist=self.stage.GetPrimAtPath('/World/STSControls/STS_01/Gantry/Trolley/Hoist') if hasattr(self.stage,'GetPrimAtPath') else None
+        sts_hoist = None
+        if equipment == "sts" and crane_id in (None, "STS_01") and hasattr(self.stage, "GetPrimAtPath"):
+            cad = imported_sts.cad_crane(self.stage, "STS_01")
+            path = cad.GetPath().AppendPath("HongKongSpreader/spreader") if cad else "/World/STSControls/STS_01/Gantry/Trolley/Hoist"
+            sts_hoist = self.stage.GetPrimAtPath(path)
         if equipment=='sts' and (not crane_id or crane_id=='STS_01') and not allow_sts_driver and read_attr(sts_hoist,'smartport:stsDriverHeldCargo',''):
             raise ValueError('STS_01仍有闭锁箱子，请由STS司机落稳开锁后再启动其他作业')
         held=read_attr(self.stage.GetPrimAtPath(HOIST),'smartport:rtgDriverHeldCargo','') if hasattr(self.stage,'GetPrimAtPath') else ''
@@ -302,13 +313,29 @@ class SceneRuntime:
         if not allow_iecs and iecs:
             if getattr(iecs, "external", None):
                 raise ValueError("真实 IECS 已接管设备，请在 IECS 工作台关闭接入后再调试。")
-            if any(order["status"] != "completed" for order in iecs.engine.orders.values()):
+            batch = getattr(iecs, "batch", None)
+            batch_crane = getattr(batch, "crane", "STS_01")
+            batch_cranes = getattr(batch, "cranes", (batch_crane,))
+            if batch and (equipment != "sts" or crane_id is None or crane_id in batch_cranes):
+                raise ValueError("外高桥 IECS 联动已占用当前设备，请先复位演示。")
+            if not batch and any(order["status"] != "completed" for order in iecs.engine.orders.values()):
                 raise ValueError("IECS 调度还有未完成任务，请等待任务完成或复位后再操作设备。")
         panel = current_sts_panel(self.stage)
         task = panel.unload_task if panel else None
         if task and not task.finished and (equipment == "rtg" or task.c.path.endswith("/" + str(crane_id))):
             raise ValueError("An STS task owns this equipment. Finish or explicitly reset it before manual movement.")
+        if panel and equipment == "sts" and not allow_sts_panel:
+            cad_controllers = (controller for name, controller in panel.controllers.items()
+                               if crane_id in (None, name) and isinstance(controller, imported_sts.Controller))
+            if any(not allow_iecs or c.state != c.targets or c.guides_moving or c.spreader_moving
+                   for c in cad_controllers):
+                raise ValueError("岸桥由 Kit 岸桥控制面板操作，请先停稳并关闭该面板。")
         if equipment == "rtg":
+            from waigaoqiao_rtg_control import active_control
+
+            survey = active_control(self.stage)
+            if survey and survey.owner != (survey_owner or getattr(self, 'survey_control_owner', None)):
+                raise ValueError('RTG06 已由 ZMQ 或 Twin 调试接管，请先断开该链路')
             if getattr(builtins, "_SMART_PORT_RTG_PLC_CONTROL_ACTIVE", False) and not getattr(self, "plc_driver_owner", False):
                 raise ValueError("ZMQ PLC control owns the RTG. Disable sim_physics if enabled, then send ctr_sw_set=0 before another controller takes over.")
             if any(item["running"] for item in auxiliary_rtg_motion(self.stage).values()):
@@ -324,28 +351,43 @@ class SceneRuntime:
     def rtg_move(self, arguments, bay=False, *, simulation=False):
         from waigaoqiao_runtime import is_waigaoqiao_kit
 
-        if is_waigaoqiao_kit(self.stage):
+        surveyed = is_waigaoqiao_kit(self.stage)
+        if surveyed and (not simulation or bay):
             raise ValueError("外高桥场景的 RTG06 使用独立驾驶页，请在 RTG06 驾驶页操作。")
-        self._guard_manual("rtg")
-        import rtg_live_control as live
-        from yard_coordinate_mapping import bay_id_position_m
-        controller = live.RTGController(self.stage, simulation=True) if simulation else live.RTGController(self.stage)
-        start = dict(zip(("gantry_m", "trolley_m", "hoist_m"), controller.get_positions()))
+        self._guard_manual("rtg", survey_owner='sim' if surveyed else None)
+        if surveyed:
+            from waigaoqiao_rtg_control import SurveyControl
+
+            controller = getattr(self, 'survey_manual', None) or SurveyControl(self.stage, 'sim')
+            limits = controller.limits
+        else:
+            import rtg_live_control as live
+
+            controller = live.RTGController(self.stage, simulation=True) if simulation else live.RTGController(self.stage)
+            limits = live.GANTRY_SOFT_LIMITS, live.TROLLEY_SOFT_LIMITS, live.HOIST_SOFT_LIMITS
+        axes_names = ('gantry_m', 'trolley_m', 'hoist_m')
+        start = dict(zip(axes_names, controller.get_positions()))
         end = dict(start)
         for key in end:
             if key in arguments:
                 end[key] = arguments[key]
         if bay:
+            from yard_coordinate_mapping import bay_id_position_m
+
             bay_id_position_m(arguments["bay_id"], arguments.get("anchor", "center"))
             end["gantry_m"] = live.gantry_usd_to_actual(live.gantry_bay_id_to_usd(arguments["bay_id"], arguments.get("anchor", "center")))
-        for key, limits in (("gantry_m", live.GANTRY_SOFT_LIMITS), ("trolley_m", live.TROLLEY_SOFT_LIMITS), ("hoist_m", live.HOIST_SOFT_LIMITS)):
-            if (key in arguments or bay and key == "gantry_m") and not limits[0] <= end[key] <= limits[1]:
-                raise ValueError(f"{key} must be between {limits[0]:.3f} and {limits[1]:.3f}")
+        for key, (low, high) in zip(axes_names, limits):
+            if (key in arguments or bay and key == "gantry_m") and not low <= end[key] <= high:
+                raise ValueError(f"{key} must be between {low:.3f} and {high:.3f}")
+        if surveyed:
+            controller.claim()
+            self.survey_manual = controller
         self._cancel_motion()
         identifier = self.operation("rtg_motion", start=start, target=end, duration_s=arguments.get("duration_s", 3.0), progress=0.0)
         axes = {"gantry_m"} if bay else set(arguments) & end.keys()
         self.motion = {"id": identifier, "controller": controller, "start": start, "end": end,
-                       "axes": axes, "simulation": simulation, "elapsed": 0.0, "duration": arguments.get("duration_s", 3.0)}
+                       "axes": axes, "simulation": simulation, "surveyed": surveyed,
+                       "elapsed": 0.0, "duration": arguments.get("duration_s", 3.0)}
         return {**self.operations[identifier], "requested_bay": arguments.get("bay_id"),
                 "message": "Motion started. Poll get_operation_status to confirm arrival. USD visualization only."}
 
@@ -353,6 +395,12 @@ class SceneRuntime:
         if self.motion:
             self.operations[self.motion["id"]]["status"] = "cancelled"
             self.motion = None
+
+    def close_survey_manual(self):
+        if getattr(self, 'survey_manual', None):
+            self._cancel_motion()
+            self.survey_manual.close()
+            self.survey_manual = None
 
     def tick(self, stage, dt=None):
         now = time.monotonic()
@@ -386,7 +434,8 @@ class SceneRuntime:
         if self.motion:
             motion = self.motion
             try:
-                self._guard_manual("rtg")
+                surveyed = motion.get('surveyed', False)
+                self._guard_manual("rtg", survey_owner='sim' if surveyed else None)
                 motion["elapsed"] += dt
                 fraction = min(1.0, motion["elapsed"] / motion["duration"])
                 alpha = fraction * fraction * (3.0 - 2.0 * fraction)
@@ -396,12 +445,15 @@ class SceneRuntime:
                     setter = {"gantry_m": "set_gantry", "trolley_m": "set_trolley", "hoist_m": "set_hoist"}[axis]
                     # SIM targets already passed the soft-limit check. Recover
                     # smoothly when a previous controller left an axis outside it.
-                    if not motion["simulation"]:
+                    if surveyed or not motion["simulation"]:
                         setter += "_safe"
                     getattr(motion["controller"], setter)(value)
                 operation = self.operations[motion["id"]]
                 operation["progress"] = fraction
                 if fraction >= 1:
+                    if surveyed and any(abs(actual - target) > 1e-5 for actual, target in
+                                        zip(motion['controller'].get_positions(), motion['end'].values())):
+                        raise ValueError('RTG06 的交接面联锁阻止到达所选位置')
                     operation.update(status="completed", positions_m=dict(zip(("gantry_m", "trolley_m", "hoist_m"), motion["controller"].get_positions())))
                     self.motion = None
                     self.notify({"kind": "tool_result", "name": "rtg_motion_complete", "result": dict(operation)})
@@ -416,6 +468,7 @@ class SceneRuntime:
             update_sts_motion(self, "sts08")
         panel = current_sts_panel(stage)
         scanner = sys.modules.get(__package__ + ".cad_ship_scan")
+        driver = getattr(builtins, "_smartport_sts_driver", None)
         for key, controller in tuple(self.owned_sts.items()):
             if controller.closed:
                 self.owned_sts.pop(key)
@@ -423,7 +476,9 @@ class SceneRuntime:
                 continue
             elif scanner and scanner.active_controller(stage, key) is controller:
                 continue
-            elif key == imported_sts.CRANE_ID and (controller.state != controller.targets or controller.guides_moving):
+            elif driver and not driver.closed and driver.controller is controller:
+                continue
+            elif isinstance(controller, imported_sts.Controller) and (controller.state != controller.targets or controller.guides_moving or controller.spreader_moving):
                 try:
                     self._guard_manual("sts", key)
                 except ValueError:
@@ -451,12 +506,20 @@ class SceneRuntime:
         result = {}
         want_rtg = args.get("equipment", "all") in {"all", "rtg"}
         if want_rtg and kit_site:
-            from rtg06_driver_runtime import survey_rtg06_status
+            from waigaoqiao_rtg220_live import DEVICE, RIG, uses_rtg220
 
-            site_status = survey_rtg06_status(self.stage)
-            result["rtg"] = dict(site_status, device_id="RTG_06",
-                                 positions_m={axis+"_m": site_status[axis+"_m"] for axis in ("gantry", "trolley", "hoist")},
-                                 limits={axis+"_m": limits for axis, limits in site_status["limits_m"].items()})
+            if not simulation and uses_rtg220(self.stage):
+                axes = read_attr(self.stage.GetPrimAtPath(RIG), "smartPort:liveAxesM")
+                positions = dict(zip(("gantry_m", "trolley_m", "hoist_m"), axes)) if axes is not None else {}
+                result["rtg"] = {"device_id": DEVICE, "available": bool(positions),
+                                 "positions_m": positions, "work_mode": rtg_work_mode(self.stage)}
+            else:
+                from rtg06_driver_runtime import survey_rtg06_status
+
+                site_status = survey_rtg06_status(self.stage)
+                result["rtg"] = dict(site_status, device_id="RTG_06",
+                                     positions_m={axis+"_m": site_status[axis+"_m"] for axis in ("gantry", "trolley", "hoist")},
+                                     limits={axis+"_m": limits for axis, limits in site_status["limits_m"].items()})
         elif want_rtg:
             try:
                 from pxr import UsdPhysics
@@ -491,7 +554,7 @@ class SceneRuntime:
             result["sts"] = []
             for prim in root.GetChildren() if root else []:
                 name = prim.GetName()
-                if args.get("crane_id") and name != args["crane_id"]:
+                if imported_sts.cad_crane(self.stage, name) or args.get("crane_id") not in (None, name):
                     continue
                 controller = controllers.get(name)
                 offset = read_attr(prim, "sts:upperOffset", (0, 0, 0))
@@ -508,10 +571,9 @@ class SceneRuntime:
                                       "park_hoist": controller.park_hoist if controller else 7.7 + float(offset[2]),
                                       "units": "local scene control metres; boom degrees"})
             imported_root = self.stage.GetPrimAtPath(imported_sts.CRANE_ROOT)
-            imported_cranes = (imported_root.GetChildren() if kit_site and imported_root else
-                               [self.stage.GetPrimAtPath(imported_sts.CRANE_PATH)])
+            imported_cranes = imported_root.GetChildren() if imported_root else ()
             for imported in imported_cranes:
-                if not imported or args.get("crane_id") not in (None, imported.GetName()):
+                if args.get("crane_id") not in (None, imported.GetName()) or not imported_sts.cad_crane(self.stage, imported.GetName()):
                     continue
                 crane_id = imported.GetName()
                 controller = self.owned_sts.get(crane_id)
@@ -524,36 +586,44 @@ class SceneRuntime:
                     "hoist_lowest_m": imported_sts.limits(imported)["hoist"][0],
                     "hoist_highest_m": imported_sts.limits(imported)["hoist"][1],
                     "stopped": bool(controller and controller.stopped),
-                    "guide_flaps": self.sts_guide_state() if crane_id == imported_sts.CRANE_ID else {},
+                    "guide_flaps": self.sts_guide_state(crane_id),
                     "units": "metres; gantry and trolley relative to CAD home; hoist is spreader bottom height, upward positive",
                 })
         return result
 
-    def sts_guide_state(self):
-        crane = imported_sts.CRANE_ID
+    def sts_guide_state(self, crane=imported_sts.CRANE_ID):
         iecs = iecs_runtime(self.stage)
-        managed = iecs.port_sts.get(crane) if iecs else None
-        controller = managed or self.owned_sts.get(crane)
+        batch = getattr(iecs, "batch", None)
+        managed = getattr(iecs, "port_sts", {}).get(crane)
+        if batch:
+            actor = batch.actors.get(crane)
+            if actor:
+                managed = actor.controller
+        panel = current_sts_panel(self.stage)
+        panel_controller = panel.controllers.get(crane) if panel else None
+        controller = managed or self.owned_sts.get(crane) or panel_controller
         return {
-            "angle_deg": controller.guide_angle if controller else 0.0,
-            "target_deg": controller.guide_target if controller else 0.0,
-            "moving": bool(controller and controller.guides_moving),
+            "angle_deg": getattr(controller, "guide_angle", 0.0),
+            "target_deg": getattr(controller, "guide_target", 0.0),
+            "moving": bool(getattr(controller, "guides_moving", False)),
+            "size_moving": bool(getattr(controller, "spreader_moving", False)),
+            "size_ready": getattr(controller, "spreader_ready", True),
+            "size_ft": getattr(controller, "spreader_size_ft", 20),
             "iecs_owned": managed is not None,
         }
 
-    def set_sts_spreader_lock(self, locked):
-        crane = imported_sts.CRANE_ID
+    def _set_cad_spreader(self, crane, operation):
         self._guard_manual("sts", crane)
-        if self.sts_guide_state()["iecs_owned"]:
+        if self.sts_guide_state(crane)["iecs_owned"]:
             raise ValueError("请先复位 IECS 作业，释放这台岸桥的仿真姿态。")
         controller = self.owned_sts.get(crane)
         created = controller is None
         if created:
-            controller = imported_sts.Controller(self.stage)
+            controller = imported_sts.Controller(self.stage, crane)
         try:
             if controller.state != controller.targets:
-                raise ValueError(f"请等待 {crane} 停稳后再操作四角导板。")
-            controller.set_spreader_lock(locked)
+                raise ValueError(f"请等待 {crane} 停稳后再操作吊具。")
+            operation(controller)
         except Exception:
             if created:
                 controller.close()
@@ -561,20 +631,27 @@ class SceneRuntime:
         if created:
             self.owned_sts[crane] = controller
 
+    def set_sts_spreader_lock(self, locked, crane=imported_sts.CRANE_ID):
+        self._set_cad_spreader(crane, lambda controller: controller.set_spreader_lock(locked))
+
+    def set_sts_spreader_size(self, size_ft, crane=imported_sts.CRANE_ID):
+        if type(size_ft) is not int or size_ft not in (20, 40):
+            raise ValueError("吊具尺型只能为 20 或 40 尺。")
+        self._set_cad_spreader(crane, lambda controller: controller.set_spreader_size(size_ft, smooth=True))
+
     def move_sts(self, args):
         crane = args["crane_id"]
         self._guard_manual("sts", crane)
         values = {key: args[source] for source, key in (("gantry_m", "gantry"), ("trolley_m", "trolley"), ("hoist_m", "hoist"), ("boom_deg", "boom")) if source in args}
-        if crane == imported_sts.CRANE_ID:
-            iecs = iecs_runtime(self.stage)
-            if iecs and crane in iecs.port_sts:
+        if crane == imported_sts.CRANE_ID or imported_sts.cad_crane(self.stage, crane):
+            if self.sts_guide_state(crane)["iecs_owned"]:
                 raise ValueError("请先复位 IECS 作业，释放这台岸桥的仿真姿态。")
             if args.get("park_for_luffing") or "boom" in values:
-                raise ValueError("STS_08 不支持俯仰。")
+                raise ValueError(f"{crane} 不支持俯仰。")
             controller = self.owned_sts.get(crane)
             created = controller is None
             if controller is None:
-                controller = imported_sts.Controller(self.stage)
+                controller = imported_sts.Controller(self.stage, crane)
             try:
                 direction = args.get("hoist_direction")
                 if direction:
@@ -626,6 +703,18 @@ class SceneRuntime:
         return {"crane_id": crane, "status": "moving", "positions": dict(controller.state), "targets": dict(controller.targets),
                 "message": "Command accepted; existing speed limits and boom interlocks apply. Poll get_equipment_status for arrival."}
 
+    def resume_sts(self, crane):
+        self._guard_manual("sts", crane, allow_sts_driver=True)
+        controller = self.owned_sts.get(crane) or sts_controllers(self.stage).get(crane)
+        if controller is None or controller.closed or not controller.stopped:
+            return
+        driver = getattr(builtins, "_smartport_sts_driver", None)
+        if driver and not driver.closed and driver.controller is controller:
+            driver.hold()
+        else:
+            controller.hold()
+        controller.resume()
+
     def stop_equipment(self, args):
         target = args["equipment"]
         scanner = sys.modules.get(__package__ + ".cad_ship_scan")
@@ -633,12 +722,13 @@ class SceneRuntime:
             active = scanner.active_controller(self.stage, args.get("crane_id"))
             if active:
                 active.hold()
-        if target in {"sts", "all"} and args.get("crane_id") in (None, imported_sts.CRANE_ID):
-            controller = self.owned_sts.get(imported_sts.CRANE_ID)
-            if controller:
-                controller.hold()
-            if target == "sts" and args.get("crane_id"):
-                return {"status": "stopped", "equipment": target, "crane_id": imported_sts.CRANE_ID, "usd_only": True}
+        selected = args.get("crane_id")
+        if target in {"sts", "all"}:
+            for crane, controller in self.owned_sts.items():
+                if isinstance(controller, imported_sts.Controller) and selected in (None, crane):
+                    controller.hold()
+            if target == "sts" and selected and imported_sts.cad_crane(self.stage, selected):
+                return {"status": "stopped", "equipment": target, "crane_id": selected, "usd_only": True}
         transfer_module=existing_module('ship_to_yard_transfer')
         transfer=transfer_module.active_task(self.stage) if transfer_module else None
         if transfer and (target in ('all','rtg') or not args.get('crane_id') or transfer.plan['crane_id']==args['crane_id']):transfer.pause()
@@ -773,7 +863,8 @@ class SceneRuntime:
             path = truck.GetPath()
         if target == "sts":
             crane = args["crane_id"]
-            path = (imported_sts.CRANE_ROOT if crane in imported_sts.CRANES else "/World/STSControls") + "/" + crane
+            cad = imported_sts.cad_crane(self.stage, crane)
+            path = cad.GetPath().pathString if cad else "/World/STSControls/" + crane
         if is_waigaoqiao_kit(self.stage):
             if target == "port":
                 return Gf.Vec3d(10, 20, 0), 560
@@ -810,7 +901,20 @@ class SceneRuntime:
         prim = self.stage.GetPrimAtPath(path) if path else None
         if not prim:
             raise ValueError(f"View target is not present in the stage: {path}")
-        bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"], useExtentsHint=True).ComputeWorldBound(prim).ComputeAlignedBox()
+        # The operating rig's trolley and spreader stay within the gantry
+        # envelope. Follow the root pose without traversing the CAD every tick.
+        operating = prim.GetChild("Operating") if target == "rtg" and args.get("rtg_id") == "RTG_220" and args.get("follow") else None
+        if operating:
+            key = prim.GetPath(), operating.GetPrimStack()[0].layer.identifier
+            if self._rtg220_follow_bounds is None or self._rtg220_follow_bounds[0] != key:
+                cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"], useExtentsHint=True)
+                self._rtg220_follow_bounds = (key, cache.ComputeUntransformedBound(prim))
+            local = self._rtg220_follow_bounds[1]
+            pose = UsdGeom.XformCache().GetLocalToWorldTransform(prim)
+            bounds = Gf.BBox3d(local.GetRange(), local.GetMatrix() * pose).ComputeAlignedBox()
+        else:
+            cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"], useExtentsHint=True)
+            bounds = cache.ComputeWorldBound(prim).ComputeAlignedBox()
         if bounds.IsEmpty():
             point = UsdGeom.XformCache().GetLocalToWorldTransform(prim).ExtractTranslation()
             return point, 5.0
@@ -939,7 +1043,7 @@ class SceneRuntime:
             if args["target"] == "iecs_order":
                 center, radius, order_path, order_focus = self._iecs_order_bounds(args)
             elif "_focus_point" in args:
-                center, radius = Gf.Vec3d(*args["_focus_point"]), 15.0
+                center, radius = Gf.Vec3d(*args["_focus_point"]), args.get("_focus_radius", 15.0)
             else:
                 center, radius = self._target_bounds(args, truck)
             angles = {"angled": (135.0, 28.0), "front": (90.0, 8.0), "back": (-90.0, 8.0),
@@ -949,7 +1053,7 @@ class SceneRuntime:
             elevation = math.radians(args.get("elevation_deg", elevation))
             distance = args.get("distance_m", radius * 3.8)
             eye = center + Gf.Vec3d(math.cos(azimuth) * math.cos(elevation), math.sin(azimuth) * math.cos(elevation), math.sin(elevation)) * distance
-            up = Gf.Vec3d(0, 1, 0) if abs(math.cos(elevation)) < 0.01 else Gf.Vec3d(0, 0, 1)
+            up = Gf.Vec3d(*args.get("_top_up", (0, 1, 0))) if abs(math.cos(elevation)) < 0.01 else Gf.Vec3d(0, 0, 1)
         aperture = 36.0 if downward or truck_mounted else 20.955
         default_fov = UNDER_TROLLEY_FOV_DEG if downward else 80.0 if truck_mounted else math.degrees(2 * math.atan(aperture / 48.0))
         fov = args.get("field_of_view_deg", default_fov)
@@ -991,7 +1095,8 @@ class SceneRuntime:
                 from waigaoqiao_runtime import device_records, is_waigaoqiao_kit
 
                 crane = args["crane_id"]
-                target_path = (imported_sts.CRANE_ROOT if crane in imported_sts.CRANES else "/World/STSControls") + "/" + crane
+                cad = imported_sts.cad_crane(self.stage, crane)
+                target_path = cad.GetPath().pathString if cad else "/World/STSControls/" + crane
                 if is_waigaoqiao_kit(self.stage):
                     target_path = next((str(p.GetPath()) for record, p in device_records(self.stage)
                                         if record.GetName() == crane), target_path)
@@ -1005,6 +1110,7 @@ class SceneRuntime:
                 ("smartport:navigationCenter", Sdf.ValueTypeNames.Vector3d, center),
                 ("omni:kit:centerOfInterest", Sdf.ValueTypeNames.Vector3d, center),
                 ("smartport:navigationRadius", Sdf.ValueTypeNames.Double, navigation_radius),
+                ("smartport:navigationMapOverview", Sdf.ValueTypeNames.Bool, bool(args.get("_map_overview"))),
             ):
                 attr = prim.GetAttribute(name) or prim.CreateAttribute(name, type_name, custom=True)
                 if attr.Get() != value:
@@ -1022,17 +1128,31 @@ class SceneRuntime:
                 result["truck_number"] = args["truck_number"]
         if order_focus is not None:
             result.update(order_focus)
+        if "rtg_id" in args:
+            result.update(rtg_id=args["rtg_id"], device_path=args["device_path"])
         return result
 
     def set_view(self, args, viewport=None):
         viewport = viewport or self._viewport()
         order = None
+        rtg_id = args.get("rtg_id")
+        if not rtg_id and args["target"] == "rtg" and not args.get("device_path") and args.get("view") != "under_trolley":
+            rtg_id = self.stage.GetRootLayer().customLayerData.get("smartPort", {}).get("liveRtg")
+        if rtg_id:
+            from pxr import Usd
+            from .device_locations import rtg_device
+
+            device = rtg_device(self.stage, rtg_id, getattr(viewport, "time", Usd.TimeCode.Default()))
+            if not device or not device.get("visible", True):
+                raise ValueError(f"当前场景找不到可见的设备 {rtg_id}")
+            args = dict(args, rtg_id=rtg_id, device_path=device.get("view_path", device["id"]))
         if args["target"] == "iecs_order":
             _, order = self._iecs_order(args)
             self._iecs_truck_bound = None
             args = dict(args)
             args.pop("order_index", None)
             args.update(order_id=order["id"], follow=args.get("follow", True) and order["status"] != "completed")
+        self._rtg220_follow_bounds = None
         result = self._apply_view(args, viewport)
         self.pause_transfer_camera('manual')
         self.active_view = {**args, "view": result["view"], "field_of_view_deg": result["field_of_view_deg"]}
@@ -1041,16 +1161,30 @@ class SceneRuntime:
         self._follow_iecs_order = order if self.follow else None
         return result
 
+    def set_map_yard_view(self, yard_id, viewport):
+        from .device_locations import map_yard_bounds
+
+        (x0, y0, x1, y1), north = map_yard_bounds(self.stage, yard_id)
+        dx, dy = x1-x0, y1-y0
+        width, height = (dx, dy) if north[1] else (dy, dx)
+        fov = 55.
+        # Fit both axes even on a narrow viewport, with clearance for stacked boxes.
+        distance = 18. + 1.1 * max(width, height*self._viewport_aspect(viewport)) / (2*math.tan(math.radians(fov/2)))
+        return self.set_view({"target": "yard", "yard_id": yard_id, "view": "top", "_top_up": north,
+                              "_focus_point": ((x0+x1)/2, (y0+y1)/2, 0), "_focus_radius": math.hypot(dx, dy)/2,
+                              "field_of_view_deg": fov, "distance_m": distance, "_map_overview": True}, viewport)
+
     def set_device_view(self, device, viewport):
         kind, path = device["kind"], device["id"]
         if kind == "sts":
-            return self.set_view({"target": "sts", "crane_id": path.rsplit("/", 1)[-1]}, viewport)
+            return self.set_view({"target": "sts", "crane_id": path.rsplit("/", 1)[-1], "_map_overview": True}, viewport)
         if kind == "rtg" and path == RTG_ROOT and self.stage.GetPrimAtPath(GANTRY):
             path = GANTRY
         args = {
             "target": kind, "device_path": device.get("view_path", path),
             "view": "chase" if kind == "truck" and not path.startswith("/World/WaterfrontCadTrucks/") else "angled",
             "follow": kind == "truck",
+            "_map_overview": True,
         }
         if device.get("visible") is False:
             args["distance_m"] = 50
@@ -1088,6 +1222,10 @@ class SceneRuntime:
             raise ValueError('司机正在操作设备，请先退出驾驶模式再重载库存')
         self.bind(stage)
         args = agent_api.validate_tool_arguments(name, arguments)
+        if name == "query_equipment_directory":
+            from .equipment_directory import query
+
+            return query(stage, args)
         if name == "get_agent_capabilities":
             return {"interface_count": len(agent_api.TOOLS), "interfaces": [
                 {"name": item["function"]["name"], "description": item["function"]["description"], "parameters": item["function"]["parameters"]}
@@ -1147,6 +1285,7 @@ class SceneRuntime:
         if self.transfer_task and not self.transfer_task.closed:self.transfer_task.close()
         self.transfer_task=None
         self._cancel_motion()
+        self.close_survey_manual()
         if self.sim_sts_motion_id or self.sim_sts08_motion_id:
             from .sim_workbench import stop_sts_motion
 
@@ -1167,6 +1306,7 @@ class SceneRuntime:
         self.owned_sts.clear()
         self.follow = None
         self.follow_viewport = None
+        self._rtg220_follow_bounds = None
         self._follow_iecs_order = None
         self._iecs_truck_bound = None
         if self.camera_layer is not None and self.stage is not None:

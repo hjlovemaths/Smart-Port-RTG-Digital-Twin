@@ -127,7 +127,11 @@ class PlcSceneDriver:
         self.last_tick = time.monotonic()
         self.next_state = 0.0
         self.last_error = None
+        self.telemetry_epoch = None
+        self.telemetry_at = None
+        self.telemetry_timeout = .6
         self.interaction = None
+        self.survey = False
 
     def _arm(self, active):
         # Cargo physics continues holding/settling after control-off or loss of
@@ -139,6 +143,9 @@ class PlcSceneDriver:
         for runtime in tuple(getattr(builtins, "_smart_port_agent_scene_runtimes", ())):
             if runtime is not self.guard_runtime and runtime.stage == self.stage and runtime.motion:
                 raise RuntimeError("Agent RTG motion owns the axes; stop it before PLC control")
+        if self.survey:
+            self.controller.claim()
+            self.engine.limits = self.controller.limits
 
     def _bind(self, stage):
         if self.stage == stage and self.controller is not None:
@@ -149,15 +156,29 @@ class PlcSceneDriver:
             self.link.connected = False
             self.link.reset_event.set()
         self.disarm("stage_changed")
+        self.telemetry_epoch = self.telemetry_at = None
         if self.interaction is not None:
             self.interaction.close()
             self.interaction = None
         self._arm(False)
         self.engine = self.controller = None
         self.stage = stage
+        self.survey = False
         if self.guard_runtime is not None:
             self.guard_runtime.bind(stage)
         if stage is None:
+            return
+        from waigaoqiao_iecs_runtime import survey_layout
+
+        if survey_layout(stage):
+            from waigaoqiao_rtg06_motion import rig_present
+            from waigaoqiao_rtg_control import SurveyControl
+
+            if rig_present(stage):
+                self.survey = True
+                self.controller = self.interaction = SurveyControl(stage, 'plc')
+                if self.config is not None:
+                    self._make_engine()
             return
         import rtg_live_control as live
         if not all(stage.GetPrimAtPath(path) for path in (live.GANTRY_PATH, live.TROLLEY_PATH, live.HOIST_PATH)):
@@ -172,8 +193,9 @@ class PlcSceneDriver:
         import rtg_live_control as live
         estopped = bool(self.engine and self.engine.estopped)
         self.disarm("scene_reconnected")
-        self.engine = PlcEngine(self.controller, (live.GANTRY_SOFT_LIMITS, live.TROLLEY_SOFT_LIMITS,
-                                                live.HOIST_SOFT_LIMITS), self.config,
+        limits = self.controller.limits if self.survey else (live.GANTRY_SOFT_LIMITS, live.TROLLEY_SOFT_LIMITS,
+                                                              live.HOIST_SOFT_LIMITS)
+        self.engine = PlcEngine(self.controller, limits, self.config,
                                 guard=self._guard, on_arm=self._arm, interaction=self.interaction)
         if estopped:
             # Reconnecting the transport must not clear a latched digital stop.
@@ -186,6 +208,7 @@ class PlcSceneDriver:
             raise RuntimeError("Restart Kit to load the updated ZMQ PLC ownership checks before starting this adapter")
         self.guard_runtime = SceneRuntime(ROOT)
         self.guard_runtime.plc_driver_owner = True
+        self.guard_runtime.survey_control_owner = 'plc'
         self.link.thread.start()
         self.subscription = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(
             self._on_update, name="SmartPortRtgPlcSceneDriver")
@@ -215,13 +238,14 @@ class PlcSceneDriver:
                 continue
             if packet.get("type") == "welcome":
                 self.config = PlcConfig(**packet["motion"])
+                self.telemetry_timeout = packet.get("scene_stale_s", .6)
                 self.epoch = epoch
                 if self.controller is not None:
                     self._make_engine()
             elif packet.get("type") == "command":
                 try:
                     if self.engine is None:
-                        raise ValueError("Open smart_port.usda before sending RTG commands")
+                        raise ValueError("当前 USD 场景没有可供 ZMQ 调试的 RTG")
                     if time.time_ns() // 1_000_000 > packet["expires_ms"]:
                         raise ValueError("expired command was discarded")
                     result = self.engine.apply(packet["message"])
@@ -232,14 +256,36 @@ class PlcSceneDriver:
                     message = packet.get("message", {})
                     result = {"accepted": False, "exp_desc": str(exc), "cmd": message.get("cmd"),
                               "command_time": message.get("time")}
+                if result["accepted"] and result.get("cmd", "").strip() in {"ctr_sw_set", "tool_size"}:
+                    # Initial control and size changes can recompose the CAD
+                    # rig. Publish the new state before acknowledging them.
+                    self._publish_state(time.monotonic())
                 self.link.emit({"type": "result", "id": packet.get("id"), "result": result})
         now = time.monotonic()
         if now >= self.next_state:
-            self.next_state = now + .05
-            if self.engine is not None and self.epoch == self.link.epoch:
-                self.link.emit({"type": "state", "snapshot": self.engine.snapshot()})
-            else:
-                self.link.emit({"type": "unavailable"})
+            self._publish_state(now)
+
+    def _publish_state(self, now):
+        self.next_state = now + .05
+        if self.engine is not None and self.link.connected and self.epoch == self.link.epoch:
+            self.link.emit({"type": "state", "snapshot": self.snapshot()})
+            self.telemetry_epoch, self.telemetry_at = self.epoch, time.monotonic()
+        else:
+            self.telemetry_epoch = self.telemetry_at = None
+            self.link.emit({"type": "unavailable"})
+
+    def snapshot(self):
+        packet = self.engine.snapshot()
+        if self.survey:
+            from waigaoqiao_rtg_control import POSE_FRAME
+
+            device = packet['digital_twin']
+            device.update(device_id='RTG_06', pose_frame=POSE_FRAME, contact_model='survey_kinematic',
+                          spreader_size_ft=self.controller.current_spreader_size_ft(),
+                          gantry_distance_reference='metres from the surveyed 1C46 RTG06 origin')
+            device['unsupported_fields'].remove('tool_action')
+            packet['content'].update(current_field_num='1C', current_bay_num=46)
+        return packet
 
     def _on_update(self, event):
         import omni.usd
@@ -248,6 +294,7 @@ class PlcSceneDriver:
         try:
             self.update(omni.usd.get_context().get_stage(), dt)
         except Exception as exc:
+            self.telemetry_epoch = self.telemetry_at = None
             self.disarm("driver_error")
             if self.last_error != str(exc):
                 print(f"[RTG PLC] {exc}")
@@ -282,12 +329,22 @@ def stop_rtg_plc_driver():
 
 def get_rtg_plc_status():
     driver = getattr(builtins, DRIVER_KEY, None)
+    connected = bool(driver and driver.link.connected)
+    received = connected and driver.telemetry_epoch == driver.link.epoch and driver.telemetry_at is not None
+    age = time.monotonic() - driver.telemetry_at if received else None
     return {"running": driver is not None and driver.subscription is not None,
-            "connected": bool(driver and driver.link.connected),
-            "scene_ready": bool(driver and driver.engine is not None and driver.link.connected),
+            "connected": connected,
+            "scene_ready": bool(driver and driver.engine is not None and age is not None and age <= driver.telemetry_timeout),
+            "telemetry_age_s": round(age, 3) if age is not None else None,
+            "last_command": driver.engine.last_command if driver and driver.engine else None,
+            "lease_active": bool(driver and driver.survey and driver.controller and driver.controller.motion),
             "scene_port": driver.link.port if driver else None,
             "armed": bool(driver and driver.engine and driver.engine.armed),
-            "physics_enabled": bool(driver and driver.interaction and driver.interaction.enabled),
+            "physics_enabled": bool(driver and not driver.survey and driver.interaction and driver.interaction.enabled),
+            "contact_enabled": bool(driver and driver.survey and driver.interaction and driver.interaction.enabled),
+            "contact_model": 'survey_kinematic' if driver and driver.survey else None,
+            "spreader_size_ft": driver.controller.current_spreader_size_ft() if driver and driver.controller else None,
+            "pose": list(driver.controller.get_positions()) if driver and driver.controller else None,
             "carried_container": driver.interaction.carried if driver and driver.interaction else None,
             "error": driver.last_error or driver.link.error if driver else None}
 

@@ -27,9 +27,9 @@ def cargo_bound(stage,prim,cache):
     return cache.ComputeWorldBound(prim).ComputeAlignedRange()
 
 class STSCargo:
-    def __init__(self,stage,controller,contact_points):
+    def __init__(self,stage,controller,contact_points,*,hoist_path=None):
         self.stage=stage;self.controller=controller;self.contact_points=contact_points
-        self.hoist=stage.GetPrimAtPath(controller.path+'/Gantry/Trolley/Hoist')
+        self.hoist=stage.GetPrimAtPath(hoist_path or controller.path+'/Gantry/Trolley/Hoist')
         self.held=attr(self.hoist,HELD,'') or None;self.relative={};self.last_matrix=None
         self.site = bool(stage.GetPrimAtPath(CARGO_ROOT))
         self.slot_root = CARGO_ROOT if self.site else SHIP_SLOTS
@@ -39,10 +39,26 @@ class STSCargo:
         self.records={};self.decks={};self.truck_shapes=[];self.static_shapes=[];self.landing_shapes=[];self.last_refresh=-1e9;self.ship_world=None;self.local_bounds={}
         self.ship_bays=None;self.ship_records={};self.truck_geometry={};self.truck_contacts={}
         self.truck_pads = {}
+        self.scan_center = None
+        self.site_stock = None
+        self.stock_shapes = []
+        self.spreader_profile = None
         self.dirty=True;self.subscription=Tf.Notice.Register(Usd.Notice.ObjectsChanged,self.changed,stage)
         try:
             if self.held:self.capture(self.held)
+            elif not self.site:
+                self._fit_compact_spreader(self.controller.spreader_size_ft)
         except BaseException:self.close();raise
+
+    def _fit_compact_spreader(self, size):
+        fit = getattr(self.controller, 'configure_cargo_geometry', None)
+        if fit:
+            from yard_inventory_loader import (
+                CONTAINER_LENGTH_20FT_Y_M, CONTAINER_LENGTH_40FT_Y_M, CONTAINER_WIDTH_X_M,
+            )
+
+            lengths = {20: CONTAINER_LENGTH_20FT_Y_M, 40: CONTAINER_LENGTH_40FT_Y_M}
+            fit(lengths[size], CONTAINER_WIDTH_X_M)
 
     def changed(self,notice,sender):
         for path in (*notice.GetResyncedPaths(),*notice.GetChangedInfoOnlyPaths()):
@@ -65,6 +81,9 @@ class STSCargo:
             quay = QUAY_PATH if self.site else QUAY_DECKS
             if name.startswith(quay) or quay.startswith(name+'/') or name.startswith(self.ship_path+'/Bridge'):
                 self.dirty=True
+            if self.site and (name == self.ship_path or name.startswith(self.ship_path + '/Model')):
+                self.site_stock = None
+                self.dirty = True
             for root in (TRUCK,PARK):
                 if name==root and path.IsPropertyPath() and path.name.startswith(('xformOp:','visibility')):
                     continue
@@ -113,13 +132,13 @@ class STSCargo:
             if all(lo[i]-margin<=centre[i]<=hi[i]+margin for i in (0,1)):
                 yield from slots
 
-    def _bound(self, prim, cache):
+    def _bound(self, prim, cache, *, transforms=None):
         if not self.site:
             return cargo_bound(self.stage, prim, cache)
         # Whole-prim USD bounds can already enclose a rotated world-axis box.
         # Transform each authored leaf extent directly into berth coordinates.
         result = Gf.Range3d()
-        transforms = UsdGeom.XformCache()
+        transforms = transforms or UsdGeom.XformCache()
         for part in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()):
             if part.IsA(UsdGeom.Cube):
                 half = UsdGeom.Cube(part).GetSizeAttr().Get() / 2
@@ -152,9 +171,20 @@ class STSCargo:
                 surface = (str(cover.GetPath())+':deck', (tuple(bound.GetMin()), tuple(bound.GetMax())))
                 self.static_shapes.append(surface)
                 self.landing_shapes.append(surface)
-        # A conservative envelope for the displayed compact cargo down the
-        # centerline. Only the full-scale practice boxes may be moved.
-        self.static_shapes.append(('ship:display_cargo', ((-10., 13., 9.525), (10., 237., 14.350))))
+    def _site_stock_bounds(self, ship, cache):
+        """Measure the visible ship inventory separately from the practice boxes."""
+        model = ship.GetChild('Model')
+        transforms = UsdGeom.XformCache()
+        stock = []
+        for bay in model.GetChildren() if model else ():
+            for box in bay.GetChildren():
+                if (attr(box, 'ship:sizeFt') not in (20, 40) or
+                        UsdGeom.Imageable(box).ComputeVisibility() == UsdGeom.Tokens.invisible):
+                    continue
+                measured = self._bound(box, cache, transforms=transforms)
+                if not measured.IsEmpty():
+                    stock.append((str(box.GetPath()), (tuple(measured.GetMin()), tuple(measured.GetMax()))))
+        return stock
 
     def _site_truck_pads(self, truck, transforms):
         """Measure the four authored container seats in the moving trailer frame."""
@@ -190,7 +220,8 @@ class STSCargo:
         centre=sum(self.contact_points(),Gf.Vec3d(0))/4
         ship=self.stage.GetPrimAtPath(self.ship_path);ship_world=world(ship) if ship else None
         cache=UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render']);xforms=UsdGeom.XformCache()
-        if force or self.dirty or now-self.last_refresh>.3 or ship_world!=self.ship_world:
+        moved = self.scan_center is not None and math.hypot(*(centre-self.scan_center)[:2]) > .75
+        if force or self.dirty or moved or now-self.last_refresh>.3 or ship_world!=self.ship_world:
             self.ship_records={}
             for prim,size in self._near_ship_slots(centre,xforms):
                 matrix=xforms.GetLocalToWorldTransform(prim)
@@ -223,7 +254,16 @@ class STSCargo:
                         if not prim.IsA(UsdGeom.Cube) or not prim.GetName().startswith(('Deckhouse','Accommodation','Overhang')):continue
                         b=self._bound(prim,cache)
                         if not b.IsEmpty():self.static_shapes.append(('ship:bridge',(tuple(b.GetMin()),tuple(b.GetMax()))))
+            if self.site:
+                if self.site_stock is None or ship_world != self.ship_world:
+                    self.site_stock = self._site_stock_bounds(ship, cache) if ship else []
+                local = self.inverse_frame.Transform(centre)
+                self.stock_shapes = [
+                    (path, bounds) for path, bounds in self.site_stock
+                    if all(bounds[0][i] - 10. <= local[i] <= bounds[1][i] + 10. for i in (0, 1))
+                ]
             self.last_refresh=now
+            self.scan_center=centre
             self.ship_world=ship_world;self.dirty=False
         self.records=dict(self.ship_records)
         # The RTG handoff registry also contains boxes currently on the truck.
@@ -269,6 +309,7 @@ class STSCargo:
         centre=sum(points,Gf.Vec3d(0))/4
         if locked:
             candidates=[]
+            visible_boxes = [(r['path'], r['bounds']) for r in self.records.values()] + self.stock_shapes
             for record in self.records.values():
                 lo,hi=record['bounds']
                 if record['size_ft']!=self.controller.spreader_size_ft:continue
@@ -280,8 +321,10 @@ class STSCargo:
                                           (lo[1]+hi[1])/2 + y*LOCK_PITCH[record['size_ft']]/2,hi[2])
                                  for x in (-1,1) for y in (-1,1)]
                     if any(min((point-h).GetLength() for h in apertures) > .035 for point in points):continue
-                if any(other['path']!=record['path'] and other['bounds'][0][2]>=hi[2]-.002 and
-                       all(min(other['bounds'][1][i],hi[i])-max(other['bounds'][0][i],lo[i])>.02 for i in (0,1)) for other in self.records.values()):continue
+                if any(path != record['path'] and low[2] >= hi[2] - .002 and
+                       all(min(high[i], hi[i]) - max(low[i], lo[i]) > .02 for i in (0, 1))
+                       for path, (low, high) in visible_boxes):
+                    continue
                 candidates.append((error,record))
             if not candidates:raise ValueError('闭锁失败：请将匹配尺型的吊具四角对准同一只无遮挡箱子的箱顶')
             record=min(candidates,key=lambda x:x[0])[1];path=record['path']
@@ -291,6 +334,8 @@ class STSCargo:
             owner=attr(self.stage.GetPrimAtPath(path),TRUCK_OWNER)
             self.check_truck(owner)
             self.capture(path)
+            if visualize_lock := getattr(self.controller, 'set_spreader_lock', None):
+                visualize_lock(True)
             with Usd.EditContext(self.stage,self.stage.GetSessionLayer()):
                 registry = self.stage.GetPrimAtPath(LIVE_ROOT) or self.stage.DefinePrim(LIVE_ROOT,'Xform')
                 rel=registry.CreateRelationship(BODIES)
@@ -304,14 +349,15 @@ class STSCargo:
             points = self._bottom_contacts(prim, cache)
             size = attr(prim,'ship:sizeFt') or attr(prim,'live:containerSizeFt')
             supports=[]
+            below = [(r['path'],r['bounds']) for r in self.records.values() if r['path']!=self.held]
+            below += self.stock_shapes + self.landing_shapes
             for point in points:
                 hit=None
                 for path,deck in self.decks.items():
                     if self._truck_supports(path, deck, point, size):
                         hit=path;break
-                below = [(r['path'],r['bounds']) for r in self.records.values() if r['path']!=self.held]
                 point = self.inverse_frame.Transform(point)
-                for path,bounds in below + self.landing_shapes if hit is None else ():
+                for path,bounds in below if hit is None else ():
                     low,high=bounds
                     if low[0]-.015<=point[0]<=high[0]+.015 and low[1]-.015<=point[1]<=high[1]+.015 and -.002<=point[2]-high[2]<=.045:hit=path;break
                 if hit is None:raise ValueError('开锁失败：箱子四个底部承重点须落在集卡、箱子或作业平台上')
@@ -320,7 +366,10 @@ class STSCargo:
                     attr(self.stage.GetPrimAtPath(path),TRUCK_OWNER) if path.startswith('/') and ':' not in path else None
                     for path in supports}
             owner=next(iter(owners)) if len(owners)==1 and None not in owners and '' not in owners else None
-            self.check_truck(owner);bind_truck(self.stage,self.held,owner)
+            self.check_truck(owner)
+            if visualize_lock := getattr(self.controller, 'set_spreader_lock', None):
+                visualize_lock(False)
+            bind_truck(self.stage,self.held,owner)
             with Usd.EditContext(self.stage,self.stage.GetSessionLayer()):self.hoist.GetAttribute(HELD).Set('')
             self.held=None;self.relative={};self.last_matrix=None
 
@@ -348,26 +397,95 @@ class STSCargo:
         return [matrix.Transform(Gf.Vec3d(x,y,lo[2])) for x in (lo[0]+.158/sx,hi[0]-.158/sx)
                 for y in (lo[1]+.17/sy,hi[1]-.17/sy)]
 
+    def _spreader_envelopes(self, points):
+        spreader = getattr(self.controller, 'spreader', None)
+        if not self.site or spreader is None:
+            lo, hi = box_bounds(points)
+            return {'body': (lo, (hi[0], hi[1], hi[2] + .12))}
+        centre = sum(points, Gf.Vec3d(0)) / 4
+        key = (self.controller.spreader_size_ft, spreader.travel, self.controller.guide_angle)
+        if self.spreader_profile is None or self.spreader_profile[0] != key:
+            # Separate the rigid frame above the seating plane from the
+            # corner guides and lock heads that protrude below it.
+            main = Gf.Range3d()
+            lower = {}
+            transforms = UsdGeom.XformCache()
+            for prim in Usd.PrimRange(self.hoist, Usd.TraverseInstanceProxies()):
+                if (not prim.IsA(UsdGeom.Boundable) or
+                        UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible):
+                    continue
+                if cube := UsdGeom.Cube(prim):
+                    half = Gf.Vec3d(cube.GetSizeAttr().Get() / 2)
+                    extent = (-half, half)
+                else:
+                    extent = UsdGeom.Boundable(prim).GetExtentAttr().Get()
+                if not extent:
+                    continue
+                matrix = transforms.GetLocalToWorldTransform(prim) * self.inverse_frame
+                part = Gf.BBox3d(Gf.Range3d(*map(Gf.Vec3d, extent)), matrix).ComputeAlignedRange()
+                lo, hi = part.GetMin() - centre, part.GetMax() - centre
+                if hi[2] > 0:
+                    main.UnionWith(Gf.Range3d(Gf.Vec3d(lo[0], lo[1], max(0., lo[2])), hi))
+                if lo[2] < -.001:
+                    lower[str(prim.GetPath())] = (tuple(lo), (hi[0], hi[1], min(0., hi[2])))
+            if main.IsEmpty():
+                raise ValueError('CAD 吊具缺少有效碰撞几何')
+            self.spreader_profile = (key, {'body': (tuple(main.GetMin()), tuple(main.GetMax())), **lower})
+        return {
+            name: tuple(tuple(p[i] + centre[i] for i in range(3)) for p in bounds)
+            for name, bounds in self.spreader_profile[1].items()
+        }
+
+    def _engagement_target(self, points, delta):
+        """Allow the pins and lower guides to seat at a matching pickup only."""
+        if not self.site or self.held:
+            return None
+        size = self.controller.spreader_size_ft
+        height = sum(point[2] for point in points) / len(points)
+        matches = []
+        for record in self.records.values():
+            if record['size_ft'] != size:
+                continue
+            lo, hi = record['bounds']
+            if hi[2] > height + .035:
+                continue
+            x, y = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+            apertures = [(x + sx * LOCK_WIDTH / 2, y + sy * LOCK_PITCH[size] / 2)
+                         for sx in (-1, 1) for sy in (-1, 1)]
+            if all(any(math.hypot(p[0] - a, p[1] - b) <= .035 for a, b in apertures)
+                   for point in points for p in (point, point + delta)):
+                matches.append((abs(height - hi[2]), record['path']))
+        return min(matches)[1] if matches else None
+
     def change_size(self,size):
-        from rtg_plc_contact import box_bounds,sweep_box
         if self.locked:raise ValueError('请先落箱开锁，再切换20/40尺型')
         old=self.controller.spreader_size_ft
         if old==size:return
-        self.refresh(True);before=box_bounds([self.inverse_frame.Transform(p) for p in self.contact_points()])
+        self.refresh(True)
+        before = self._spreader_envelopes([self.inverse_frame.Transform(p) for p in self.contact_points()])
         self.controller.set_spreader_size(size)
         try:
-            after=box_bounds([self.inverse_frame.Transform(p) for p in self.contact_points()])
-            obstacles=[record['bounds'] for record in self.records.values()]+[bounds for _,bounds in self.truck_shapes+self.static_shapes]
-            if any(sweep_box(before,after,bounds) is not None for bounds in obstacles):
+            if not self.site:
+                self._fit_compact_spreader(size)
+            after = self._spreader_envelopes([self.inverse_frame.Transform(p) for p in self.contact_points()])
+            sweeps = [(before.get(name, bounds), bounds) for name, bounds in after.items()]
+            obstacles=[record['bounds'] for record in self.records.values()]+[
+                bounds for _,bounds in self.truck_shapes+self.static_shapes+self.stock_shapes]
+            if any(sweep_box(start, end, bounds) is not None
+                   for start, end in sweeps for bounds in obstacles):
                 raise ValueError('吊具伸缩路径有障碍，请先升高或移开')
             for deck in self.decks.values():
                 inverse=self.frame*deck['pose'].GetInverse();size=deck['size']
                 def local(bounds):
                     return box_bounds([inverse.Transform(Gf.Vec3d(x,y,z)) for x in (bounds[0][0],bounds[1][0]) for y in (bounds[0][1],bounds[1][1]) for z in (bounds[0][2],bounds[1][2])])
                 surface=(tuple(-size[i]/2 for i in range(3)),tuple(size[i]/2 for i in range(3)))
-                if sweep_box(local(before),local(after),surface) is not None:raise ValueError('吊具伸缩路径有集卡，请先升高或移开')
+                if any(sweep_box(local(start), local(end), surface) is not None for start, end in sweeps):
+                    raise ValueError('吊具伸缩路径有集卡，请先升高或移开')
         except BaseException:
-            self.controller.set_spreader_size(old);raise
+            self.controller.set_spreader_size(old)
+            if not self.site:
+                self._fit_compact_spreader(old)
+            raise
 
     def check_truck(self,path):
         if path==TRUCK:
@@ -378,19 +496,27 @@ class STSCargo:
     def limit_move(self,delta,now):
         if delta.GetLength()<1e-10:return 1.,None
         self.refresh(now=now);points=[self.inverse_frame.Transform(p) for p in self.contact_points()]
-        bounds=box_bounds(points);delta=self.inverse_frame.TransformDir(delta)
-        # A thin plate above the lock feet approximates the spreader bottom.
-        shapes=[('吊具',(bounds[0],(bounds[1][0],bounds[1][1],bounds[1][2]+.12)))]
+        delta=self.inverse_frame.TransformDir(delta)
+        shapes = [('吊具', bounds, name != 'body') for name, bounds in self._spreader_envelopes(points).items()]
+        engagement = self._engagement_target(points, delta) if len(shapes) > 1 else None
         if self.held:
             prim=self.stage.GetPrimAtPath(self.held)
             bound=self._bound(prim,UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render']))
             if bound.IsEmpty():raise ValueError('闭锁箱子几何不可用，岸桥已停止')
-            shapes.append(('箱子',(tuple(bound.GetMin()),tuple(bound.GetMax()))))
-        obstacles=[(r['path'],r['bounds']) for r in self.records.values() if r['path']!=self.held]+self.truck_shapes+self.static_shapes
+            shapes.append(('箱子',(tuple(bound.GetMin()),tuple(bound.GetMax())), False))
+        obstacles=[(r['path'],r['bounds']) for r in self.records.values() if r['path']!=self.held]
+        obstacles += self.truck_shapes + self.static_shapes + self.stock_shapes
         limit=1.;notice=None
-        for label,start in shapes:
+        for label,start,lower in shapes:
             end=tuple(tuple(start[j][i]+delta[i] for i in range(3)) for j in (0,1))
+            x0, y0, z0 = map(min, start[0], end[0])
+            x1, y1, z1 = map(max, start[1], end[1])
             for path,bound in obstacles:
+                lo, hi = bound
+                if z1 < lo[2] or z0 > hi[2] or x1 < lo[0] or x0 > hi[0] or y1 < lo[1] or y0 > hi[1]:
+                    continue
+                if lower and path == engagement:
+                    continue
                 hit=sweep_box(start,end,bound)
                 if hit is not None and hit<=limit:
                     limit=max(0.,hit);suffix={'cab':'集卡车头','body':'集卡车身','ground':'码头地面','bridge':'船舶建筑','deck':'船舶甲板'}.get(path.rsplit(':',1)[-1],'集装箱')

@@ -1,12 +1,100 @@
 """Bounded, Z-up model viewing for the web client; edits only a session camera."""
 import math
+import time
 
 CAMERA_PATH = "/World/SmartPortWebCamera"
 RTG_PATH = "/World/PortAndRTG/RTG_PRIMARY_DYNAMIC/ANIM_CTRL_RTG_GANTRY_TRAVEL"
 MIN_DISTANCE, MAX_DISTANCE = 14.0, 160.0
 MIN_PITCH, MAX_PITCH = 12.0, 78.0
 MAX_PAN = 35.0
+ZOOM_OUT_MARGIN = 1.3
 STATIC_RTG_NAMES = ("M60", "M30", "P30", "P60", "P90")
+
+
+def _port_zoom_limit(stage, lens):
+    """Allow map views to reach the port-wide scale using their own lens."""
+    from pxr import UsdGeom
+    from rtg_viewport_only_livestream import authored_start_camera
+    from waigaoqiao_runtime import is_waigaoqiao_kit
+
+    path = authored_start_camera(stage) if is_waigaoqiao_kit(stage) else None
+    if path is None:
+        return 0.0
+    camera = UsdGeom.Camera.Get(stage, path)
+    center = camera.GetPrim().GetAttribute("smartport:navigationCenter").Get()
+    if center is None or camera.GetProjectionAttr().Get() != UsdGeom.Tokens.perspective:
+        return 0.0
+    eye = UsdGeom.XformCache().GetLocalToWorldTransform(camera.GetPrim()).ExtractTranslation()
+    distance = (eye - center).GetLength()
+    port_width = camera.GetHorizontalApertureAttr().Get()
+    port_focal = camera.GetFocalLengthAttr().Get()
+    width, _, focal = lens
+    if not all(math.isfinite(value) and value > 0 for value in (distance, port_width, port_focal, width, focal)):
+        return 0.0
+    return ZOOM_OUT_MARGIN * distance * (port_width / port_focal) / (width / focal)
+
+
+def map_camera_state(stage, viewport):
+    """Read the active USD camera for the map's ground-plane view."""
+    from pxr import Gf, Usd, UsdGeom
+    from waigaoqiao_runtime import is_waigaoqiao_kit
+    from .device_locations import _survey_coordinates, map_coordinates
+
+    path = str(getattr(viewport, "camera_path", "") or "")
+    prim = stage.GetPrimAtPath(path) if path else None
+    if not prim or not prim.IsA(UsdGeom.Camera):
+        return {}
+    sample = getattr(viewport, "time", Usd.TimeCode.Default())
+    matrix = UsdGeom.XformCache(sample).GetLocalToWorldTransform(prim)
+    camera = UsdGeom.Camera(prim).GetCamera(sample)
+    survey = is_waigaoqiao_kit(stage)
+    right = matrix.TransformDir(Gf.Vec3d.XAxis())
+    east, north = (right[0], right[1]) if survey else (right[1], -right[0])
+    heading = math.degrees(math.atan2(north, east))
+    result = {"map_heading_deg": heading, "map_heading_time": time.monotonic()}
+
+    eye = matrix.ExtractTranslation()
+    forward = -matrix.TransformDir(Gf.Vec3d.ZAxis()).GetNormalized()
+    down = -forward[2]
+    # Pan is stored in the center of interest, while the navigation center
+    # remains the unpanned anchor around which the camera was opened.
+    focus = prim.GetAttribute("omni:kit:centerOfInterest").Get(sample)
+    if focus is None:
+        focus = prim.GetAttribute("smartport:navigationCenter").Get(sample)
+    focus_z = focus[2] if focus is not None else 0.
+    depth = (eye[2] - focus_z) / down if down > 1e-6 else 0.
+    if 0. < depth < camera.clippingRange.max:
+        center = eye + depth * forward
+    else:
+        # Cab and waterside views can point along the horizon. The authored
+        # focus (if any) identifies the area even without a plane intersection.
+        center = Gf.Vec3d(focus) if focus is not None else eye
+        depth = Gf.Dot(center - eye, forward)
+        if depth <= 0.:
+            depth = camera.focusDistance if camera.focusDistance > 0. else 60.
+
+    # A perspective frustum window is measured at unit depth. An orthographic
+    # window is already measured in world units and independent of eye height.
+    width, height = camera.frustum.GetWindow().GetSize()
+    if camera.projection == Gf.Camera.Perspective:
+        width *= depth
+        height *= depth
+    resolution = getattr(viewport, "get_texture_resolution", None)
+    if callable(resolution):
+        try:
+            pixels_w, pixels_h = resolution()
+            if pixels_w > 0 and pixels_h > 0:
+                height = width * pixels_h / pixels_w
+        except (TypeError, ValueError, RuntimeError):
+            pass
+    if width > 0 and height > 0 and all(math.isfinite(value) for value in (*center, width, height, down)):
+        to_geo = _survey_coordinates(stage) if survey else map_coordinates
+        result["map_camera"] = {
+            "center": to_geo(*center[:2]),
+            "span_m": [width, height],
+            "pitch_deg": math.degrees(math.asin(max(0., min(1., down)))),
+        }
+    return result
 
 
 def ensure_complete_rtg_instances(stage):
@@ -85,7 +173,7 @@ class ViewportNavigation:
         self.stage = self.viewport = None
         self.yaw, self.pitch, self.distance = 60.0, 20.0, 60.0
         self.pan = [0.0, 0.0]
-        self.last_pose = None
+        self.last_pose = self.last_anchor = None
         self.focus_path, self.focus_local = RTG_PATH, (0.0, 5.0, 4.8)
         self.focus_world = None
         self.focus_radius = 0.0
@@ -151,13 +239,15 @@ class ViewportNavigation:
                     self.pan = [float(look[0]-center[0]), float(look[1]-center[1])]
                     delta = eye-Gf.Vec3d(look)
                     self.min_distance = min(MIN_DISTANCE, max(.5, delta.GetLength()*.5))
-                    self.max_distance = max(MAX_DISTANCE, self.focus_radius*5, delta.GetLength()*1.3)
+                    self.max_distance = max(MAX_DISTANCE, self.focus_radius*5, delta.GetLength()*ZOOM_OUT_MARGIN)
                     self.max_pan = max(MAX_PAN, min(150, self.focus_radius*.65))
                     site_radius = prim.GetAttribute("smartport:navigationPanRadius")
                     self.site_pan_radius = float(site_radius.Get() or 0) if site_radius else 0.0
-                    self.max_height = max(180, center[2]+self.max_distance)
                     camera = UsdGeom.Camera(prim)
                     self.lens = (camera.GetHorizontalApertureAttr().Get(), camera.GetVerticalApertureAttr().Get(), camera.GetFocalLengthAttr().Get())
+                    if prim.GetAttribute("smartport:navigationMapOverview").Get():
+                        self.max_distance = max(self.max_distance, _port_zoom_limit(stage, self.lens))
+                    self.max_height = max(180, center[2]+self.max_distance)
                 else:
                     delta = eye - self._anchor(stage)
                 distance = delta.GetLength()
@@ -189,10 +279,12 @@ class ViewportNavigation:
         if radius > pan_limit:
             self.pan = [v * pan_limit / radius for v in self.pan]
 
-    def _write(self):
+    def _write(self, anchor=None):
         from pxr import Gf, Sdf, Usd, UsdGeom
         self._constrain()
-        center = self._anchor(self.stage) + Gf.Vec3d(*self.pan, 0)
+        if anchor is None:
+            anchor = self._anchor(self.stage)
+        center = anchor + Gf.Vec3d(*self.pan, 0)
         yaw, pitch = math.radians(self.yaw), math.radians(self.pitch)
         horizontal = self.distance * math.cos(pitch)
         eye = center + Gf.Vec3d(horizontal * math.sin(yaw), -horizontal * math.cos(yaw), self.distance * math.sin(pitch))
@@ -201,26 +293,43 @@ class ViewportNavigation:
         pose = Gf.Matrix4d(1).SetLookAt(eye, center, Gf.Vec3d(0, 0, 1)).GetInverse()
         prim = self.stage.GetPrimAtPath(CAMERA_PATH)
         if pose != self.last_pose or not prim:
-            with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
-                camera = UsdGeom.Camera.Define(self.stage, CAMERA_PATH)
-                camera.CreateProjectionAttr(UsdGeom.Tokens.perspective)
-                camera.CreateHorizontalApertureAttr(self.lens[0])
-                camera.CreateVerticalApertureAttr(self.lens[1])
-                camera.CreateFocalLengthAttr(self.lens[2])
-                camera.CreateClippingRangeAttr(Gf.Vec2f(0.1, max(2500, self.max_distance*10)))
-                prim = camera.GetPrim()
-                prim.CreateAttribute("omni:kit:cameraLock", Sdf.ValueTypeNames.Bool).Set(True)
-                prim.CreateAttribute("omni:kit:centerOfInterest", Sdf.ValueTypeNames.Vector3d, custom=True).Set(center)
-                prim.CreateAttribute("smartport:navigationTarget", Sdf.ValueTypeNames.String, custom=True).Set(self.focus_path)
-                prim.CreateAttribute("smartport:navigationCenter", Sdf.ValueTypeNames.Vector3d, custom=True).Set(self._anchor(self.stage))
-                prim.CreateAttribute("smartport:navigationRadius", Sdf.ValueTypeNames.Double, custom=True).Set(self.focus_radius)
-                prim.CreateAttribute("smartport:navigationPanRadius", Sdf.ValueTypeNames.Double, custom=True).Set(self.site_pan_radius)
-                transform = prim.GetAttribute("xformOp:transform")
-                if not transform:
-                    transform = UsdGeom.Xformable(prim).AddTransformOp().GetAttr()
-                transform.Set(pose)
-                prim.CreateAttribute("xformOpOrder", Sdf.ValueTypeNames.TokenArray).Set(["xformOp:transform"])
+            layer = self.stage.GetSessionLayer()
+            with Usd.EditContext(self.stage, layer):
+                changes = []
+                if self.last_pose is None or not prim:
+                    camera = UsdGeom.Camera.Define(self.stage, CAMERA_PATH)
+                    camera.CreateProjectionAttr(UsdGeom.Tokens.perspective)
+                    far_clip = max(2500, self.max_distance * 10)
+                    camera.CreateClippingRangeAttr(Gf.Vec2f(0.1, far_clip))
+                    prim = camera.GetPrim()
+                    prim.CreateAttribute("omni:kit:cameraLock", Sdf.ValueTypeNames.Bool).Set(True)
+                    prim.CreateAttribute("smartport:navigationTarget", Sdf.ValueTypeNames.String).Set(self.focus_path)
+                    prim.CreateAttribute("smartport:navigationRadius", Sdf.ValueTypeNames.Double).Set(self.focus_radius)
+                    prim.CreateAttribute("smartport:navigationPanRadius", Sdf.ValueTypeNames.Double).Set(self.site_pan_radius)
+                    prim.CreateAttribute("omni:kit:centerOfInterest", Sdf.ValueTypeNames.Vector3d, custom=True)
+                    prim.CreateAttribute("smartport:navigationCenter", Sdf.ValueTypeNames.Vector3d, custom=True)
+                    if not prim.GetAttribute("xformOp:transform"):
+                        UsdGeom.Xformable(prim).AddTransformOp()
+                    prim.CreateAttribute("xformOpOrder", Sdf.ValueTypeNames.TokenArray).Set(["xformOp:transform"])
+                    changes.extend(zip((camera.GetHorizontalApertureAttr(), camera.GetVerticalApertureAttr(),
+                                        camera.GetFocalLengthAttr()), self.lens))
+                changes.append((prim.GetAttribute("xformOp:transform"), pose))
+                for name, point in (("omni:kit:centerOfInterest", center), ("smartport:navigationCenter", anchor)):
+                    attr = prim.GetAttribute(name)
+                    if attr.Get() != point:
+                        changes.append((attr, point))
+                # Author the matrix and focus together when panning or
+                # following equipment so Kit sees a single camera change.
+                specs = [layer.GetAttributeAtPath(attr.GetPath()) for attr, _ in changes] if len(changes) > 1 else []
+                if specs and all(specs):
+                    with Sdf.ChangeBlock():
+                        for spec, (_, value) in zip(specs, changes):
+                            spec.default = value
+                else:
+                    for attr, value in changes:
+                        attr.Set(value)
             self.last_pose = pose
+        self.last_anchor = anchor
         if str(self.viewport.camera_path) != CAMERA_PATH:
             self.viewport.camera_path = CAMERA_PATH
         return {"ok": True, "distance_m": self.distance, "pitch_deg": self.pitch,
@@ -314,7 +423,8 @@ class ViewportNavigation:
             eye = UsdGeom.XformCache().GetLocalToWorldTransform(prim).ExtractTranslation() if prim else None
             return {"ok": True, "active": str(viewport.camera_path) == CAMERA_PATH,
                     "camera_path": str(viewport.camera_path), "eye_m": list(eye) if eye is not None else None,
-                    "distance_m": self.distance, "pitch_deg": self.pitch, "pan_m": list(self.pan)}
+                    "distance_m": self.distance, "pitch_deg": self.pitch, "pan_m": list(self.pan),
+                    **map_camera_state(stage, viewport)}
         self._attach(stage, viewport, reset=action == "reset")
         self.yaw -= dx * .22
         self.pitch += dy * .18
@@ -323,7 +433,9 @@ class ViewportNavigation:
         self.pan[0] += (-px * math.cos(yaw) - py * math.sin(yaw)) * scale
         self.pan[1] += (-px * math.sin(yaw) + py * math.cos(yaw)) * scale
         self.distance *= math.exp(-zoom * .10)
-        return self._write()
+        result = self._write()
+        result.update(map_camera_state(stage, viewport))
+        return result
 
     def tick(self):
         # Continue following RTG translation, without overriding an Agent camera.
@@ -336,6 +448,10 @@ class ViewportNavigation:
         if str(self.viewport.camera_path) == CAMERA_PATH:
             # Reapply the bounded pose if another input source changed it.
             prim = self.stage.GetPrimAtPath(CAMERA_PATH)
-            if prim and prim.GetAttribute("xformOp:transform").Get() != self.last_pose:
+            if not prim or prim.GetAttribute("xformOp:transform").Get() != self.last_pose:
                 self.last_pose = None
-            self._write()
+                self._write()
+            elif self.focus_path:
+                anchor = self._anchor(self.stage)
+                if anchor != self.last_anchor:
+                    self._write(anchor)

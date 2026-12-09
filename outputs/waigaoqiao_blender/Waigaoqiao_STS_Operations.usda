@@ -2,6 +2,8 @@
 (
     defaultPrim = "World"
     subLayers = [
+        @../../omniverse/scenes/waigaoqiao_sts_cad_placement.usda@,
+        @../../omniverse/scenes/sts_cad_fleet.usda@,
         @../../omniverse/scenes/waigaoqiao_cad_review/waigaoqiao_survey_quay.usdc@
     ]
 )
@@ -20,83 +22,182 @@ over "World"
         {
             over "STS_01"
             {
-                custom rel smartPort:geometry = </World/STSControls/STS_01>
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_01>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_01"
             }
 
             over "STS_02"
             {
-                custom rel smartPort:geometry = </World/STSControls/STS_02>
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_02>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_02"
             }
 
             over "STS_03"
             {
-                custom rel smartPort:geometry = </World/STSControls/STS_03>
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_03>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_03"
             }
 
             over "STS_12"
             {
-                custom rel smartPort:geometry = </World/STSControls/STS_12>
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_12>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_12"
             }
 
             over "STS_08"
             {
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_08>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_08"
             }
 
             over "STS_09"
             {
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_09>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_09"
             }
 
             over "STS_10"
             {
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_10>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_10"
             }
 
             over "STS_11"
             {
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_11>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_11"
             }
 
             over "STS_04"
             {
-                custom rel smartPort:geometry = </World/STSControls/STS_04>
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_04>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_04"
             }
 
             over "STS_05"
             {
-                custom rel smartPort:geometry = </World/STSControls/STS_05>
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_05>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_05"
             }
 
             over "STS_06"
             {
-                custom rel smartPort:geometry = </World/STSControls/STS_06>
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_06>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_06"
             }
 
             over "STS_07"
             {
-                custom rel smartPort:geometry = </World/STSControls/STS_07>
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_07>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_07"
             }
 
             over "STS_13"
             {
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_13>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_13"
             }
 
             over "STS_14"
             {
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_14>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_14"
             }
 
             over "STS_15"
             {
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_15>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_15"
             }
 
             over "STS_16"
             {
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_16>
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_16"
             }
+        }
+    }
+
+    over "ImportedCranes"
+    {
+        over "STS_01"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_01"
+        }
+
+        over "STS_02"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_01"
+        }
+
+        over "STS_03"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_01"
+        }
+
+        over "STS_12"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_01"
+        }
+
+        over "STS_08"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_02"
+        }
+
+        over "STS_09"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_02"
+        }
+
+        over "STS_10"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_02"
+        }
+
+        over "STS_11"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_02"
+        }
+
+        over "STS_04"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_03"
+        }
+
+        over "STS_05"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_03"
+        }
+
+        over "STS_06"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_03"
+        }
+
+        over "STS_07"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_03"
+        }
+
+        over "STS_13"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_04"
+        }
+
+        over "STS_14"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_04"
+        }
+
+        over "STS_15"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_04"
+        }
+
+        over "STS_16"
+        {
+            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_04"
         }
     }
 
@@ -178,49 +279,6 @@ over "World"
         active = false
     )
     {
-    }
-
-    over "ImportedCranes"
-    {
-        over "STS_08"
-        {
-            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_02"
-        }
-
-        over "STS_09"
-        {
-            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_02"
-        }
-
-        over "STS_10"
-        {
-            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_02"
-        }
-
-        over "STS_11"
-        {
-            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_02"
-        }
-
-        over "STS_13"
-        {
-            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_04"
-        }
-
-        over "STS_14"
-        {
-            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_04"
-        }
-
-        over "STS_15"
-        {
-            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_04"
-        }
-
-        over "STS_16"
-        {
-            custom string sts:servingVessel = "/World/PortPopulation/Berths/Vessel_04"
-        }
     }
 
     over "STS_09" (

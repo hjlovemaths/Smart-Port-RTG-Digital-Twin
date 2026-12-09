@@ -47,6 +47,7 @@
     metersPerUnit = 1
     startTimeCode = 1
     subLayers = [
+        @./sts_cad_fleet.usda@,
         @./quay_crane_extension.usda@,
         @./yard_extension.usdc@,
         @./third_berth.usdc@,

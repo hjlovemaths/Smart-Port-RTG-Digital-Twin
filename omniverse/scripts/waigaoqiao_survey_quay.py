@@ -1,16 +1,16 @@
 """Carry the project's 16 placed quay cranes and their rails into the survey scene."""
 from pathlib import Path
 from shutil import copyfile
-import sys
 
 from pxr import Sdf, Usd, UsdGeom, UsdUtils
 
-SCENE_DIR = Path(__file__).resolve().parents[1] / "scenes"
-sys.path.insert(0, str(SCENE_DIR.parents[1] / "services"))
-from iecs_port import FULL_CRANES, LEGACY_CRANES
+from build_sts_cad_fleet import CAD_ROOT, CRANE_IDS, LEGACY_ROOT, REPLACED_IDS
 
+SCENE_DIR = Path(__file__).resolve().parents[1] / "scenes"
 SOURCE = SCENE_DIR / "smart_port_waigaoqiao.usda"
 FILENAME = "waigaoqiao_survey_quay.usdc"
+FLEET_OVERLAYS = tuple(SCENE_DIR / name for name in
+                       ("waigaoqiao_sts_cad_placement.usda", "sts_cad_fleet.usda"))
 TEXTURES = ("port_equipment_patina.png", "port_equipment_roughness.png")
 
 
@@ -20,13 +20,16 @@ def build_quay_layer(output, source=SOURCE):
         output = output / FILENAME
     mask = Usd.StagePopulationMask()
     cranes = []
-    for identity in FULL_CRANES:
-        group = "STSControls" if identity in (*LEGACY_CRANES, "STS_12") else "ImportedCranes"
-        path = Sdf.Path(f"/World/{group}/{identity}")
+    for identity in CRANE_IDS:
+        group = LEGACY_ROOT if identity in REPLACED_IDS else CAD_ROOT
+        path = Sdf.Path(f"{group}/{identity}")
         mask.Add(path)
         cranes.append(path)
     mask.Add(Sdf.Path("/World/WaigaoqiaoProjectRails"))
     stage = Usd.Stage.OpenMasked(str(source), mask)
+    # The reusable fleet overlays carry the new poses and reference the baked
+    # STS_08 geometry. Keep them out of the archived geometry export.
+    stage.MuteAndUnmuteLayers([str(layer) for layer in FLEET_OVERLAYS], [])
     stage.ExpandPopulationMask(lambda rel: rel.GetName().startswith("material:binding"), lambda attr: True)
     for path in cranes:
         prim = stage.GetPrimAtPath(path)

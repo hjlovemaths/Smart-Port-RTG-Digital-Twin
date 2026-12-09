@@ -127,7 +127,17 @@ class TcpBroadcastServer:
         self._lock = threading.Lock()
 
     def start(self) -> None:
-        self.thread.start()
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind((self.host, self.port))
+            server.listen()
+            server.settimeout(1.0)
+            self._server = server
+            self.thread.start()
+        except BaseException:
+            server.close()
+            raise
 
     def stop(self) -> None:
         self.stop_event.set()
@@ -170,12 +180,7 @@ class TcpBroadcastServer:
             return len(self._clients)
 
     def _run(self) -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
-            self._server = server
-            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            server.bind((self.host, self.port))
-            server.listen()
-            server.settimeout(1.0)
+        with self._server as server:
             logging.info("jump relay listening on %s:%s", self.host, self.port)
             while not self.stop_event.is_set():
                 try:
@@ -187,6 +192,7 @@ class TcpBroadcastServer:
                         logging.exception("relay accept failed")
                     return
                 client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                client.settimeout(.5)
                 with self._lock:
                     self._clients.append(client)
                 logging.info("local collector connected from %s", address)
@@ -266,6 +272,7 @@ class JumpRelayServer:
         try:
             while not self.stop_event.wait(5.0):
                 logging.info("counts=%s localClients=%s", self.counts, self.relay.client_count())
+                self.relay.publish({'schema': SCHEMA, 'stream': 'relay_status', 'counts': dict(self.counts)})
         except KeyboardInterrupt:
             logging.info("stopping by Ctrl+C")
         finally:

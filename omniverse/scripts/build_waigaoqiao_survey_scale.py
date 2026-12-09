@@ -13,8 +13,8 @@ from pathlib import Path
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, Vt
 
 from build_waigaoqiao_ground import (
-    GROUND_ROOT, MAP_ROOT, ORIGIN, PROJECT_ROOT, MeshBatch, attribute, build_markings_and_rails, clean_ring,
-    east_north, projected, rgb, strip,
+    GROUND_ROOT, LANE_MARKING_PATHS, MAP_ROOT, ORIGIN, PROJECT_ROOT, MeshBatch, attribute, build_arrows,
+    build_markings_and_rails, clean_ring, east_north, lane_paint, projected, rgb, strip,
 )
 from build_waigaoqiao_stacks import MODEL_LIBRARY, PAINTS, SHIP, mesh_prototype
 from waigaoqiao_iecs import LocalENU, geojson_features, shapefile_features
@@ -31,7 +31,7 @@ CONTAINER_LENGTH_M, CONTAINER_WIDTH_M, CONTAINER_HEIGHT_M = 6.058, 2.438, 2.591
 ROW_GAP_M, ROW_COUNT = 0.20, 6
 COMPARISON = "/World/SurveyScaleComparison_1C45"
 VIEWS = "/World/SurveyScaleViews"
-CONTEXT_PRIMS = ("Landside", "Roads", "Approaches", "MainlineQuay", "Water", "Markings/DirectionalArrows")
+CONTEXT_PRIMS = ("Landside", "Roads", "Approaches", "MainlineQuay", "Water")
 REFERENCE_LAYERS = (
     ("road_vector", "RoadVectors", "rvid", False),
     ("lane_vector", "LaneVectors", "lvid", False),
@@ -64,6 +64,7 @@ def copy_context(stage, ground_path):
     dividers = list(projected(shapefile_features(MAP_ROOT / "lane_divider.shp"), convert))
     marking_count = build_markings_and_rails(stage, dividers, MovedDividerRuns({}, ()))
     stage.RemovePrim(f"{GROUND_ROOT}/InferredMainlineRails")
+    build_arrows(stage, paint=lane_paint(stage, LANE_MARKING_PATHS))
     return marking_count
 
 

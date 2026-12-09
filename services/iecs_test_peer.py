@@ -346,7 +346,7 @@ def unload(peer, address, token='', timeout=180, *, box='TWIN000001', log=print,
     if not peer.allow_landing:
         return
     send('RTG',211,taskList=[{'taskId':rtg_task,'tosTaskId':tos_task,'taskType':0,'soaTaskType':0,
-                             'soaWorkType':'DSCH','soaCntrnoHb':box,'soaCntrSize':'20',
+                             'soaWorkType':'DSCH','soaCntrnoHb':box,'soaCntrSize':str(state.get('size_ft', 20)),
                              'vehicleNo':vehicle,'soaTruckType':vehicle_type,'soaTcntrPos':target,
                              'soaTgtbayMap':'000000'}])
     wait_callback(212,taskId=rtg_task)

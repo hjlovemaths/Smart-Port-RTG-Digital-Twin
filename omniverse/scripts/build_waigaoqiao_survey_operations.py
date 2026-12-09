@@ -3,12 +3,14 @@
 from argparse import ArgumentParser
 from collections import defaultdict
 from math import ceil
+from os.path import relpath
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
 from build_waigaoqiao_ground import FITTED_PAD_Z, GROUND_ROOT, MAP_ROOT, ORIGIN, MeshBatch, attribute, clean_ring, projected
+from build_waigaoqiao_reference_facilities import FACILITIES_LAYER
 from build_waigaoqiao_stacks import PolygonIndex, bounds, intersects, mesh_faces
 from build_waigaoqiao_survey_scale import (
     COMPARISON, CONTAINER_HEIGHT_M, CONTAINER_WIDTH_M, DEFAULT_GROUND, DEFAULT_OUTPUT,
@@ -224,7 +226,7 @@ def write_entry(output, layer_paths, view, eye, target):
                              "surveyScale": {"horizontalGeometry": "IECS source GIS plan in local ENU",
                                              "comparison": "Raw CAD RTG_06, 1C/45, six external ISO container envelopes"}}
     del stage
-    layer.subLayerPaths = [f"./{path.name}" for path in layer_paths]
+    layer.subLayerPaths = [Path(relpath(path, output.parent)).as_posix() for path in layer_paths]
     if not layer.Export(str(output)):
         raise OSError(f"Cannot save {output}")
 
@@ -288,10 +290,10 @@ def build(output=OUTPUT, source=DEFAULT_GROUND, guides_only=False, cad_source=No
     if not edit.Export(str(equipment)):
         raise OSError(f"Cannot export {equipment}")
     if not guides_only:
-        from waigaoqiao_survey_quay import build_quay_layer
+        from waigaoqiao_survey_quay import FLEET_OVERLAYS, build_quay_layer
 
         report["quay"] = build_quay_layer(quay)
-        layers.append(quay)
+        layers.extend((FACILITIES_LAYER, *FLEET_OVERLAYS, quay))
     layers.append(source_entry)
     write_entry(output, layers, view, eye, target)
     return report

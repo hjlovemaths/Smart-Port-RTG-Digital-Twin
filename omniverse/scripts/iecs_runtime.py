@@ -59,17 +59,24 @@ def require_rtg06_available(stage):
         raise ValueError('ITK06 正在驾驶 RTG06，请退出驾驶后再派发涉及 6 号堆场的作业。')
 
 
-def ship_demo_slots(stage):
+def ship_demo_slots(stage, *, use_cad=True):
     """Choose a reachable top 6.6 structural box, with legacy scene support."""
     from pxr import Gf, UsdGeom
-    from iecs_ship_pickup import BOX, SHIP
+    from iecs_port import crane_prim, is_cad_crane
+    from iecs_ship_pickup import BOX, SHIP, quay_clear_height
     from ship_transfer_plan import box, crane_state, solve
     from ship_structure_data import read_structure
     if not stage.GetPrimAtPath(SHIP+'/StructureSlots'):
         return ([BOX] if stage.GetPrimAtPath(BOX) else []),40
-    prim=stage.GetPrimAtPath('/World/STSControls/STS_01')
+    prim = crane_prim(stage, 'STS_01') if use_cad else stage.GetPrimAtPath('/World/STSControls/STS_01')
     if not prim:return [],20
-    crane=crane_state(stage,prim)
+    cad = is_cad_crane(prim)
+    if cad:
+        from smartport.agent_panel import imported_sts
+        reach = lambda point: imported_sts.pose(stage, prim, point)
+    else:
+        crane = crane_state(stage, prim)
+        reach = lambda point: solve(stage, crane, point)
     tops={}
     for slot in read_structure()['slots']:
         if slot['zone']=='D':
@@ -84,10 +91,10 @@ def ship_demo_slots(stage):
         if abs(center[1]-prim.GetAttribute('sts:homeY').Get())>45.:continue
         top=Gf.Vec3d(center[0],center[1],bounds.GetMax()[2])
         deck=Gf.Vec3d(QUAY_PICKUP_LANE_X,center[1],YARD_TRUCK_RAIL_Z+bounds.GetSize()[2])
-        clear=max(top[2],deck[2])+bounds.GetSize()[2]+1.5
+        clear=quay_clear_height(top[2],deck[2],bounds.GetSize()[2],cad=cad)
         try:
             for point in (top,deck,Gf.Vec3d(top[0],top[1],clear),Gf.Vec3d(deck[0],deck[1],clear)):
-                solve(stage,crane,point)
+                reach(point)
         except ValueError:continue
         candidates.append((abs(center[1]-prim.GetAttribute('sts:homeY').Get()),-center[0],path))
     return [item[2] for item in sorted(candidates)],20
@@ -109,7 +116,7 @@ class Runtime:
         self.pickups={};self.ship_bindings={}
         self.yard_drops={}
         from iecs_ship_pickup import bounds
-        self.ship_slots,self.size_ft=ship_demo_slots(stage)
+        self.ship_slots,self.size_ft=ship_demo_slots(stage,use_cad=not (external_config or edge))
         self.ship_box=next(iter(self.ship_slots),None)
         self.ship_home=list(bounds(stage,self.ship_box).GetMidpoint()) if self.ship_box else None
         self.visual_rtg=None;self.shared_sts=None;self.held_sea=None
@@ -830,7 +837,8 @@ class Runtime:
                     with self.Usd.EditContext(self.stage,self.layer):
                         self.UsdGeom.Imageable(self.stage.GetPrimAtPath(o['ship_slot'])).MakeInvisible()
                 truck_center=truck_load_point(v,c) if o.get('port') else v['position']
-                pickup.configure_loading(truck_center,o['target']['point'])
+                deck_top = c['carry_height'] - pickup.height / 2 if o.get('port') else .685
+                pickup.configure_loading(truck_center,o['target']['point'],deck_top=deck_top)
             done=pickup.step(dt)
             if pickup.attached:
                 c.update(position=list(pickup.contact()-self.Gf.Vec3d(0,0,pickup.height/2)),location='SPREADER/'+crane,owner=crane,heading=0.)
@@ -862,21 +870,26 @@ class Runtime:
         return finished
 
     def sts_motion(self,crane='STS_01',*,port=False,attach=True):
+        from iecs_port import crane_prim, is_cad_crane, set_port_motion_limits
+
         if port:
             if crane not in self.port_sts:
-                from iecs_port import LEGACY_CRANES, set_port_motion_limits
-                if crane in (*LEGACY_CRANES, 'STS_12'):
+                if is_cad_crane(crane_prim(self.stage, crane)):
+                    from smartport.agent_panel.imported_sts import Controller
+                    motion=Controller(self.stage,crane,port=True)
+                else:
                     from sts_control import STSController
                     motion=STSController(self.stage,crane,attach=attach)
                     set_port_motion_limits(motion)
-                else:
-                    from smartport.agent_panel.imported_sts import Controller
-                    motion=Controller(self.stage,crane,port=True)
                 self.port_sts[crane]=motion
             return self.port_sts[crane]
         if self.shared_sts is None:
-            from sts_control import STSController
-            self.shared_sts=STSController(self.stage,'STS_01')
+            if not self.external and is_cad_crane(crane_prim(self.stage, 'STS_01')):
+                from smartport.agent_panel.imported_sts import Controller
+                self.shared_sts = Controller(self.stage, 'STS_01', port=True)
+            else:
+                from sts_control import STSController
+                self.shared_sts=STSController(self.stage,'STS_01')
         return self.shared_sts
 
     def port_rtg_motion(self,number,size_ft):
@@ -904,7 +917,8 @@ class Runtime:
         instance_paths=[path for number in YARD_OFFSETS if self.stage.GetPrimAtPath(path:=rtg_path(number)).IsInstance()]
         session=self.stage.GetSessionLayer()
         with Sdf.ChangeBlock():
-            session.subLayerPaths=[self.rtg_layer.identifier,*reversed(sts_layers),*session.subLayerPaths]
+            layers = [self.rtg_layer.identifier, *reversed(sts_layers), *session.subLayerPaths]
+            session.subLayerPaths = list(dict.fromkeys(layers))
             for path in instance_paths:
                 Sdf.CreatePrimInLayer(self.layer,path).instanceable=False
         for number in YARD_OFFSETS:

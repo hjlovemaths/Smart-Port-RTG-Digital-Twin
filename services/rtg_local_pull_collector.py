@@ -42,6 +42,7 @@ from rtg_twin_service import (  # noqa: E402
 
 DEFAULT_JUMP_HOST = "10.10.10.25"
 DEFAULT_JUMP_PORT = 48800
+RELAY_IDLE_TIMEOUT_SECONDS = 15.0
 DEFAULT_TWIN_HOST = "127.0.0.1"
 DEFAULT_TWIN_PORT = 48700
 DEFAULT_WPF_DEBUG_HOST = "127.0.0.1"
@@ -88,6 +89,8 @@ class JumpPullClient:
         self.port = port
         self.handler = handler
         self.stop_event = stop_event
+        self.connected_once = threading.Event()
+        self.last_error = None
         self.thread = threading.Thread(target=self._run, name="JumpPullClient", daemon=True)
 
     def start(self) -> None:
@@ -97,24 +100,35 @@ class JumpPullClient:
         while not self.stop_event.is_set():
             try:
                 self._connect_and_read()
-            except Exception:
+            except (OSError, ValueError) as exc:
+                self.last_error = str(exc)
                 logging.exception("connection to jump relay failed; reconnecting in 2s")
-                time.sleep(2.0)
+            self.stop_event.wait(2.0)
 
     def _connect_and_read(self) -> None:
         with socket.create_connection((self.host, self.port), timeout=5.0) as sock:
+            self.connected_once.set()
+            self.last_error = None
             logging.info("connected to jump relay tcp://%s:%s", self.host, self.port)
             sock.settimeout(1.0)
             buffer = b""
+            last_data_at = time.monotonic()
             while not self.stop_event.is_set():
                 try:
                     chunk = sock.recv(65536)
                 except socket.timeout:
+                    if time.monotonic() - last_data_at >= RELAY_IDLE_TIMEOUT_SECONDS:
+                        self.last_error = f"jump relay sent no data for {RELAY_IDLE_TIMEOUT_SECONDS:g}s"
+                        logging.warning("%s; reconnecting in 2s", self.last_error)
+                        return
                     continue
                 if not chunk:
                     logging.warning("jump relay closed connection")
                     return
+                last_data_at = time.monotonic()
                 buffer += chunk
+                if len(buffer) > 1_048_576:
+                    raise ValueError('jump relay frame is larger than 1 MiB')
                 while b"\n" in buffer:
                     line, buffer = buffer.split(b"\n", 1)
                     self._handle_line(line)
@@ -137,7 +151,8 @@ class LocalPullCollector:
         self.print_plc_heartbeat = bool(getattr(args, "print_plc_heartbeat", False))
         self.print_core_heartbeat = bool(getattr(args, "print_core_heartbeat", False))
         self.stop_event = threading.Event()
-        self.cache = TwinStateCache(args.rtg_name, args.plc_stale_seconds, args.task_stale_seconds)
+        self.cache = TwinStateCache(args.rtg_name, args.plc_stale_seconds, args.task_stale_seconds,
+                                    survey_zero_m=getattr(args, 'survey_zero_m', None))
         self.writer = JsonlWriter(Path(args.log_dir) if args.log_dir else None)
         self.pull_client = JumpPullClient(args.jump_host, args.jump_port, self._handle_record, self.stop_event)
         self.publisher: Optional[TcpTwinStatePublisher] = None
@@ -149,25 +164,19 @@ class LocalPullCollector:
                 args.wpf_debug_host, args.wpf_debug_port
             )
         self.counts = {"plc": 0, "task": 0, "runinfo": 0, "core_other": 0, "unknown": 0}
+        self.relay_status = None
         self._last_log_at = 0.0
 
     def run_forever(self) -> None:
         self.pull_client.start()
-        if self.publisher:
-            self.publisher.start()
-            logging.info("TwinState publisher enabled on %s:%s", self.args.twin_host, self.args.twin_port)
-        else:
-            logging.info("TwinState publisher disabled")
-        if self.wpf_debug_publisher:
-            self.wpf_debug_publisher.start()
-            logging.info(
-                "WPF debug TwinState publisher enabled on %s:%s",
-                self.args.wpf_debug_host,
-                self.args.wpf_debug_port,
-            )
-
         interval = 1.0 / max(1.0, float(self.args.publish_hz))
         try:
+            for publisher in (self.publisher, self.wpf_debug_publisher):
+                if publisher:
+                    try:
+                        publisher.start()
+                    except OSError as exc:
+                        raise RuntimeError(f'TwinState 本地监听 {publisher.host}:{publisher.port} 启动失败：{exc}') from exc
             while not self.stop_event.wait(interval):
                 if self.publisher or self.wpf_debug_publisher:
                     state = self.cache.build_state()
@@ -176,6 +185,8 @@ class LocalPullCollector:
                     if self.wpf_debug_publisher:
                         self.wpf_debug_publisher.publish(state)
                     self._log_twin_state(state)
+                else:
+                    self._log_twin_state({})
         except KeyboardInterrupt:
             logging.info("stopping by Ctrl+C")
         finally:
@@ -191,6 +202,9 @@ class LocalPullCollector:
 
     def _handle_record(self, record: dict[str, Any]) -> None:
         stream = str(record.get("stream") or "unknown")
+        if stream == 'relay_status':
+            self.relay_status = record.get('counts')
+            return
         record = dict(record)
         record["receivedAtLocalUtc"] = utc_now_iso()
         self.counts[stream] = self.counts.get(stream, 0) + 1
@@ -233,8 +247,9 @@ class LocalPullCollector:
         pose = state.get("pose") or {}
         task = state.get("task") or {}
         logging.info(
-            "counts=%s twin field=%s bay=%s trolley=%s hoist=%s workMode=%s task=%s/%s bayMap=%s",
+            "counts=%s upstream=%s twin field=%s bay=%s trolley=%s hoist=%s workMode=%s task=%s/%s bayMap=%s",
             self.counts,
+            self.relay_status,
             pose.get("currentField"),
             pose.get("currentBay"),
             pose.get("trolleyMeter"),
@@ -251,11 +266,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--jump-host", default=DEFAULT_JUMP_HOST)
     parser.add_argument("--jump-port", type=int, default=DEFAULT_JUMP_PORT)
     parser.add_argument("--rtg-name", default="RTG_220")
+    parser.add_argument('--survey-zero-m', type=float, nargs=2, metavar=('GANTRY', 'TROLLEY'),
+                        help='RTG_06 calibrated PLC encoder readings in metres at the 1C46 scene origin.')
     parser.add_argument(
         "--log-dir",
         default=str(SCRIPT_DIR / "logs" / "pulled_messages"),
         help="Directory for plc.jsonl/task.jsonl/runinfo.jsonl. Empty disables logging.",
     )
+    parser.add_argument('--no-log', dest='log_dir', action='store_const', const='', help='Disable JSONL files.')
+    parser.add_argument('--probe-seconds', type=int, choices=range(1, 61), metavar='1..60',
+                        help='Check the relay and count frames without starting local publishers.')
     parser.add_argument("--echo", action="store_true", help="Print every forwarded record.")
     parser.add_argument(
         "--print-plc-heartbeat",
@@ -285,12 +305,30 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    import math
+
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    if args.survey_zero_m and (args.rtg_name != 'RTG_06' or not all(map(math.isfinite, args.survey_zero_m))):
+        parser.error('--survey-zero-m requires --rtg-name RTG_06 and two finite metres values')
+    if args.probe_seconds:
+        args.log_dir = ''
+        args.publish_twin_state = args.publish_wpf_debug_state = False
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
     collector = LocalPullCollector(args)
+    if args.probe_seconds:
+        collector.pull_client.start()
+        try:
+            collector.stop_event.wait(args.probe_seconds)
+            logging.info('relay_connected=%s counts=%s upstream=%s last_error=%s',
+                         collector.pull_client.connected_once.is_set(), collector.counts,
+                         collector.relay_status, collector.pull_client.last_error)
+            return 0 if any(collector.counts.values()) else 2
+        finally:
+            collector.stop()
 
     def request_stop(_signum: int, _frame: Any) -> None:
         collector.stop()

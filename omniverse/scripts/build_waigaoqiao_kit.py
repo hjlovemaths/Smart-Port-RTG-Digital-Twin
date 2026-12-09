@@ -19,6 +19,7 @@ from iecs_port import FULL_CRANES, crane_prim
 from rtg_live_control import GANTRY_PATH
 from rtg_transfer_motion import rtg_id, rtg_path
 from build_waigaoqiao_ground import FITTED_PAD_Z
+from build_waigaoqiao_reference_facilities import FACILITIES_LAYER
 from waigaoqiao_operations import CAD_GEAR, STANDARD_GEAR
 
 
@@ -603,7 +604,7 @@ def build(ground_path, stage_path):
     equipment_path = stage_path.with_name("waigaoqiao_equipment.usda")
     if not retrofit.Export(str(equipment_path)):
         raise OSError(f"Could not write {equipment_path}")
-    root.subLayerPaths = [f"./{path.name}" for path in (equipment_path, *layers)]
+    root.subLayerPaths = [f"./{path.name}" for path in (FACILITIES_LAYER, equipment_path, *layers)]
     if not root.Export(str(stage_path)):
         raise OSError(f"Could not write {stage_path}")
     return stage_path

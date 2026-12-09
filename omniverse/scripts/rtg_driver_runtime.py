@@ -27,7 +27,7 @@ class RTGDriver:
         self.last_seen=self.last_input=clock();self.last_seq=-1
         self.axes=dict(gantry=0.,trolley=0.,hoist=0.,roll=0.,yaw=0.)
         self.braking=False;self.returning=False;self.size_target=None;self.notice='';self.notice_until=0.
-        self.view='under';self.fov=140.;self.controller=RTGController(stage)
+        self.view='under';self.fov=90.;self.controller=RTGController(stage)
         self.trim=SpreaderTrim(stage,HOIST_PATH)
         self.hoist=stage.GetPrimAtPath(HOIST_PATH)
         attr=self.hoist.GetAttribute(ROLL_ATTR);self.roll=float(attr.Get() or 0) if attr else 0.
@@ -61,8 +61,8 @@ class RTGDriver:
         if type(payload.get('brake',False)) is not bool:raise ValueError('制动参数须为布尔值')
         view=payload.get('view',self.view);fov=payload.get('fov',self.fov)
         if view not in VIEWS:raise ValueError('无效RTG视角')
-        if isinstance(fov,bool) or not isinstance(fov,(float,int)) or not math.isfinite(fov) or not 40<=fov<=140:
-            raise ValueError('视野角度须在40°到140°之间')
+        if isinstance(fov,bool) or not isinstance(fov,(float,int)) or not math.isfinite(fov) or not 10<=fov<=90:
+            raise ValueError('视野角度须在10°到90°之间')
         if 'size_ft' in payload and (type(payload['size_ft']) is not int or payload['size_ft'] not in (20,40)):raise ValueError('吊具尺型只能为20或40尺')
         for name in ('lock','zero'):
             if name in payload and type(payload[name]) is not bool:raise ValueError('锁具和回零指令须为布尔值')

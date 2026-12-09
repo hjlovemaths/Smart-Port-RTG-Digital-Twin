@@ -556,7 +556,7 @@ DEVICE_PANEL_SELECTION_POLL_INTERVAL_SECONDS = 1.0 / 30.0
 CONTAINER_INFO_DATA_REFRESH_INTERVAL_SECONDS = 0.1
 WEATHER_ATTRIBUTE_SYNC_INTERVAL_SECONDS = 1.0 / 30.0
 TASK_ROUTE_INDICATOR_ROOT_PATH = "/World/LiveHUD/RTG_TASK_ROUTE_INDICATOR"
-TASK_PANEL_BAY_MAP_ROWS_LEFT_TO_RIGHT = (6, 5, 4, 3, 2, 1)
+TASK_PANEL_BAY_MAP_ROWS_LEFT_TO_RIGHT = (1, 2, 3, 4, 5, 6)
 USER_SIDE_VIEW_CAMERA_PATH = (
     "/World/PortAndRTG/Omniverse_User_View/Omniverse_User_View_data"
 )
@@ -1770,6 +1770,8 @@ def _render_floating_runinfo_bitmap(
     output_path: Path,
     clock_text: Optional[str] = None,
     level_key: str = RUNINFO_LEVEL_PROMPT,
+    *,
+    high_contrast: bool = False,
 ) -> bool:
     """Render one of the three transparent 3D RUNINFO panel variants."""
 
@@ -1807,7 +1809,7 @@ def _render_floating_runinfo_bitmap(
         draw.rounded_rectangle(
             panel_box,
             radius=corner_radius,
-            fill=style["fill"],
+            fill=(*style["fill"][:3], 255) if high_contrast else style["fill"],
             outline=style["outline"],
             width=int(3 * scale),
         )
@@ -1930,6 +1932,7 @@ def _render_floating_runinfo_bitmap(
                 line,
                 fill=style["body"],
                 font=body_font,
+                stroke_width=int(high_contrast),
             )
             y += line_height + line_gap
 
@@ -2089,7 +2092,7 @@ def _draw_fitted_text(
 def _task_panel_route_map_points(
     task: Dict[str, Any],
     *,
-    map_left: int,
+    stack_left: int,
     bottom: int,
     cell_w: int,
     cell_h: int,
@@ -2106,7 +2109,6 @@ def _task_panel_route_map_points(
     if endpoints is None:
         return None
 
-    left = lane_left + lane_w + gap
     row_columns = {
         row: column for column, row in enumerate(TASK_PANEL_BAY_MAP_ROWS_LEFT_TO_RIGHT)
     }
@@ -2126,7 +2128,7 @@ def _task_panel_route_map_points(
         # its destination tier has not been materialized yet.
         if column is None or tier < 1 or tier > 6:
             return None
-        x = left + column * (cell_w + gap) + cell_w * 0.5
+        x = stack_left + column * (cell_w + gap) + cell_w * 0.5
         y = bottom - tier * (cell_h + 9) + cell_h * 0.5
         return (float(x), float(y))
 
@@ -2479,7 +2481,80 @@ def _render_device_location_values_bitmap(
         return False
 
 
-def _render_work_mode_indicator_bitmap(mode: int, output_path: Path) -> bool:
+def author_textured_billboard(stage, mesh_path, material_path, texture_path, width, height,
+                              *, texture_attribute="rtg:workModeIndicatorTexture", unlit=False):
+    """Author the shared textured panel in the caller's edit layer."""
+    from pxr import Gf, Sdf, UsdGeom, UsdShade
+
+    panel = UsdGeom.Mesh.Define(stage, mesh_path)
+    panel_prim = panel.GetPrim()
+    half_w = width * 0.5
+    half_h = height * 0.5
+    panel.CreatePointsAttr(
+        [
+            Gf.Vec3f(half_w, 0.0, -half_h),
+            Gf.Vec3f(-half_w, 0.0, -half_h),
+            Gf.Vec3f(-half_w, 0.0, half_h),
+            Gf.Vec3f(half_w, 0.0, half_h),
+        ]
+    )
+    panel.CreateFaceVertexCountsAttr([4])
+    panel.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+    panel.CreateDoubleSidedAttr(True)
+    panel.CreateExtentAttr(
+        [Gf.Vec3f(-half_w, 0.0, -half_h), Gf.Vec3f(half_w, 0.0, half_h)]
+    )
+    st = UsdGeom.PrimvarsAPI(panel_prim).CreatePrimvar(
+        "st",
+        Sdf.ValueTypeNames.TexCoord2fArray,
+        UsdGeom.Tokens.faceVarying,
+    )
+    st.Set([Gf.Vec2f(0.0, 0.0), Gf.Vec2f(1.0, 0.0), Gf.Vec2f(1.0, 1.0), Gf.Vec2f(0.0, 1.0)])
+    panel_prim.CreateAttribute(
+        texture_attribute,
+        Sdf.ValueTypeNames.Asset,
+    ).Set(Sdf.AssetPath(str(texture_path)))
+
+    material = UsdShade.Material.Define(stage, material_path)
+    shader = UsdShade.Shader.Define(
+        stage, f"{material_path}/PreviewSurface"
+    )
+    shader.CreateIdAttr("UsdPreviewSurface")
+    shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.32)
+    shader.CreateInput("opacityThreshold", Sdf.ValueTypeNames.Float).Set(0.02)
+    texture = UsdShade.Shader.Define(
+        stage, f"{material_path}/Texture"
+    )
+    texture.CreateIdAttr("UsdUVTexture")
+    texture.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath(str(texture_path)))
+    texture.CreateInput("sourceColorSpace", Sdf.ValueTypeNames.Token).Set("sRGB")
+    reader = UsdShade.Shader.Define(
+        stage, f"{material_path}/Primvar_st"
+    )
+    reader.CreateIdAttr("UsdPrimvarReader_float2")
+    reader.CreateInput("varname", Sdf.ValueTypeNames.Token).Set("st")
+    texture.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(
+        reader.ConnectableAPI(), "result"
+    )
+    diffuse = shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f)
+    if unlit:
+        diffuse.Set(Gf.Vec3f(0.0))
+    else:
+        diffuse.ConnectToSource(texture.ConnectableAPI(), "rgb")
+    shader.CreateInput("emissiveColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(
+        texture.ConnectableAPI(), "rgb"
+    )
+    shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).ConnectToSource(
+        texture.ConnectableAPI(), "a"
+    )
+    material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+    UsdShade.MaterialBindingAPI.Apply(panel_prim).Bind(material)
+    UsdGeom.Imageable(panel_prim).MakeVisible()
+
+
+def _render_work_mode_indicator_bitmap(
+    mode: int, output_path: Path, *, device_name: str | None = None, label: str | None = None
+) -> bool:
     """Render one circular work-mode badge for the independent HUD indicator."""
 
     font_path = _find_cjk_font_path()
@@ -2541,8 +2616,13 @@ def _render_work_mode_indicator_bitmap(mode: int, output_path: Path) -> bool:
             draw.arc(arc_box, start, start + 62, fill=edge, width=7)
 
         title_font = ImageFont.truetype(str(font_path), 42)
-        code_font = ImageFont.truetype(str(font_path), 20)
-        title = WORK_MODE_LABELS.get(mode, "未知")
+        code_font = ImageFont.truetype(str(font_path), 30 if device_name else 20)
+        title = label or WORK_MODE_LABELS.get(mode, "未知")
+        if device_name:
+            draw.text(
+                (center, center - outer + 34), device_name,
+                font=code_font, fill=(236, 251, 255, 255), anchor="mm",
+            )
         icon_stroke = max(5, size // 58)
         icon_fill = (234, 250, 255, 245)
         icon_color = edge
@@ -2581,7 +2661,7 @@ def _render_work_mode_indicator_bitmap(mode: int, output_path: Path) -> bool:
             draw.ellipse((center - 68, center + 42, center - 38, center + 72), fill=icon_color)
             draw.arc((center + 28, center - 78, center + 78, center - 28), 270, 90, fill=icon_fill, width=icon_stroke)
         draw.text(
-            (center, center + outer - 8),
+            (center, center + outer - (34 if device_name else 8)),
             title,
             font=code_font,
             fill=(236, 251, 255, 255),
@@ -2864,6 +2944,8 @@ def _render_task_info_panel_bitmap(
     output_path: Path,
     *,
     route_phase: float = 0.0,
+    bay_label: str | None = None,
+    high_contrast: bool = False,
 ) -> bool:
     font_path = _find_cjk_font_path()
     if font_path is None:
@@ -2889,7 +2971,7 @@ def _render_task_info_panel_bitmap(
         draw.rounded_rectangle(
             panel_box,
             radius=12,
-            fill=(10, 38, 58, 248),
+            fill=(10, 38, 58, 255 if high_contrast else 248),
             outline=(130, 207, 232, 176),
             width=2,
         )
@@ -2909,11 +2991,11 @@ def _render_task_info_panel_bitmap(
 
         title_font = ImageFont.truetype(str(font_path), 42)
         badge_font = ImageFont.truetype(str(font_path), 26)
-        label_font = ImageFont.truetype(str(font_path), 28)
-        value_font = ImageFont.truetype(str(font_path), 31)
-        route_label_font = ImageFont.truetype(str(font_path), 24)
-        route_value_font = ImageFont.truetype(str(font_path), 36)
-        map_label_font = ImageFont.truetype(str(font_path), 24)
+        label_font = ImageFont.truetype(str(font_path), 34 if high_contrast else 28)
+        value_font = ImageFont.truetype(str(font_path), 36 if high_contrast else 31)
+        route_label_font = ImageFont.truetype(str(font_path), 30 if high_contrast else 24)
+        route_value_font = ImageFont.truetype(str(font_path), 42 if high_contrast else 36)
+        map_label_font = ImageFont.truetype(str(font_path), 30 if high_contrast else 24)
 
         draw.rectangle((0, 0, width, 104), fill=(22, 68, 91, 250))
         draw.text((40, 31), "作业信息", fill=(248, 252, 255, 255), font=title_font)
@@ -2953,7 +3035,7 @@ def _render_task_info_panel_bitmap(
             draw.text((x + 24, route_y + 16), label, fill=(198, 221, 232, 255), font=route_label_font)
             _draw_fitted_text(
                 draw,
-                (x + 24, route_y + 54),
+                (x + 24, route_y + (49 if high_contrast else 54)),
                 value,
                 route_value_font,
                 (196, 244, 255, 255),
@@ -2972,11 +3054,11 @@ def _render_task_info_panel_bitmap(
             color = (88, 222, 248, 255) if label == "箱号" else (246, 252, 255, 255)
             _draw_fitted_text(
                 draw,
-                (492, y - 2),
+                (478 if high_contrast else 492, y - 2),
                 value,
                 value_font,
                 color,
-                max_width=300,
+                max_width=262 if high_contrast else 300,
                 anchor="ra",
             )
             y += 55
@@ -2984,7 +3066,8 @@ def _render_task_info_panel_bitmap(
         pattern = str(task.get("bayMap") or "").strip()
         map_left = TASK_PANEL_BAY_MAP_LEFT_PX
         map_top = 276
-        draw.text((map_left, map_top), "贝位图", fill=(198, 221, 232, 255), font=label_font)
+        map_title = f"贝位图 · {bay_label}" if bay_label else "贝位图"
+        draw.text((map_left, map_top), map_title, fill=(198, 221, 232, 255), font=label_font)
         _draw_fitted_text(
             draw,
             (width - 44, map_top - 2),
@@ -2998,9 +3081,9 @@ def _render_task_info_panel_bitmap(
             cell_w = 54
             cell_h = 24
             gap = 16
-            lane_left = map_left + 6
+            stack_left = map_left + 6
+            lane_left = stack_left + len(TASK_PANEL_BAY_MAP_ROWS_LEFT_TO_RIGHT) * (cell_w + gap)
             lane_w = 42
-            left = lane_left + lane_w + gap
             bottom = height - 76
             try:
                 truck_icon = Image.open(TASK_PANEL_TRUCK_ICON_PATH).convert("RGBA")
@@ -3026,7 +3109,7 @@ def _render_task_info_panel_bitmap(
             source_marker, target_marker = _task_panel_slot_markers(task)
             for column_index, row_index in enumerate(TASK_PANEL_BAY_MAP_ROWS_LEFT_TO_RIGHT):
                 height_text = pattern[row_index - 1]
-                x = left + column_index * (cell_w + gap)
+                x = stack_left + column_index * (cell_w + gap)
                 stack_height = max(0, int(height_text))
                 draw.text((x + 16, bottom + 12), f"R{row_index}", fill=(198, 221, 232, 230), font=map_label_font)
                 for tier in range(1, stack_height + 1):
@@ -3042,7 +3125,7 @@ def _render_task_info_panel_bitmap(
             ):
                 _kind, target_row, target_tier = target_marker
                 target_column = TASK_PANEL_BAY_MAP_ROWS_LEFT_TO_RIGHT.index(target_row)
-                target_x = left + target_column * (cell_w + gap)
+                target_x = stack_left + target_column * (cell_w + gap)
                 target_y = bottom - target_tier * (cell_h + 9)
                 _draw_task_panel_dashed_slot(
                     draw,
@@ -3051,7 +3134,7 @@ def _render_task_info_panel_bitmap(
                 )
             route = _task_panel_route_map_points(
                 task,
-                map_left=map_left,
+                stack_left=stack_left,
                 bottom=bottom,
                 cell_w=cell_w,
                 cell_h=cell_h,
@@ -8611,7 +8694,7 @@ class OmniverseRtgTwinDriver:
     ) -> None:
         """Keep one independent, rotating current-work-mode badge visible."""
 
-        from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade
+        from pxr import Gf, Usd, UsdGeom
 
         mode_code = _work_mode_code(mode)
         self._work_mode_indicator_mode = mode_code
@@ -8681,68 +8764,10 @@ class OmniverseRtgTwinDriver:
             return
 
         with Usd.EditContext(stage, stage.GetSessionLayer()):
-            panel = UsdGeom.Mesh.Define(stage, WORK_MODE_INDICATOR_MESH_PATH)
-            panel_prim = panel.GetPrim()
-            half_w = WORK_MODE_INDICATOR_WIDTH_M * 0.5
-            half_h = WORK_MODE_INDICATOR_HEIGHT_M * 0.5
-            panel.CreatePointsAttr(
-                [
-                    Gf.Vec3f(half_w, 0.0, -half_h),
-                    Gf.Vec3f(-half_w, 0.0, -half_h),
-                    Gf.Vec3f(-half_w, 0.0, half_h),
-                    Gf.Vec3f(half_w, 0.0, half_h),
-                ]
+            author_textured_billboard(
+                stage, WORK_MODE_INDICATOR_MESH_PATH, WORK_MODE_INDICATOR_MATERIAL_PATH,
+                texture_path, WORK_MODE_INDICATOR_WIDTH_M, WORK_MODE_INDICATOR_HEIGHT_M,
             )
-            panel.CreateFaceVertexCountsAttr([4])
-            panel.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
-            panel.CreateDoubleSidedAttr(True)
-            panel.CreateExtentAttr(
-                [Gf.Vec3f(-half_w, 0.0, -half_h), Gf.Vec3f(half_w, 0.0, half_h)]
-            )
-            st = UsdGeom.PrimvarsAPI(panel_prim).CreatePrimvar(
-                "st",
-                Sdf.ValueTypeNames.TexCoord2fArray,
-                UsdGeom.Tokens.faceVarying,
-            )
-            st.Set([Gf.Vec2f(0.0, 0.0), Gf.Vec2f(1.0, 0.0), Gf.Vec2f(1.0, 1.0), Gf.Vec2f(0.0, 1.0)])
-            panel_prim.CreateAttribute(
-                "rtg:workModeIndicatorTexture",
-                Sdf.ValueTypeNames.Asset,
-            ).Set(Sdf.AssetPath(str(texture_path)))
-
-            material = UsdShade.Material.Define(stage, WORK_MODE_INDICATOR_MATERIAL_PATH)
-            shader = UsdShade.Shader.Define(
-                stage, f"{WORK_MODE_INDICATOR_MATERIAL_PATH}/PreviewSurface"
-            )
-            shader.CreateIdAttr("UsdPreviewSurface")
-            shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.32)
-            shader.CreateInput("opacityThreshold", Sdf.ValueTypeNames.Float).Set(0.02)
-            texture = UsdShade.Shader.Define(
-                stage, f"{WORK_MODE_INDICATOR_MATERIAL_PATH}/Texture"
-            )
-            texture.CreateIdAttr("UsdUVTexture")
-            texture.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath(str(texture_path)))
-            texture.CreateInput("sourceColorSpace", Sdf.ValueTypeNames.Token).Set("sRGB")
-            reader = UsdShade.Shader.Define(
-                stage, f"{WORK_MODE_INDICATOR_MATERIAL_PATH}/Primvar_st"
-            )
-            reader.CreateIdAttr("UsdPrimvarReader_float2")
-            reader.CreateInput("varname", Sdf.ValueTypeNames.Token).Set("st")
-            texture.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(
-                reader.ConnectableAPI(), "result"
-            )
-            shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(
-                texture.ConnectableAPI(), "rgb"
-            )
-            shader.CreateInput("emissiveColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(
-                texture.ConnectableAPI(), "rgb"
-            )
-            shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).ConnectToSource(
-                texture.ConnectableAPI(), "a"
-            )
-            material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
-            UsdShade.MaterialBindingAPI(panel_prim).Bind(material)
-            UsdGeom.Imageable(panel_prim).MakeVisible()
         self._work_mode_indicator_stage_id = id(stage)
         self._work_mode_indicator_rendered_mode = mode_code
         self._work_mode_indicator_last_render_at = now

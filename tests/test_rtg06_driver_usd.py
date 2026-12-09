@@ -204,7 +204,7 @@ class RTG06DriverTests(unittest.TestCase):
         self.assertAlmostEqual(shift[2], 0., places=5)
 
         for view in VIEWS:
-            for fov in (40, 140):
+            for fov in (10, 90):
                 state = self.step(view=view, fov=fov)
                 self.assertEqual(state['view'], view)
                 self.assertEqual(state['fov'], fov)
@@ -234,7 +234,7 @@ class RTG06DriverTests(unittest.TestCase):
 
     def test_input_validation_and_hoist_limit(self):
         driver = self.open_driver()
-        for payload in ({'seq': -1}, {'fov': 141}, {'gantry': True}, {'hoist': math.nan},
+        for payload in ({'seq': -1}, {'fov': 9}, {'fov': 91}, {'gantry': True}, {'hoist': math.nan},
                         {'trolley': 10 ** 400}, {'view': 'admin'}, {'brake': 0}, {'lock': True}):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 driver.command('itk06', payload)
@@ -280,6 +280,142 @@ class RTG06DriverTests(unittest.TestCase):
 
 
 class SurveyRTG06DriverTests(unittest.TestCase):
+    def test_measured_yard_travel_carries_to_a_distant_free_bay_and_avoids_stock(self):
+        from waigaoqiao_rtg06_motion import ALIGN_Z, rig_status
+
+        stage = Usd.Stage.Open(str(PROJECT / 'outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda'))
+        driver = RTG06Driver(stage, 'operator', {'expires': time.time() + 300}, view=PrivateView(stage))
+        self.addCleanup(driver.close)
+        motion = driver.motion
+        self.assertEqual(rig_status(stage)['limits_m']['gantry'], (-2.5, 2.5))
+        left, right = driver.state()['limits_m']['gantry']
+        self.assertAlmostEqual(left, -144.285, places=3)
+        self.assertAlmostEqual(right, 144.285, places=3)
+        travel = motion.yard_travel
+        stock = next((x, y, top) for x, y, top, _, _ in travel.obstacles
+                     if 25. < x < 80. and abs(y) < 3.)
+
+        def lock(value):
+            driver.command('operator', {'lock': value})
+            for _ in range(5):
+                driver.tick(.1)
+            self.assertEqual(driver.state()['locked'], value)
+
+        pick = motion.handoff_position(motion.box_floor)
+        motion.move(pick)
+        lock(True)
+        motion.move((*pick[:2], .6))
+        self.assertIn('堆箱', motion.move((*stock[:2], .6)))
+        self.assertEqual(motion.position[:2], pick[:2])
+        ceiling = motion.limits[2][1]
+        motion.move((*pick[:2], ceiling))
+        far = max(travel.slots.values(), key=lambda floor: abs(motion.handoff_position(floor)[0]))
+        destination = motion.handoff_position(far)
+        self.assertGreater(abs(destination[0]), 100.)
+        motion.move((*destination[:2], ceiling))
+        self.assertEqual(motion.position[:2], destination[:2])
+        with self.assertRaises(ValueError):
+            motion.set_lock(False)
+        motion.move(destination)
+        lock(False)
+        floor = UsdGeom.XformCache().GetLocalToWorldTransform(stage.GetPrimAtPath(SURVEY_BOX)).ExtractTranslation()
+        self.assertLess((floor - far).GetLength(), ALIGN_Z)
+
+        motion.move((*destination[:2], ceiling))
+        motion.move((*stock[:2], ceiling))
+        self.assertIn('堆箱', motion.move((*stock[:2], motion.limits[2][0])))
+        self.assertGreaterEqual(motion.position[2] - travel.spreader_size[2], stock[2])
+        motion.move((*stock[:2], ceiling))
+        for bound in (left, right):
+            motion.move((bound, 0., ceiling))
+            self.assertEqual(motion.position[0], bound)
+        with self.assertRaisesRegex(ValueError, '允许行程'):
+            motion.move((right + .01, 0., ceiling))
+
+    def test_manual_descent_from_reported_offset_centers_before_inserting(self):
+        stage = Usd.Stage.Open(str(PROJECT / 'outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda'))
+        driver = RTG06Driver(stage, 'operator', {'expires': time.time()+300}, view=PrivateView(stage))
+        self.addCleanup(driver.close)
+        motion = driver.motion
+        pickup = motion.handoff_position(motion.box_floor)
+        roof = pickup[2] + .09
+
+        def input_tick(**axes):
+            driver.command('operator', axes)
+            driver.tick(.05)
+
+        # Outside the guide radius the operator must correct the horizontal offset.
+        motion.move((-.20, .25, roof))
+        input_tick(hoist=-1)
+        self.assertIn('W 20 厘米', driver.state()['notice'])
+        self.assertIn('A 25 厘米', driver.state()['notice'])
+        self.assertAlmostEqual(motion.position[2], roof)
+
+        motion.move((-.02, -.11, roof))
+        input_tick(hoist=-1)
+        self.assertIn('保持 E', driver.state()['notice'])
+        partial = motion.position
+        self.assertLess(partial[1], -.09)
+        self.assertAlmostEqual(partial[2], roof)
+        input_tick()
+        self.assertEqual(motion.position, partial)
+        for _ in range(24):
+            input_tick(hoist=-1)
+            if motion.position[2] < roof-1e-6:
+                self.assertLess(math.hypot(*motion.position[:2]), .0015)
+        self.assertAlmostEqual(motion.position[2], pickup[2])
+        self.assertIn('已插入', driver.state()['notice'])
+        input_tick(lock=True)
+        for _ in range(10):
+            input_tick()
+        self.assertTrue(driver.state()['locked'])
+
+    def test_four_heads_enter_openings_before_flipping_and_clear_before_travel(self):
+        stage = Usd.Stage.Open(str(PROJECT / 'outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda'))
+        driver = RTG06Driver(stage, 'operator', {'expires': time.time()+300}, view=PrivateView(stage))
+        self.addCleanup(driver.close)
+        motion = driver.motion
+        fittings = stage.GetPrimAtPath(SURVEY_BOX+'/UpperFittings/TopCornerCastings')
+        openings = fittings.GetAttribute('smartPort:openingCenters').Get()
+        pick = motion.handoff_position(motion.box_base)
+        motion.move((.04, 0, pick[2]))
+        with self.assertRaises(ValueError):
+            motion.set_lock(True)
+        motion.move((.02, 0, motion.position[2]))
+        motion.move((.02, 0, pick[2]))
+        seated = motion.position
+        def corners():
+            cache = UsdGeom.XformCache()
+            box_inverse = cache.GetLocalToWorldTransform(fittings).GetInverse()
+            for n, opening in enumerate(openings):
+                mesh = UsdGeom.Mesh.Get(stage, SURVEY_SPREADER+f'/LockHead_{n+1}')
+                xf = cache.GetLocalToWorldTransform(mesh.GetPrim()) * box_inverse
+                yield [xf.Transform(Gf.Vec3d(p))-opening for p in mesh.GetPointsAttr().Get()]
+        for points in corners():
+            self.assertAlmostEqual(min(p[2] for p in points), -.09, places=5)
+            for x,y,z in points:
+                self.assertLess(math.hypot(x, max(0., abs(y)-.03025)), .03175-.0015)
+        motion.set_lock(True)
+        first_head = next(corners())
+        tip_index = min(range(len(first_head)), key=lambda i: first_head[i][2])
+        motion.advance_lock(.225)
+        self.assertFalse(motion.locked)
+        self.assertEqual(motion.state()['lock_transition'], 'closing')
+        motion.move((.02, 0, pick[2]+.2))
+        self.assertEqual(motion.position, seated)
+        motion.advance_lock(.225)
+        for points in corners():
+            self.assertGreater(max(abs(p[0]) for p in points), .03175)
+            self.assertLess(max(p[2] for p in points), -.012)
+        self.assertGreater(next(corners())[tip_index][2], first_head[tip_index][2])
+        self.assertTrue(motion.locked)
+        motion.set_lock(False)
+        motion.advance_lock(.45)
+        for points in corners():
+            self.assertAlmostEqual(min(p[2] for p in points), -.09, places=5)
+        motion.move((.02, 0, pick[2]))
+        self.assertEqual(motion.position, seated)
+
     def test_both_browser_roles_share_kit_ownership_and_keep_their_stream_ports(self):
         stage = Usd.Stage.Open(str(PROJECT / 'outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda'))
         session = {'expires': time.time() + 300}
@@ -324,7 +460,10 @@ class SurveyRTG06DriverTests(unittest.TestCase):
         for _ in range(6):
             driver.command('itk06', {'hoist': -1.})
             driver.tick(.1)
-        self.assertTrue(driver.command('itk06', {'lock': True})['locked'])
+        self.assertEqual(driver.command('itk06', {'lock': True})['lock_transition'], 'closing')
+        for _ in range(5):
+            driver.tick(.1)
+        self.assertTrue(driver.state()['locked'])
         for _ in range(10):
             driver.command('itk06', {'hoist': 1.})
             driver.tick(.1)
@@ -343,7 +482,10 @@ class SurveyRTG06DriverTests(unittest.TestCase):
         gantry, trolley, hoist = motion.handoff_position(motion.yard_supports[1])
         self.assertEqual(motion.move((gantry, trolley, motion.position[2])), '')
         motion.move((gantry, trolley, hoist))
-        self.assertFalse(driver.command('itk06', {'lock': False})['locked'])
+        self.assertEqual(driver.command('itk06', {'lock': False})['lock_transition'], 'opening')
+        for _ in range(5):
+            driver.tick(.1)
+        self.assertFalse(driver.state()['locked'])
         driver.close()
         self.assertEqual(session.ExportToString(), before_session)
         self.assertEqual(rope.GetPointsAttr().Get(), before_rope)

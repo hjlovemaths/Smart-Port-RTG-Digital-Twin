@@ -22,8 +22,9 @@ def _status(runtime, equipment):
         sts = status[0]
         positions = {axis: sts["positions"][axis[:-2]] for axis in AXES if axis[:-2] in sts["positions"]}
         limits = {axis: sts["limits"][axis[:-2]] for axis in positions}
-        moving = not sts["stopped"] and (sts["positions"] != sts["targets"] or sts.get("guide_flaps", {}).get("moving", False))
-        return positions, limits, moving
+        spreader = sts.get("guide_flaps", {})
+        moving = not sts["stopped"] and (sts["positions"] != sts["targets"] or spreader.get("moving") or spreader.get("size_moving"))
+        return positions, limits, moving, sts["stopped"]
     rtg = runtime.equipment_status({"equipment": "rtg"}, simulation=True)["rtg"]
     if "positions_m" not in rtg:
         raise ValueError("主 RTG 轴状态不可用：" + rtg["error"])
@@ -32,23 +33,25 @@ def _status(runtime, equipment):
     positions = rtg["positions_m"]
     for axis in ("gantry_m", "hoist_m"):
         positions[axis] = round(positions[axis], 4)
-    return positions, rtg["limits"], runtime.motion is not None
+    return positions, rtg["limits"], runtime.motion is not None, False
 
 
 def state(runtime, equipment="rtg"):
     if equipment not in DEVICES:
         raise ValueError("请选择主 RTG、STS_01 或 STS_08。")
-    positions, limits, moving = _status(runtime, equipment)
+    positions, limits, moving, stopped = _status(runtime, equipment)
     operation = runtime.operations.get(getattr(runtime, _motion_slot(equipment)))
     active_capture = runtime.operations.get(runtime.sim_capture_id)
     capture = active_capture if active_capture and active_capture.get("equipment") == equipment else None
-    return {
+    result = {
         "equipment": equipment,
         "positions_m": positions,
         "limits": limits,
         "busy": moving,
+        "stopped": stopped,
         "operation": operation,
-        "guide_flaps": runtime.sts_guide_state() if equipment == "sts08" else None,
+        "guide_flaps": runtime.sts_guide_state(STS_DEVICES[equipment])
+        if equipment in STS_DEVICES and imported_sts.cad_crane(runtime.stage, STS_DEVICES[equipment]) else None,
         "pointcloud": {
             "mounts": sim_pointcloud.mount_settings(equipment),
             "busy": bool(active_capture and active_capture["status"] == "running"),
@@ -58,6 +61,23 @@ def state(runtime, equipment="rtg"):
             else sim_pointcloud.latest_result(runtime.project_root, equipment),
         },
     }
+    if equipment == 'rtg':
+        from waigaoqiao_iecs_runtime import survey_layout
+
+        if survey_layout(runtime.stage):
+            from rtg_plc_scene_driver import get_rtg_plc_status
+            from waigaoqiao_twin_driver import twin_status
+
+            from waigaoqiao_rtg_control import active_control
+
+            control = active_control(runtime.stage)
+            result.update(device_name='RTG06', plc=get_rtg_plc_status(), twin=twin_status(runtime.stage),
+                          manual_lease=bool(getattr(runtime, 'survey_manual', None)),
+                          busy=result['busy'] or bool(control and control.owner != 'sim'))
+            job = runtime.operations.get(getattr(runtime, 'survey_link_job', None))
+            if job:
+                result['link_job'] = {key: job[key] for key in ('status', 'error') if key in job}
+    return result
 
 
 def _sts_motion(runtime, equipment):
@@ -151,6 +171,23 @@ def command(runtime, payload):
     sts = equipment in STS_DEVICES
     label = DEVICES[equipment]
     action = payload.get("action")
+    if equipment == 'rtg' and isinstance(action, str) and action.startswith(('plc_', 'twin_')):
+        from waigaoqiao_iecs_runtime import survey_layout
+        from .project_interfaces import load, survey_twin
+
+        if not survey_layout(runtime.stage):
+            raise ValueError('此调试入口用于外高桥 RTG06')
+        prefix, command_name = action.split('_', 1)
+        if prefix == 'plc' and command_name in {'start', 'connect', 'reconnect', 'stop', 'disconnect', 'physics_on', 'physics_off'}:
+            from .plc_interface import control_plc_zmq
+
+            result = control_plc_zmq(runtime, {'action': command_name}, load)
+            runtime.survey_link_job = result.get('operation_id')
+        elif prefix == 'twin' and command_name in {'start', 'simulate', 'monitor', 'stop'}:
+            survey_twin(runtime, command_name)
+        else:
+            raise ValueError('无效的外高桥调试指令')
+        return state(runtime, equipment)
     if action == "focus":
         view = {"target": "sts", "crane_id": label} if sts else {"target": "rtg"}
         runtime.set_view(dict(view, view="angled", follow=True))
@@ -158,21 +195,29 @@ def command(runtime, payload):
     if action == "stop":
         if sts:
             stop_sts_motion(runtime, equipment)
-            if equipment == "sts08":
-                runtime.stop_equipment({"equipment": "sts", "crane_id": label})
+            runtime.stop_equipment({"equipment": "sts", "crane_id": STS_DEVICES[equipment]})
         elif runtime.motion and runtime.motion["id"] == runtime.sim_motion_id:
             runtime._cancel_motion()
+        if not sts and getattr(runtime, 'survey_manual', None):
+            runtime.close_survey_manual()
+        return state(runtime, equipment)
+    if sts and action == "resume_sts":
+        runtime.resume_sts(STS_DEVICES[equipment])
         return state(runtime, equipment)
     if action == "scan_view":
         _scan_view(runtime, equipment)
         return state(runtime, equipment)
-    if equipment == "sts08" and action == "view_spreader_guides":
-        runtime.set_view({"target": "spreader", "device_path": imported_sts.CRANE_PATH + "/HongKongSpreader/spreader",
+    cad = imported_sts.cad_crane(runtime.stage, STS_DEVICES[equipment]) if sts else None
+    if cad and action == "view_spreader_guides":
+        runtime.set_view({"target": "spreader", "device_path": cad.GetPath().AppendPath("HongKongSpreader/spreader").pathString,
                           "view": "angled", "azimuth_deg": 175, "elevation_deg": 15,
                           "distance_m": 9, "field_of_view_deg": 55, "follow": True})
         return state(runtime, equipment)
-    if equipment == "sts08" and action in {"lock_spreader", "unlock_spreader"}:
-        runtime.set_sts_spreader_lock(action == "lock_spreader")
+    if cad and action in {"lock_spreader", "unlock_spreader"}:
+        runtime.set_sts_spreader_lock(action == "lock_spreader", STS_DEVICES[equipment])
+        return state(runtime, equipment)
+    if cad and action == "set_spreader_size":
+        runtime.set_sts_spreader_size(payload.get("size_ft"), STS_DEVICES[equipment])
         return state(runtime, equipment)
     if action == "capture_pointcloud":
         _start_capture(runtime, equipment, payload.get("range_m"))
@@ -181,7 +226,7 @@ def command(runtime, payload):
     axis = payload.get("axis")
     if action not in ("move", "jog") or not isinstance(axis, str) or axis not in AXES:
         raise ValueError(f"请选择有效的 {label} 轴和调试动作。")
-    positions, limits, moving = _status(runtime, equipment)
+    positions, limits, moving, _ = _status(runtime, equipment)
     if axis not in limits:
         raise ValueError(f"{label} 不支持{AXES[axis]}调试。")
     if moving:

@@ -12,8 +12,12 @@
     defaultPrim = "World"
     metersPerUnit = 1
     subLayers = [
+        @../../omniverse/scenes/waigaoqiao_reference_facilities.usdc@,
+        @./Waigaoqiao_Quay_Lanes.usdc@,
         @./Waigaoqiao_STS_Operations.usda@,
         @./Waigaoqiao_Trucks.usda@,
+        @./Waigaoqiao_Parking.usdc@,
+        @./Waigaoqiao_YardRTGs.usdc@,
         @./Waigaoqiao_Population.usdc@,
         @./Waigaoqiao_Port.usdc@,
         @./Waigaoqiao_SiteData.usdc@
@@ -1581,155 +1585,127 @@ over "World"
             def Scope "STS_07"
             {
                 custom string smartPort:deviceId = "STS_07"
-                custom rel smartPort:geometry = </World/STSControls/STS_07>
-                custom double3 smartPort:siteAnchor = (549.0815281579693, 563.5147111063387, 0.105)
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_07>
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
-                custom string smartPort:sourcePrim = "/World/STSControls/STS_07"
-                custom double sts:trackGaugeMeters = 23.309999772012247
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_07"
             }
 
             def Scope "STS_15"
             {
                 custom string smartPort:deviceId = "STS_15"
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_15>
-                custom double3 smartPort:siteAnchor = (824.4159484170434, 414.6525029385183, 0.105)
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
                 custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_15"
-                custom double sts:trackGaugeMeters = 23.309999772012247
             }
 
             def Scope "STS_16"
             {
                 custom string smartPort:deviceId = "STS_16"
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_16>
-                custom double3 smartPort:siteAnchor = (855.204142375726, 398.0065691178355, 0.105)
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
                 custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_16"
-                custom double sts:trackGaugeMeters = 23.309999772012247
             }
 
             def Scope "STS_03"
             {
                 custom string smartPort:deviceId = "STS_03"
-                custom rel smartPort:geometry = </World/STSControls/STS_03>
-                custom double3 smartPort:siteAnchor = (-93.9518942362264, 911.176928904028, 0.105)
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_03>
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
-                custom string smartPort:sourcePrim = "/World/STSControls/STS_03"
-                custom double sts:trackGaugeMeters = 23.309999772012247
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_03"
             }
 
             def Scope "STS_14"
             {
                 custom string smartPort:deviceId = "STS_14"
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_14>
-                custom double3 smartPort:siteAnchor = (794.5074171428948, 430.82283865003876, 0.105)
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
                 custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_14"
-                custom double sts:trackGaugeMeters = 23.309999772012247
             }
 
             def Scope "STS_09"
             {
                 custom string smartPort:deviceId = "STS_09"
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_09>
-                custom double3 smartPort:siteAnchor = (182.2621887073816, 761.8391226270452, 0.105)
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
                 custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_09"
-                custom double sts:trackGaugeMeters = 23.309999772012247
             }
 
             def Scope "STS_08"
             {
                 custom string smartPort:deviceId = "STS_08"
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_08>
-                custom double3 smartPort:siteAnchor = (151.47399474869917, 778.4850564477281, 0.105)
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
                 custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_08"
-                custom double sts:trackGaugeMeters = 23.309999772012247
             }
 
             def Scope "STS_05"
             {
                 custom string smartPort:deviceId = "STS_05"
-                custom rel smartPort:geometry = </World/STSControls/STS_05>
-                custom double3 smartPort:siteAnchor = (488.3848029251382, 596.330980638542, 0.105)
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_05>
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
-                custom string smartPort:sourcePrim = "/World/STSControls/STS_05"
-                custom double sts:trackGaugeMeters = 23.309999772012247
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_05"
             }
 
             def Scope "STS_01"
             {
                 custom string smartPort:deviceId = "STS_01"
-                custom rel smartPort:geometry = </World/STSControls/STS_01>
-                custom double3 smartPort:siteAnchor = (-154.64861946905745, 943.9931984362313, 0.105)
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_01>
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
-                custom string smartPort:sourcePrim = "/World/STSControls/STS_01"
-                custom double sts:trackGaugeMeters = 23.309999772012247
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_01"
             }
 
             def Scope "STS_02"
             {
                 custom string smartPort:deviceId = "STS_02"
-                custom rel smartPort:geometry = </World/STSControls/STS_02>
-                custom double3 smartPort:siteAnchor = (-123.86042551037502, 927.3472646155485, 0.105)
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_02>
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
-                custom string smartPort:sourcePrim = "/World/STSControls/STS_02"
-                custom double sts:trackGaugeMeters = 23.309999772012247
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_02"
             }
 
             def Scope "STS_11"
             {
                 custom string smartPort:deviceId = "STS_11"
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_11>
-                custom double3 smartPort:siteAnchor = (242.95891394021265, 729.022853094842, 0.105)
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
                 custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_11"
-                custom double sts:trackGaugeMeters = 23.309999772012247
             }
 
             def Scope "STS_10"
             {
                 custom string smartPort:deviceId = "STS_10"
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_10>
-                custom double3 smartPort:siteAnchor = (212.17071998153023, 745.6687869155248, 0.105)
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
                 custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_10"
-                custom double sts:trackGaugeMeters = 23.309999772012247
             }
 
             def Scope "STS_13"
             {
                 custom string smartPort:deviceId = "STS_13"
                 custom rel smartPort:geometry = </World/ImportedCranes/STS_13>
-                custom double3 smartPort:siteAnchor = (763.7192231842124, 447.46877247072155, 0.105)
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
                 custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_13"
-                custom double sts:trackGaugeMeters = 23.309999772012247
             }
 
             def Scope "STS_04"
             {
                 custom string smartPort:deviceId = "STS_04"
-                custom rel smartPort:geometry = </World/STSControls/STS_04>
-                custom double3 smartPort:siteAnchor = (457.5966089664558, 612.9769144592248, 0.105)
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_04>
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
-                custom string smartPort:sourcePrim = "/World/STSControls/STS_04"
-                custom double sts:trackGaugeMeters = 23.309999772012247
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_04"
             }
 
             def Scope "RTG_06"
@@ -1744,23 +1720,19 @@ over "World"
             def Scope "STS_06"
             {
                 custom string smartPort:deviceId = "STS_06"
-                custom rel smartPort:geometry = </World/STSControls/STS_06>
-                custom double3 smartPort:siteAnchor = (518.2933341992868, 580.1606449270216, 0.105)
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_06>
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
-                custom string smartPort:sourcePrim = "/World/STSControls/STS_06"
-                custom double sts:trackGaugeMeters = 23.309999772012247
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_06"
             }
 
             def Scope "STS_12"
             {
                 custom string smartPort:deviceId = "STS_12"
-                custom rel smartPort:geometry = </World/STSControls/STS_12>
-                custom double3 smartPort:siteAnchor = (-63.16370027754397, 894.5309950833453, 0.105)
+                custom rel smartPort:geometry = </World/ImportedCranes/STS_12>
                 custom string smartPort:siteArea = "Project main quay rail"
                 custom string smartPort:sitePlacement = "simulated"
-                custom string smartPort:sourcePrim = "/World/STSControls/STS_12"
-                custom double sts:trackGaugeMeters = 23.309999772012247
+                custom string smartPort:sourcePrim = "/World/ImportedCranes/STS_12"
             }
         }
     }
@@ -1783,7 +1755,7 @@ over "World"
         {
             color3f inputs:color = (1, 1, 1)
             float inputs:exposure = 0
-            float inputs:intensity = 650
+            float inputs:intensity = 1150
             asset inputs:texture:file = @./textures/waigaoqiao_daylight.exr@
             token inputs:texture:format = "latlong"
             float3 xformOp:rotateXYZ = (0, 0, 18)
@@ -1794,7 +1766,8 @@ over "World"
         {
             float inputs:angle = 0.65
             color3f inputs:color = (1, 0.95, 0.86)
-            float inputs:intensity = 2200
+            float inputs:intensity = 950
+            float inputs:specular = 0.65
             float3 xformOp:rotateXYZ = (48, -22, -38)
             uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
         }

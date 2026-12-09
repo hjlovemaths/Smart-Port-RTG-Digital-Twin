@@ -1,0 +1,87 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    startTimeCode = 1
+    endTimeCode = 925
+    framesPerSecond = 24
+    timeCodesPerSecond = 24
+    metersPerUnit = 1
+    upAxis = "Z"
+    subLayers = [@./rtg220_cad.usda@, @./smart_port.usda@]
+)
+
+over "World"
+{
+    over "PortAndRTG"
+    {
+        over "RTG_01" (active = false) {}
+        over "RTG_02" (active = false) {}
+        over "RTG_03" (active = false) {}
+        over "RTG_04" (active = false) {}
+        over "RTG_06" (active = false) {}
+        over "RTG_07" (active = false) {}
+        over "RTG_08" (active = false) {}
+        over "RTG_09" (active = false) {}
+        over "RTG_10" (active = false) {}
+        over "RTG_11" (active = false) {}
+        over "RTG_12" (active = false) {}
+        over "RTG_13" (active = false) {}
+        over "RTG_14" (active = false) {}
+        over "RTG_15" (active = false) {}
+        over "RTG_16" (active = false) {}
+        over "RTG_17" (active = false) {}
+        over "RTG_18" (active = false) {}
+        over "RTG_19" (active = false) {}
+        over "RTG_20" (active = false) {}
+        over "RTG_21" (active = false) {}
+        over "RTG_22" (active = false) {}
+        over "RTG_23" (active = false) {}
+        over "RTG_24" (active = false) {}
+        over "ParkedRtgPrototype" (active = false) {}
+        over "RTG_STATIC_LEFT" (active = false) {}
+        over "RTG_STATIC_RIGHT" (active = false) {}
+        over "SMART_PORT_STATIC_RTG_YARD_M60" (active = false) {}
+        over "SMART_PORT_STATIC_RTG_YARD_M30" (active = false) {}
+        over "SMART_PORT_STATIC_RTG_YARD_P30" (active = false) {}
+        over "SMART_PORT_STATIC_RTG_YARD_P60" (active = false) {}
+        over "SMART_PORT_STATIC_RTG_YARD_P90" (active = false) {}
+        over "SMART_PORT_STATIC_RTG_HOIST_ROPES" (active = false) {}
+
+        over "RTG_PRIMARY_DYNAMIC" (
+            displayName = "RTG_220"
+        )
+        {
+            custom string smartPort:deviceId = "RTG_220"
+
+            over "ANIM_CTRL_RTG_GANTRY_TRAVEL"
+            {
+                # Initial pose at 4C/004 on the PLC-controlled corridor.
+                double3 xformOp:translate = (-0.1567560012037, 390.5, 0)
+            }
+        }
+    }
+
+    over "PortNightHardware"
+    {
+        over "RTG" (active = false) {}
+    }
+
+    over "SMART_PORT_QUAY_YARD_TRAFFIC_LAYOUT"
+    {
+        over "SMART_PORT_QUAY_YARD_TRAFFIC_INTERSECTION_NIGHT_LIGHTS"
+        {
+            over "PortNightVisibility"
+            {
+                over "RTG" (active = false) {}
+            }
+        }
+    }
+
+    over "RTGPhysics"
+    {
+        over "GantryTravelJoint"
+        {
+            float drive:linear:physics:targetPosition = 390.5
+        }
+    }
+}

@@ -5,6 +5,14 @@ from sts_control import STSController
 from sts_unload_task import UnloadTask,SHIP,BOX,bounds,translate
 
 
+CAD_TRANSIT_Z = 24.0  # Box-top elevation clears the CAD portal's low transverse girders.
+
+
+def quay_clear_height(pick_z, place_z, height, *, cad):
+    clearance = max(pick_z, place_z) + height + 1.5
+    return max(clearance, CAD_TRANSIT_Z) if cad else clearance
+
+
 class ShipPickup(UnloadTask):
     def __init__(self,stage,layer,box_path=BOX,defer_pick=False,size_ft=40,defer_sts=False,*,animate_source=True):
         self.stage=stage;self.layer=layer;self.box_path=box_path
@@ -15,6 +23,9 @@ class ShipPickup(UnloadTask):
         self.animate_source=animate_source
         box=bounds(stage,box_path)
         self.source=box.GetMidpoint();self.height=box.GetSize()[2]
+        size = box.GetSize()
+        self.width, self.length = sorted((size[0], size[1]))
+        self.cad = False
         # heading is absolute (long side along Y at zero), not an extra
         # rotation on top of the source asset's inherited orientation.
         self.source_heading=90. if box.GetSize()[0]>box.GetSize()[1] else 0.
@@ -38,6 +49,11 @@ class ShipPickup(UnloadTask):
     def bind_sts(self,controller,prepare_pick=False):
         self.c=controller
         self.c.set_spreader_size(self.size_ft)
+        self.cad = hasattr(controller, 'cargo_pose')
+        fit_cargo = getattr(controller, 'configure_cargo_geometry', None)
+        if self.cad and fit_cargo and self.width < 2.0 and self.length < (4.0 if self.size_ft == 20 else 8.0):
+            # The legacy port has scaled 20-ft and 40-ft demonstration boxes.
+            fit_cargo(self.length, self.width)
         self.clear_z=max(self.pick[2]+self.height+1.5,self.contact()[2])
         if prepare_pick:
             self.pick_pose=self.pose(self.pick)
@@ -45,6 +61,9 @@ class ShipPickup(UnloadTask):
 
     def configure(self,truck_center,deck_top):
         self.place=Gf.Vec3d(truck_center[0],truck_center[1],deck_top+self.height)
+        if self.cad:
+            self.clear_z = quay_clear_height(self.pick[2], self.place[2], self.height, cad=True)
+            self.pick_high = self.pose(Gf.Vec3d(self.pick[0], self.pick[1], self.clear_z))
         self.place_pose=self.pose(self.place)
         self.place_high=self.pose(Gf.Vec3d(self.place[0],self.place[1],self.clear_z))
         self.phase='Raise clear';self.c.command(hoist=self.pick_high['hoist'])
@@ -60,11 +79,11 @@ class ShipPickup(UnloadTask):
             return self.c.cargo_pose(point)
         return super().pose(point)
 
-    def configure_loading(self,truck_center,ship_center):
+    def configure_loading(self,truck_center,ship_center,*,deck_top=.685):
         self.loading=True
-        self.pick=Gf.Vec3d(truck_center[0],truck_center[1],.685+self.height)
+        self.pick=Gf.Vec3d(truck_center[0],truck_center[1],deck_top+self.height)
         self.place=Gf.Vec3d(*ship_center)+Gf.Vec3d(0,0,self.height/2)
-        self.clear_z=max(self.pick[2],self.place[2])+self.height+1.5
+        self.clear_z=quay_clear_height(self.pick[2],self.place[2],self.height,cad=self.cad)
         self.pick_pose=self.pose(self.pick);self.place_pose=self.pose(self.place)
         self.pick_high=self.pose(Gf.Vec3d(self.pick[0],self.pick[1],self.clear_z))
         self.place_high=self.pose(Gf.Vec3d(self.place[0],self.place[1],self.clear_z))

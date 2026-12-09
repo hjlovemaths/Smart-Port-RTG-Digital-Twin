@@ -30,6 +30,8 @@ def _yard_id(value):
 class ExternalDispatch:
     QC_IN = {114, 120, 123, 127, 146, 156}
     RTG_IN = {211, 219, 220, 222, 226, 229, 235, 243}
+    size_ft = 20
+    size_code = 1
 
     def __init__(self, runtime, config, guard=None):
         self.runtime = runtime
@@ -37,14 +39,7 @@ class ExternalDispatch:
         self.guard = guard
         self.vehicle_id = f'ITT-{config.truck_number:03d}'
         self.vehicle_type = config.vehicle_type
-        self.sources = {p.rsplit('/L', 1)[1]: p for p in runtime.ship_slots
-                        if '/StructureSlots/' in p and int(p.rsplit('/L', 1)[1][:-4]) % 2}
-        if runtime.size_ft != 20 or not self.sources:
-            raise ValueError('真实 IECS 联调需要 6.6 船图和 STS_01 可达的 20 尺顶层箱位')
-        from iecs_ship_pickup import bounds
-        height = bounds(runtime.stage, next(iter(self.sources.values()))).GetSize()[2]
-        target = next(runtime.free_yard_slots(height), None)
-        self.sample = {'ship_slot': next(iter(self.sources)), 'yard_slot': target['id'] if target else ''}
+        self.sources, self.sample = self.scene_slots()
         self.order_id = ''
         self.qc = self.rtg = None
         self.vehicle_task = None
@@ -73,6 +68,17 @@ class ExternalDispatch:
             self.aiv = AivPilot(self)
         self.transport = ExternalHTTP(config, self.health)
 
+    def scene_slots(self):
+        runtime = self.runtime
+        sources = {p.rsplit('/L', 1)[1]: p for p in runtime.ship_slots
+                   if '/StructureSlots/' in p and int(p.rsplit('/L', 1)[1][:-4]) % 2}
+        if runtime.size_ft != self.size_ft or not sources:
+            raise ValueError('真实 IECS 联调需要 6.6 船图和 STS_01 可达的 20 尺顶层箱位')
+        from iecs_ship_pickup import bounds
+        height = bounds(runtime.stage, next(iter(sources.values()))).GetSize()[2]
+        target = next(runtime.free_yard_slots(height), None)
+        return sources, {'ship_slot': next(iter(sources)), 'yard_slot': target['id'] if target else ''}
+
     @property
     def engine(self):
         return self.runtime.engine
@@ -94,7 +100,7 @@ class ExternalDispatch:
             'peer': self.config.callback, 'last_seen': self.last_seen,
             'last_callback': self.last_callback, 'callback_error': self.callback_error,
             'qc': self.config.qc, 'rtg': self.config.rtg, 'vehicle': self.config.vehicle,
-            'truck_number': self.config.truck_number, 'vehicle_type': self.vehicle_type,
+            'truck_number': self.config.truck_number, 'vehicle_type': self.vehicle_type, 'size_ft': self.size_ft,
             'fault': self.fault, 'sample': self.sample,
             'phase': phase, 'status': status,
             'step': order['step'] if order else None, 'qc_ready': bool(order and order['step']==1),
@@ -269,7 +275,7 @@ class ExternalDispatch:
             raise ValueError('箱号应为大写字母或数字')
         source = _id(task.get('oisVlocation'),'oisVlocation')
         if source not in self.sources:
-            raise ValueError('船箱位不在 STS_01 可达的 20 尺顶层箱位内')
+            raise ValueError(f'船箱位不在 {self.size_ft} 尺可达顶层箱位内')
         if task.get('vehicleType', 'ITK') != self.vehicle_type:
             raise ValueError(f'本轮车辆类型必须为 {self.vehicle_type}')
         if task.get('soaTruckHb') and str(task['soaTruckHb']) != self.config.vehicle:
@@ -278,13 +284,17 @@ class ExternalDispatch:
             self.aiv.check_qc(task)
         if self.guard:
             self.guard()
-        self.order_id = self.runtime.submit_order('unload', 'QC:'+task['taskId'],
-                            source_path=self.sources[source], container_id=box, vehicle_id=self.vehicle_id)
+        self.order_id = self.submit_unload(source, box, task['taskId'])
         self.qc = task
         self.order['external_ship_slot'] = source
-        self.runtime.pickups[self.order_id].allow_place = self.allow_landing
         self.send(115,'QC','桥吊接单',taskId=task['taskId'],operationStatus=2,
                   reportTime=payload.get('curTime',''),checkResultMsg='')
+
+    def submit_unload(self, source, box, task_id):
+        oid = self.runtime.submit_order('unload', 'QC:'+task_id, source_path=self.sources[source],
+                                        container_id=box, vehicle_id=self.vehicle_id)
+        self.runtime.pickups[oid].allow_place = self.allow_landing
+        return oid
 
     def accept_rtg(self, payload):
         task = self.task(payload, 211)
@@ -300,8 +310,8 @@ class ExternalDispatch:
         for field in ('vehicleNo','soaTruckHb'):
             if task.get(field) and str(task[field])!=self.config.vehicle:
                 raise ValueError('RTG 任务车号不匹配')
-        if task.get('soaCntrSize') not in (None,'',20,'20') or task.get('soaTruckType','ITK') != self.vehicle_type:
-            raise ValueError(f'RTG 任务须匹配 20 尺箱和 {self.vehicle_type} 车辆类型')
+        if task.get('soaCntrSize') not in (None,'',self.size_ft,str(self.size_ft)) or task.get('soaTruckType','ITK') != self.vehicle_type:
+            raise ValueError(f'RTG 任务须匹配 {self.size_ft} 尺箱和 {self.vehicle_type} 车辆类型')
         target_id = _yard_id(task.get('soaTcntrPos'))
         if self.aiv:
             self.aiv.check_rtg(task, target_id)
@@ -309,8 +319,16 @@ class ExternalDispatch:
         if bay_map is not None:
             if not isinstance(bay_map,str) or not re.fullmatch(r'[0-9]{6}',bay_map):
                 raise ValueError('目标贝位箱层图应为六位数字字符串')
-            if bay_map[0]!='0':
-                raise ValueError('IECS 箱层图显示目标首排有箱')
+            row = int(target_id.split('/')[1][1:])
+            if bay_map[row-1]!='0':
+                raise ValueError('IECS 箱层图显示目标排有箱')
+        self.set_yard_target(target_id)
+        self.rtg = task
+        self.engine.event('target_confirmed', order=self.order_id, target=target_id)
+        self.send(212,'RTG','RTG 接单',taskId=task['taskId'],tosTaskId=task.get('tosTaskId',self.tos),
+                  operationStatus=2,reportTime=payload.get('curTime',''),checkResultMsg='')
+
+    def set_yard_target(self, target_id):
         height = self.runtime.pickups[self.order_id].height
         target = next((slot for slot in self.runtime.free_yard_slots(height,self.order)
                        if slot['id']==target_id),None)
@@ -323,10 +341,6 @@ class ExternalDispatch:
         reservations.pop(self.order['target']['id'],None)
         self.order['target'] = target
         reservations[target_id] = self.order_id
-        self.rtg = task
-        self.engine.event('target_confirmed', order=self.order_id, target=target_id)
-        self.send(212,'RTG','RTG 接单',taskId=task['taskId'],tosTaskId=task.get('tosTaskId',self.tos),
-                  operationStatus=2,reportTime=payload.get('curTime',''),checkResultMsg='')
 
     def check_vehicle(self, payload):
         if _id(payload.get('vehicleNo'),'vehicleNo')!=self.config.vehicle:
@@ -385,7 +399,7 @@ class ExternalDispatch:
         self.send(126 if qc else 221,kind,'已接收车辆到位信息',cmdIdx=int(idx),
                   reportTime=payload.get('curTime',payload.get('sotReqTm','')),**common)
         if status == '1':
-            guide_fields = ({'soiWorkflow':1,'cntrSize':1,'workCntrNum':1} if qc else {'sotTruckCmd2':'1'})
+            guide_fields = ({'soiWorkflow':1,'cntrSize':self.size_code,'workCntrNum':1} if qc else {'sotTruckCmd2':'1'})
             self.send(117 if qc else 214,kind,'虚拟交接点已对准，等待集卡精停确认',once=guide,
                       sotTruckCmdIdx=2,sotTruckCmd='1',sotTruckDist=0,bootType=1,
                       sotReqTm=str(time.time_ns()//1_000_000),**common,**guide_fields)
@@ -398,7 +412,7 @@ class ExternalDispatch:
         self.send(116,'QC',message,once=('qc',status),taskId='-1' if status=='1' else self.qc['taskId'],
                   soiId=self.tos,soiCntrno=self.order['container'],soiWorkType='DSCH',
                   taskStatus=status,departureStatus=depart,soaTruck=self.config.vehicle,
-                  soiWorkflow=1,cntrSize=1,workCntrNum=1,vehicleTaskId=self.vehicle_task,
+                  soiWorkflow=1,cntrSize=self.size_code,workCntrNum=1,vehicleTaskId=self.vehicle_task,
                   soiWorkStat='1' if status=='3' else None)
 
     def allow_landing(self):
@@ -503,22 +517,13 @@ class ExternalDispatch:
             self.send(234,'RTG','RTG 换贝中',once='bay-moving',rtgState=0,moveType=0,
                       rtgTargetPosition=self.bay_position())
             self.rtg_result('1','RTG 开始进箱')
-            rig = self.runtime.yard_drops.get(self.order_id)
-            if rig and rig.phase not in ('RTG raise clear','RTG align with truck'):
+            if self.at_yard_bay():
                 self.bay_arrived = True
                 self.send(234,'RTG','RTG 已到交接贝位',once='bay-arrived',rtgState=1,moveType=0,
                           rtgTargetPosition=self.bay_position())
         if step>=4 and ('rtg','3') not in self.sent:
-            cargo = self.engine.containers[order['container']]
-            rt = self.runtime
-            prim = rt.stage.GetPrimAtPath(cargo.get('visual_prim','/'))
-            if not prim or rt.UsdGeom.Imageable(prim).ComputeVisibility()=='invisible':
-                self.fail('实际落箱模型不可见，暂停 RTG 完工回报')
-                return
-            point = rt.UsdGeom.BBoxCache(rt.Usd.TimeCode.Default(),['default','render']).ComputeWorldBound(
-                prim).ComputeAlignedRange().GetMidpoint()
-            if cargo['location']!=order['target']['id'] or math.dist(point,order['target']['point'])>.02:
-                self.fail('实际落箱位置与 IECS 任务不符，暂停 RTG 完工回报')
+            if problem := self.landing_problem(order):
+                self.fail(problem)
                 return
             self.rtg_result('3','RTG 已落箱并抬起吊具',realOisYlocation=self.rtg['soaTcntrPos'])
             self.send(225,'RTG','RTG 交接完成，集卡可驶离',once='rtg-release',
@@ -538,6 +543,22 @@ class ExternalDispatch:
         if self.aiv:
             self.aiv.tick()
         self.heartbeat()
+
+    def at_yard_bay(self):
+        rig = self.runtime.yard_drops.get(self.order_id)
+        return rig and rig.phase not in ('RTG raise clear','RTG align with truck')
+
+    def landing_problem(self, order):
+        cargo = self.engine.containers[order['container']]
+        rt = self.runtime
+        prim = rt.stage.GetPrimAtPath(cargo.get('visual_prim','/'))
+        if not prim or rt.UsdGeom.Imageable(prim).ComputeVisibility()=='invisible':
+            return '实际落箱模型不可见，暂停 RTG 完工回报'
+        point = rt.UsdGeom.BBoxCache(rt.Usd.TimeCode.Default(),['default','render']).ComputeWorldBound(
+            prim).ComputeAlignedRange().GetMidpoint()
+        if cargo['location']!=order['target']['id'] or math.dist(point,order['target']['point'])>.02:
+            return '实际落箱位置与 IECS 任务不符，暂停 RTG 完工回报'
+        return ''
 
     def rtg_result(self, status, message, **fields):
         self.send(213,'RTG',message,once=('rtg',status),taskId=self.rtg['taskId'],taskType=0,

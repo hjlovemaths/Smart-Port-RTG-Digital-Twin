@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from . import agent_api
 from . import sts_statistics
+from .viewport_navigation import map_camera_state
 from .live_camera import install_camera_routes
 
 
@@ -20,12 +21,12 @@ def iecs_snapshot(stage, runtime):
         return None
     if runtime:
         return {"running": True, **runtime.cached}
-    from waigaoqiao_iecs_runtime import survey_layout
-    return {"running": False, "mode": "survey_handoff"} if survey_layout(stage) else {"running": False}
+    from waigaoqiao_iecs_runtime import batch_controls, survey_layout
+    return {"running": False, "mode": "survey_handoff", **batch_controls(stage)} if survey_layout(stage) else {"running": False}
 
 
 IECS_AGENT_TOOLS = frozenset({
-    "get_current_tasks", "get_iecs_order_review", "get_equipment_status", "get_bay_inventory",
+    "get_current_tasks", "get_iecs_order_review", "get_equipment_status", "query_equipment_directory", "get_bay_inventory",
     "get_yard_inventory_summary", "list_viewpoints", "set_viewport_view",
 })
 IECS_AGENT_PROMPT = (
@@ -41,6 +42,9 @@ IECS_AGENT_PROMPT = (
     "使用 set_viewport_view，指定集卡默认用车外跟随。用户要求聚焦指定 IECS 订单时，"
     "直接使用 set_viewport_view 的 target=iecs_order 和 order_index 或 order_id。"
     "不要改用当前任务或源箱位，依据返回的 focus_label 和 vehicle_visible 说明镜头所见。"
+    "切到 RTG_10 等指定设备的视角时，使用 set_viewport_view 的 target=rtg 和 rtg_id=RTG_10。"
+    "查询 RTG、STS、车辆的名称、位置、归属、清单或数量时，先调用 query_equipment_directory。"
+    "例如 RTG10 在哪个堆场，用 category=rtg、identifier=RTG10，按 area 作答。区分台账、场景位置与实机遥测。"
     "操作范围为查询和切换视角。仅在用户请求派单、设备控制或流程启停时，简短提示在工作台操作。"
 )
 
@@ -118,22 +122,29 @@ class IECSConversation:
             text = data.get("text")
             if not isinstance(text, str) or not text.strip() or len(text) > 8192:
                 raise ValueError("请输入 1 至 8192 字的内容")
-            if not self.api_key:
-                raise ValueError("请在 Settings 中配置 Agent 模型和 API Key")
             text = text.strip()
+            rtg_id = agent_api.rtg_view_id(text)
+            if not rtg_id and not self.api_key:
+                raise ValueError("请在 Settings 中配置 Agent 模型和 API Key")
             history = self.history + [{"role": "user", "content": text}]
             self.chat.append({"speaker": "你", "text": text})
-            self.status, self.busy = "正在连接 Agent…", True
-            threading.Thread(
-                target=panel._run_agent_turn,
-                args=(self.endpoint, self.model, self.api_key, history),
-                kwargs={
-                    "emit": self.events.put, "tool_names": IECS_AGENT_TOOLS, "active": active,
-                    "open_endpoint": agent_api.open_iecs_endpoint,
-                },
-                name="SmartPortIECSAgentRequest",
-                daemon=True,
-            ).start()
+            if rtg_id:
+                answer = panel._view_numbered_rtg(rtg_id, follow="跟随" in text)
+                self.history = history + [{"role": "assistant", "content": answer}]
+                self.chat.append({"speaker": "Agent", "text": answer})
+                self.status = "就绪"
+            else:
+                self.status, self.busy = "正在连接 Agent…", True
+                threading.Thread(
+                    target=panel._run_agent_turn,
+                    args=(self.endpoint, self.model, self.api_key, history),
+                    kwargs={
+                        "emit": self.events.put, "tool_names": IECS_AGENT_TOOLS, "active": active,
+                        "open_endpoint": agent_api.open_iecs_endpoint,
+                    },
+                    name="SmartPortIECSAgentRequest",
+                    daemon=True,
+                ).start()
         return {
             "chat": list(self.chat),
             "busy": self.busy,
@@ -169,6 +180,8 @@ class AgentWebBridge:
         self._iecs_map_requests = {}
         self._iecs_map_snapshots = {}
         self._iecs_map_scan = None
+        self._equipment_labels = self._port_shadow = None
+        self._port_shadow_due = 0.
 
     def install(self):
         if self.installed or time.monotonic() < self.next_attempt:
@@ -212,16 +225,19 @@ class AgentWebBridge:
         importlib.reload(webrtc_auth).install_auth(app)
         prefix = "/api/smartport-agent"
         app.router.routes[:] = [r for r in app.router.routes
-                                if not getattr(r, "path", "").startswith((prefix,'/api/iecs/','/api/sim/',*webrtc_auth.DRIVER_API_ROLES))
-                                and getattr(r,'path','') not in ('/api/transfer-camera/state','/iecs','/sim','/api/session/initial-view',*webrtc_auth.DRIVER_HOME_PATHS)
+                                if not getattr(r, "path", "").startswith((prefix,'/api/iecs/','/api/sim/','/api/admin/shadows/',*webrtc_auth.DRIVER_API_ROLES))
+                                and getattr(r,'path','') not in ('/api/transfer-camera/state','/iecs','/sim','/shadows','/api/session/initial-view',*webrtc_auth.DRIVER_HOME_PATHS)
                                 and not getattr(r,'path','').startswith('/static/smartport-')]
+        from webrtc_shadow_api import install_shadow_routes
 
-        async def execute(action, payload):
+        install_shadow_routes(app, Path(scripts).parents[1])
+
+        async def execute(action, payload, *, timeout=5):
             if self.closed:
                 raise HTTPException(503, "Agent is restarting")
             command = {"action": action, "payload": payload, "done": threading.Event(), "cancelled": False}
             self.commands.put(command)
-            if not await asyncio.to_thread(command["done"].wait, 45 if action.endswith('driver_acquire') else 5):
+            if not await asyncio.to_thread(command["done"].wait, 45 if action.endswith('driver_acquire') else timeout):
                 command["cancelled"] = True
                 raise HTTPException(503, "Kit is busy; please retry")
             if "error" in command:
@@ -258,13 +274,9 @@ class AgentWebBridge:
             session = request.scope.get("smartport_session", {})
             return await execute("inspect-at", dict(payload, open_rtg06_camera=session.get("role") == "admin"))
 
-        async def device_map(device_id: str | None = None):
-            return await execute("device-map", {"device_id": device_id})
-
         async def device_view(payload: dict):
             return await execute("device-view", payload)
 
-        app.add_api_route(prefix + "/device-map", device_map, methods=["GET"])
         app.add_api_route(prefix + "/device-view", device_view, methods=["POST"])
 
         async def clear(payload: dict):
@@ -298,26 +310,21 @@ class AgentWebBridge:
             # The published snapshot is already JSON-ready. Keep periodic browser
             # polls out of the Kit command queue and skip FastAPI's recursive copy.
             return JSONResponse(state, headers={'Cache-Control': 'private, no-store'})
-        async def iecs_device_map(device_id: str | None = None):
+        async def device_map(device_id: str | None = None):
             if self.closed:
                 raise HTTPException(503, 'Agent is restarting')
             if device_id is not None and (not device_id.startswith('/World/') or len(device_id) > 240):
                 raise HTTPException(400, '无效的地图设备标识')
-            stage = self._iecs_map_stage
-            cached = self._iecs_map_snapshots.get(device_id)
-            if cached is None:
-                # The initial open needs current data. Later polls can read the
-                # published snapshot without waiting for the next Kit update.
-                result = await execute('device-map', {'device_id': device_id})
-                if self._iecs_map_stage == stage:
-                    self._iecs_map_snapshots[device_id] = (time.monotonic(), result)
-            else:
-                _, result = cached
-            if self._iecs_map_stage == stage:
-                self._iecs_map_requests[device_id] = time.monotonic()
+            try:
+                result = await self._wait_for_device_map(device_id)
+            except RuntimeError as exc:
+                raise HTTPException(503, str(exc)) from exc
             return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
+        app.add_api_route(prefix + '/device-map', device_map, methods=['GET'])
         async def iecs_command(payload: dict):
-            return await execute('iecs_command',payload)
+            # Batch setup validates the surveyed road and composes the simulated vehicles.
+            batch = payload.get('action') in ('mixed', 'port_batch', 'port_full')
+            return await execute('iecs_command', payload, timeout=60 if batch else 5)
         async def iecs_external_command(payload: dict):
             return await execute('iecs_external_command',payload)
         async def iecs_navigate(payload: dict):
@@ -386,7 +393,7 @@ class AgentWebBridge:
         app.add_api_route('/api/iecs/external/command',iecs_external_command,methods=['POST'])
         app.add_api_route('/api/iecs/external/messages',iecs_messages,methods=['GET'])
         app.add_api_route('/api/iecs/navigate',iecs_navigate,methods=['POST'])
-        app.add_api_route('/api/iecs/device-map',iecs_device_map,methods=['GET'])
+        app.add_api_route('/api/iecs/device-map',device_map,methods=['GET'])
         app.add_api_route('/api/iecs/device-view',device_view,methods=['POST'])
         app.add_api_route('/api/iecs/inspect-at',iecs_inspect_at,methods=['POST'])
         app.add_api_route('/api/iecs/events',iecs_events,methods=['GET'])
@@ -395,11 +402,15 @@ class AgentWebBridge:
         app.add_api_route('/api/iecs/agent/state',iecs_agent_state,methods=['GET'])
         app.add_api_route('/api/iecs/agent/{action}',iecs_agent_command,methods=['POST'])
 
-        async def sim_state(equipment: str = "rtg"):
-            return await execute("sim_state", {"equipment": equipment})
+        async def sim_state(request: Request, equipment: str = "rtg"):
+            can_resume = request.scope.get("smartport_session", {}).get("role") == "admin"
+            return {**await execute("sim_state", {"equipment": equipment}), "can_resume_sts": can_resume}
 
-        async def sim_command(payload: dict):
-            return await execute("sim_command", payload)
+        async def sim_command(request: Request, payload: dict):
+            can_resume = request.scope.get("smartport_session", {}).get("role") == "admin"
+            if payload.get("action") == "resume_sts" and not can_resume:
+                raise HTTPException(403, "仅管理员可恢复岸桥驾驶")
+            return {**await execute("sim_command", payload), "can_resume_sts": can_resume}
 
         async def sim_pointcloud_download(capture_id: str, extension: str):
             from .sim_pointcloud import download
@@ -488,7 +499,7 @@ class AgentWebBridge:
         # Project assets precede the vendor static mount; no installed files
         # need changing to make the new driving page available.
         for file in (Path(scripts).parent/'web').glob('smartport-*'):
-            if file.suffix not in ('.js','.css'):continue
+            if file.suffix not in ('.js','.css') and file.name != 'smartport-port-basemap.json':continue
             def asset_endpoint(file=file):
                 async def response(request):return FileResponse(file,headers={'Cache-Control':'no-store'})
                 return response
@@ -497,13 +508,28 @@ class AgentWebBridge:
             app.add_api_route(prefix + "/" + name, endpoint, methods=["POST"])
         self.installed = True
 
+    async def _wait_for_device_map(self, device_id, timeout=5):
+        deadline = time.monotonic() + timeout
+        # The first request subscribes to the same frame-sliced scan as later
+        # polls. Building a full snapshot here would stall the camera frame.
+        while not self.closed:
+            now = time.monotonic()
+            self._iecs_map_requests[device_id] = now
+            cached = self._iecs_map_snapshots.get(device_id)
+            if cached is not None:
+                return cached[1]
+            if now >= deadline:
+                raise RuntimeError('设备地图尚未就绪，请稍后重试')
+            await asyncio.sleep(.025)
+        raise RuntimeError('Agent is restarting')
+
     def _refresh_iecs_map(self, stage):
         if stage != self._iecs_map_stage:
             self._iecs_map_stage = stage
             self._iecs_map_requests.clear()
             self._iecs_map_snapshots.clear()
             self._iecs_map_scan = None
-        if not self._iecs_map_requests:
+        if stage is None or not self._iecs_map_requests:
             return
         now = time.monotonic()
         for device_id, requested in tuple(self._iecs_map_requests.items()):
@@ -530,18 +556,50 @@ class AgentWebBridge:
                 result = {'device': device if device and device['id'] == due else None}
                 self._iecs_map_snapshots[due] = (now, result)
                 return
-            layout, scan = device_map_scan(stage, viewport.time)
-            self._iecs_map_scan = (layout, scan, [])
+            previous = self._iecs_map_snapshots.get(None)
+            # The surveyed yard polygons are authored once in the port map.
+            # Keep reading moving equipment without rebuilding those polygons.
+            layout = previous[1]['map'] if previous and previous[1]['map'].get('basemap_url') else None
+            layout, scan = device_map_scan(stage, viewport.time, layout=layout)
+            self._iecs_map_scan = (layout, scan, [], viewport)
 
-        layout, scan, devices = self._iecs_map_scan
+        layout, scan, devices, viewport = self._iecs_map_scan
         deadline = time.perf_counter() + .001
         for device in scan:
             if device is not None:
                 devices.append(device)
             if time.perf_counter() >= deadline:
                 return
-        self._iecs_map_snapshots[None] = (time.monotonic(), {'map': layout, 'devices': devices})
+        self._iecs_map_snapshots[None] = (time.monotonic(), {
+            'map': layout, 'devices': devices, **map_camera_state(stage, viewport),
+        })
         self._iecs_map_scan = None
+
+    def _refresh_port_shadow(self, stage, runtime, project_root):
+        from waigaoqiao_runtime import is_waigaoqiao_kit
+
+        if self._equipment_labels and self._equipment_labels.stage != stage:
+            self._equipment_labels.close()
+            self._equipment_labels = self._port_shadow = None
+        if not is_waigaoqiao_kit(stage) or time.monotonic() < self._port_shadow_due:
+            return
+        self._port_shadow_due = time.monotonic() + 1.5
+        from port_equipment_labels import EquipmentLabels
+        from .port_scene_shadow import PortSceneShadow
+
+        if self._equipment_labels is None:
+            self._equipment_labels = EquipmentLabels(stage)
+            self._port_shadow = PortSceneShadow(stage, project_root)
+        try:
+            self._equipment_labels.refresh()
+        finally:
+            self._port_shadow.tick(runtime)
+
+    def close(self):
+        self.closed = True
+        if self._equipment_labels:
+            self._equipment_labels.close()
+        self._equipment_labels = self._port_shadow = None
 
     def tick(self, panel):
         self.install()
@@ -603,17 +661,6 @@ class AgentWebBridge:
                 elif command["action"] in ("container-at", "inspect-at", "device-at"):
                     self._query_scene(panel, command)
                     continue
-                elif command["action"] == "device-map":
-                    from .device_locations import device_for_hit, device_map_state
-                    stage, viewport = self.navigation._context()
-                    device_id = command["payload"].get("device_id")
-                    if device_id is None:
-                        command["result"] = device_map_state(stage, viewport.time)
-                    else:
-                        if not device_id.startswith("/World/") or len(device_id) > 240:
-                            raise ValueError("无效的地图设备标识")
-                        device = device_for_hit(stage, device_id, viewport.time)
-                        command["result"] = {"device": device if device and device["id"] == device_id else None}
                 elif command["action"] == "device-view":
                     command["result"] = self._focus_map_device(panel, command["payload"])
                 else:
@@ -624,6 +671,12 @@ class AgentWebBridge:
         from .scene_runtime import iecs_runtime
         runtime = iecs_runtime(stage) if stage is not None else None
         self._iecs_state = iecs_snapshot(stage, runtime)
+        if self.installed:
+            try:
+                self._refresh_port_shadow(stage, runtime, panel._project_root)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('Port shadow refresh failed')
         try:
             self._refresh_iecs_map(stage)
         except Exception:
@@ -631,7 +684,7 @@ class AgentWebBridge:
             self._iecs_map_scan = None
             self._iecs_map_requests.clear()
             import logging
-            logging.getLogger(__name__).exception('IECS device-map refresh failed')
+            logging.getLogger(__name__).exception('Device map refresh failed')
         try:
             self.navigation.tick()
         except RuntimeError:
@@ -693,17 +746,23 @@ class AgentWebBridge:
         from .scene_runtime import SceneRuntime
 
         device_id = payload.get("id")
-        if set(payload) != {"id"} or not isinstance(device_id, str) or not device_id.startswith("/World/") or len(device_id) > 240:
-            raise ValueError("无效的地图设备标识")
+        yard_id = payload.get("yard_id")
+        yard_view = set(payload) == {"yard_id"} and isinstance(yard_id, str) and 0 < len(yard_id) <= 64
+        if not yard_view and (set(payload) != {"id"} or not isinstance(device_id, str) or not device_id.startswith("/World/") or len(device_id) > 240):
+            raise ValueError("无效的地图目标标识")
         stage, viewport = self.navigation._context()
-        device = device_for_hit(stage, device_id, viewport.time)
-        if not device or device["id"] != device_id:
-            raise ValueError("所选设备已离开当前场景")
         runtime = getattr(panel, "_runtime", None)
         if runtime is None:
             runtime = panel._runtime = SceneRuntime(panel._project_root, panel._ui_events.put)
         runtime.bind(stage)
-        return runtime.set_device_view(device, viewport)
+        if yard_view:
+            result = runtime.set_map_yard_view(yard_id, viewport)
+        else:
+            device = device_for_hit(stage, device_id, viewport.time)
+            if not device or device["id"] != device_id:
+                raise ValueError("所选设备已离开当前场景")
+            result = runtime.set_device_view(device, viewport)
+        return {**result, **map_camera_state(stage, viewport)}
 
     def _query_scene(self, panel, command):
         from .device_locations import device_for_hit
@@ -817,6 +876,11 @@ class AgentWebBridge:
             stage=omni.usd.get_context().get_stage()
             viewport=get_viewport_from_window_name('Viewport') or get_active_viewport()
             if viewport is None:raise ValueError('管理员视口尚未就绪')
+            if stage:
+                live_rtg = stage.GetRootLayer().customLayerData.get("smartPort", {}).get("liveRtg")
+                if live_rtg:
+                    stream._stop_rtg_camera_follow()
+                    return panel._execute_tool("set_viewport_view", {"target": "rtg", "rtg_id": live_rtg, "follow": True})
             start_camera = stream.authored_start_camera(stage)
             if start_camera:
                 stream._stop_rtg_camera_follow()
@@ -953,7 +1017,8 @@ class AgentWebBridge:
             if action == "send":
                 if not text.strip():
                     raise ValueError("请输入内容")
-                if not agent_api.is_ship_scan_prompt(text) and agent_api.yard_scan_bay(text) is None:
+                if (not agent_api.rtg_view_id(text) and not agent_api.is_ship_scan_prompt(text)
+                        and agent_api.yard_scan_bay(text) is None):
                     endpoint = panel._endpoint_model.get_value_as_string().strip()
                     agent_api.validate_endpoint(endpoint)
                     if not panel._key_model.get_value_as_string().strip() and not agent_api.is_loopback_endpoint(endpoint):

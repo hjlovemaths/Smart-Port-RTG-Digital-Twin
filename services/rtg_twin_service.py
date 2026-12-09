@@ -126,7 +126,13 @@ def unwrap_plc_message(message: Any) -> Optional[Dict[str, Any]]:
         if int_value(data.get("msg_type"), 0) != 1:
             return None
         content = parse_json_maybe(data.get("content"))
-        return content if isinstance(content, dict) else None
+        if not isinstance(content, dict):
+            return None
+        meta = data.get('digital_twin')
+        if isinstance(meta, dict) and meta.get('simulated') is True and meta.get('device_id') == 'RTG_06':
+            if meta.get('pose_frame') == 'waigaoqiao-1c46-m':
+                content = {**content, '_survey_pose_frame': meta['pose_frame']}
+        return content
 
     # Raw PLC model.
     if (
@@ -219,7 +225,8 @@ class ServiceConfig:
 
 
 class TwinStateCache:
-    def __init__(self, rtg_name: str, plc_stale_seconds: float, task_stale_seconds: float):
+    def __init__(self, rtg_name: str, plc_stale_seconds: float, task_stale_seconds: float, *, survey_zero_m=None):
+        self.survey_zero_m = survey_zero_m
         self.rtg_name = rtg_name
         self.plc_stale_seconds = plc_stale_seconds
         self.task_stale_seconds = task_stale_seconds
@@ -376,7 +383,7 @@ class TwinStateCache:
     ) -> Optional[Dict[str, Any]]:
         if plc is None:
             return None
-        return {
+        pose = {
             "currentField": text_value(plc.get("current_field_num")),
             "currentBay": int_value(plc.get("current_bay_num"), 0),
             "bigcarElecDistance": finite_float(plc.get("bigcar_elec_distance"), 0.0),
@@ -392,6 +399,17 @@ class TwinStateCache:
             "plcAgeSeconds": round(plc_age, 3) if plc_age is not None else None,
             "plcStale": plc_stale,
         }
+        if self.rtg_name == 'RTG_06':
+            sources = ('bigcar_elec_distance', 'smallcar_pos', 'lifting_pos')
+            values = tuple(finite_float(plc.get(key), None) for key in sources)
+            frame = plc.get('_survey_pose_frame')
+            if frame != 'waigaoqiao-1c46-m' and self.survey_zero_m is not None and all(v is not None for v in values):
+                gantry_zero, trolley_zero = self.survey_zero_m
+                pose.update(bigcarElecDistance=values[0] - gantry_zero, trolleyMeter=values[1] - trolley_zero)
+                frame = 'waigaoqiao-1c46-m'
+            if frame == 'waigaoqiao-1c46-m' and all(v is not None for v in values):
+                pose['poseFrame'] = frame
+        return pose
 
     @staticmethod
     def _heartbeat_work_mode(

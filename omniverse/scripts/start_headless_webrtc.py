@@ -17,6 +17,31 @@ import omni.usd
 _sky_update = None
 
 
+async def report_waisi_twin(context, stage, status, status_path, frame_rtg):
+    from waigaoqiao_twin_driver import twin_status
+
+    previous = None
+    framed = False
+    while context.get_stage() == stage:
+        live = twin_status(stage)
+        if not live.get("running"):
+            return
+        health = (live["applied_bay"], live["stale"], live["error"], live["message_panels"],
+                  live["task_visuals"], live["task_visual_error"])
+        if health != previous:
+            previous = health
+            status["live_twin"] = {key: live[key] for key in
+                                   ("received", "applied", "applied_bay", "stale", "error",
+                                    "gantry_plc_m", "gantry_station_m",
+                                    "work_mode_indicator", "message_panels", "task_visuals", "task_visual_error")}
+            status_path.write_text(json.dumps(status, indent=2, ensure_ascii=False), encoding="utf-8")
+            print("[Smart Port Headless] RTG_220:", json.dumps(status["live_twin"], ensure_ascii=False))
+        if live["applied"] and not framed:
+            framed = True
+            frame_rtg()
+        await asyncio.sleep(.25)
+
+
 async def start() -> None:
     global _sky_update
     config = json.loads(os.environ["SMARTPORT_HEADLESS_CONFIG"])
@@ -28,6 +53,15 @@ async def start() -> None:
             raise RuntimeError("This entry point requires --no-window")
         for _ in range(12):
             await app.next_update_async()
+        if config.get("usd_scene_delegate"):
+            preference_key = "/persistent/app/useFabricSceneDelegate"
+            preference = settings.get(preference_key)
+            settings.set_bool("/app/useFabricSceneDelegate", False)
+            # Composer mirrors the runtime toggle to Preferences.
+            if preference is None:
+                settings.destroy_item(preference_key)
+            else:
+                settings.set_bool(preference_key, preference)
         context = omni.usd.get_context()
         success, error = await context.open_stage_async(config["stage"])
         if not success:
@@ -97,6 +131,24 @@ async def start() -> None:
         requested = (config["width"], config["height"])
         if actual != requested:
             raise RuntimeError(f"Framebuffer {actual} differs from requested {requested}")
+        frame_live_rtg = None
+        if config.get("live_twin"):
+            from waigaoqiao_iecs_runtime import survey_layout
+
+            stage = context.get_stage()
+            if survey_layout(stage):
+                from waigaoqiao_twin_driver import control_twin
+                from waigaoqiao_rtg220_live import DEVICE, uses_rtg220
+
+                control_twin(stage, "start")
+                if uses_rtg220(stage):
+                    from smartport.agent_panel.runtime_catalog import INITIAL_LIVE_RTG_VIEW_SETTING
+
+                    frame_live_rtg = lambda: settings.set_string(INITIAL_LIVE_RTG_VIEW_SETTING, DEVICE)
+            else:
+                from rtg_twin_state_receiver import start_live_driver
+
+                start_live_driver()
         sky_ready = sync_shared_sky()
         status = {"ready": True, "no_window": True, "stage": context.get_stage_url(),
                   "framebuffer": list(actual), "target_fps": config["target_fps"],
@@ -104,6 +156,8 @@ async def start() -> None:
                   "viewer_url": f"http://localhost:{config['http_port']}"}
         status_path.write_text(json.dumps(status, indent=2), encoding="utf-8")
         print("[Smart Port Headless] Ready:", json.dumps(status))
+        if frame_live_rtg is not None:
+            asyncio.ensure_future(report_waisi_twin(context, stage, status, status_path, frame_live_rtg))
     except Exception as exc:
         status_path.write_text(json.dumps({"ready": False, "error": str(exc)}), encoding="utf-8")
         traceback.print_exc()

@@ -305,3 +305,38 @@ class PortDispatchTests(unittest.TestCase):
         self.assertEqual(set(self.runtime.port_sts), set(cranes))
         self.assertTrue(all(actions == [True, False] for actions in guide_commands.values()))
         self.assertTrue(all(controller.guide_angle == 0 for controller in self.runtime.port_sts.values()))
+
+    def test_cad_crane_dispatches_forty_foot_ship_stock_at_portal_clearance(self):
+        from iecs_port import PortPlanner, VESSELS
+        from iecs_ship_pickup import CAD_TRANSIT_Z
+        from pxr import Gf, Sdf, Usd, UsdGeom
+        from smartport.agent_panel.imported_sts import Controller
+
+        planner = PortPlanner(self.stage, self.engine)
+        source, _, _, _ = planner.quay_slot("STS_08", 20)
+        fixture = Sdf.Layer.CreateAnonymous("forty_foot_stock.usda")
+        self.stage.GetSessionLayer().subLayerPaths.append(fixture.identifier)
+        with Usd.EditContext(self.stage, fixture):
+            box = UsdGeom.Cube.Define(
+                self.stage, VESSELS["berth_03"] + "/DemoCargo/FortyFootStock"
+            )
+            box.CreateSizeAttr(1)
+            box.SetResetXformStack(True)
+            box.AddTranslateOp().Set(Gf.Vec3d(*source["point"]))
+            box.AddScaleOp().Set(Gf.Vec3f(1.306287, 5.15, .904353))
+            for name, kind, value in (
+                ("ship:sizeFt", Sdf.ValueTypeNames.Int, 40),
+                ("ship:zone", Sdf.ValueTypeNames.String, "D"),
+                ("ship:bay", Sdf.ValueTypeNames.Int, 40),
+                ("ship:row", Sdf.ValueTypeNames.Int, 0),
+            ):
+                box.GetPrim().CreateAttribute(name, kind, custom=True).Set(value)
+
+        self.command("submit", port=True, flow="unload", crane="STS_08", target_yard=1, size_ft=40)
+        order = next(iter(self.engine.orders.values()))
+        self.assertEqual(order["source_prim"], str(box.GetPath()))
+        self.finish()
+        pickup = self.runtime.pickups[order["id"]]
+        self.assertIsInstance(pickup.c, Controller)
+        self.assertEqual(pickup.c.spreader_size_ft, 40)
+        self.assertGreaterEqual(pickup.clear_z, CAD_TRANSIT_Z)

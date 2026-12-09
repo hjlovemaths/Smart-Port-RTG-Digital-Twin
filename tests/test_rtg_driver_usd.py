@@ -56,18 +56,18 @@ class RTGDriverTests(unittest.TestCase):
         root_before=self.root.ExportToString();m=self.camera_matrix();eye=m.ExtractTranslation()
         self.assertLess((m.TransformDir(Gf.Vec3d(0,0,-1))-Gf.Vec3d(0,0,-1)).GetLength(),1e-9)
         self.assertFalse(self.stage.GetPrimAtPath(CAMERA),'operator camera must remain private')
-        self.assertEqual(self.driver.fov,140)
+        self.assertEqual(self.driver.fov,90)
         self.step(hoist=1)
         self.assertLess((self.camera_matrix().ExtractTranslation()-eye).GetLength(),1e-8)
         self.step(trolley=1,gantry=1)
         next_eye=self.camera_matrix().ExtractTranslation()
         self.assertGreater((next_eye-eye).GetLength(),.01);self.assertAlmostEqual(next_eye[2],eye[2])
-        for fov in (140,110,70,40):
+        for fov in (90,70,40,10):
             self.step(fov=fov)
             focal=self.driver.camera.GetFocalLengthAttr().Get()
             self.assertAlmostEqual(math.degrees(2*math.atan(36/(2*focal))),fov,places=4)
         for view in ('side','end','under'):
-            for fov in (140,70,40):
+            for fov in (90,70,10):
                 self.step(view=view,fov=fov);self.assertEqual(self.driver.state()['view'],view)
                 focal=self.driver.camera.GetFocalLengthAttr().Get()
                 self.assertAlmostEqual(math.degrees(2*math.atan(36/(2*focal))),fov,places=4)
@@ -205,7 +205,7 @@ class RTGDriverTests(unittest.TestCase):
         self.assertEqual(d.axes['gantry'],0)
         d.command('rtg-page',{'seq':101,'gantry':1});self.now[0]+=.5
         stopped=d.controller.get_positions();d.tick(.1);self.assertEqual(d.controller.get_positions(),stopped)
-        for payload in ({'gantry':float('nan')},{'fov':39},{'fov':141},{'roll':True},{'view':'admin'},{'seq':1.2}):
+        for payload in ({'gantry':float('nan')},{'fov':9},{'fov':91},{'roll':True},{'view':'admin'},{'seq':1.2}):
             with self.assertRaises(ValueError):d.command('rtg-page',payload)
         with self.assertRaises(ValueError):d.command('other-page',{})
         with self.assertRaises(ValueError):RTGDriver(self.stage,'other',self.session,view=self.view)

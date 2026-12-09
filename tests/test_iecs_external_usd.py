@@ -7,6 +7,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -27,6 +28,77 @@ class ExternalUnloadTests(unittest.TestCase):
 
     def test_aiv01_dispatches_through_three_device_services(self):
         self.run_unload(allow=True, aiv=True, separate_devices=True)
+
+    def test_waigaoqiao_40ft_dispatches_and_parks(self):
+        self.run_survey_unload(allow=True, crane='STS08')
+
+    def test_waigaoqiao_landing_denial_holds_the_box(self):
+        self.run_survey_unload(allow=False, crane='STS01')
+
+    def run_survey_unload(self, *, allow, crane):
+        try:
+            from pxr import Usd
+        except ImportError:
+            self.skipTest('Requires USD runtime')
+        from iecs_external_http import ExternalConfig
+        from iecs_launch import launch
+        from iecs_test_peer import TestPeer, unload
+        from port_shadow import PortShadowStore
+        from waigaoqiao_iecs_vehicles import world_floor
+
+        stage = Usd.Stage.Open(str(ROOT/'outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda'))
+        layers = list(stage.GetSessionLayer().subLayerPaths)
+        root = stage.GetRootLayer().ExportToString()
+        peer = TestPeer(0, allow_landing=allow)
+        self.addCleanup(peer.close)
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        shadow = PortShadowStore(temp.name, mode='digital_twin')
+        config = ExternalConfig(port=0, callback=f'http://127.0.0.1:{peer.port}', qc=crane,
+                                rtg='RTG06', token='test-loopback')
+        runtime = launch(stage=stage, port=None, with_ui=False, subscribe=False, restart=True, db_path=':memory:',
+                         external_config=config, shadow_store=shadow)
+        self.addCleanup(runtime.close)
+        runtime.process({'action': 'speed', 'value': 20})
+        self.assertEqual(runtime.cached['mode'], 'external')
+        with self.assertRaisesRegex(ValueError, '真实 IECS'):
+            runtime.process({'action': 'mixed'})
+        external = runtime.external
+        vehicle_id = external.vehicle_id
+        home = runtime.batch.homes[vehicle_id]
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            job = pool.submit(unload, peer, external.snapshot()['listen'], config.token, 50,
+                              log=lambda _: None, verify_duplicate=True)
+            deadline = time.monotonic() + 52
+            while time.monotonic() < deadline and (not job.done() or not allow and not external.fault):
+                runtime.advance(.1)
+                time.sleep(.002)
+            finished = job.result(timeout=1)
+        order = external.order
+        cargo = runtime.batch.cargo[order['container']]
+        self.assertEqual(order['size_ft'], 40)
+        if allow:
+            self.assertEqual(finished['status'], 'completed')
+            self.assertEqual(cargo['station'], 'RTG_06')
+            self.assertEqual(cargo['location'], order['target']['id'])
+            self.assertLess(sum((a-b)**2 for a,b in zip(world_floor(cargo['prim']), order['target']['point'])), .0004)
+            self.assertEqual(runtime.batch.poses[vehicle_id], home)
+            self.assertFalse(runtime.batch.leases)
+            self.assertFalse(external.fault)
+            self.assertGreaterEqual(shadow.snapshot()['revision'], 12)
+        else:
+            self.assertIn('未准许', external.fault)
+            self.assertEqual(order['step'], 1)
+            actor = runtime.batch.actors[runtime.batch.crane]
+            self.assertIsNotNone(actor.attached)
+            self.assertEqual(actor.cargo, cargo['prim'])
+            self.assertIsNone(runtime.batch.fleet.cargo(vehicle_id))
+            self.assertGreaterEqual(shadow.snapshot()['revision'], 5)
+        self.assertEqual(shadow.snapshot()['container_count'], 0)
+        self.assertEqual(runtime.external.transport.traffic.read(direction='received', telemetry=True)[0]['direction'], 'received')
+        runtime.close()
+        self.assertEqual(stage.GetRootLayer().ExportToString(), root)
+        self.assertEqual(list(stage.GetSessionLayer().subLayerPaths), layers)
 
     def run_unload(self, allow, aiv=False, separate_devices=False):
         try:

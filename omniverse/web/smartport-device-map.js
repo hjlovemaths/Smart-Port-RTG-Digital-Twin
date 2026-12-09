@@ -1,3 +1,7 @@
+import {bindMapControls} from './smartport-map-controls.js?v=4';
+
+const svgNamespace = 'http://www.w3.org/2000/svg';
+
 function coordinates(position) {
   return [
     {label:'经度', value:`${position.longitude.toFixed(6)}°`},
@@ -5,7 +9,7 @@ function coordinates(position) {
   ];
 }
 
-export function createSceneInspector(api) {
+export function createSceneInspector(api, zoomScene) {
   const panel = document.createElement('aside');
   panel.id = 'web-container-info';
   panel.hidden = true;
@@ -25,43 +29,83 @@ export function createSceneInspector(api) {
   map.setAttribute('aria-labelledby','web-device-map-title');
   map.innerHTML = `
     <h2 id="web-device-map-title">港区设备地图</h2>
-    <p class="map-datum">演示坐标</p>
-    <div class="map-canvas" aria-label="港区俯视示意图，上北、下南、左西、右东">
-      <span class="map-direction" data-side="top">N 北</span>
-      <span class="map-direction" data-side="right">E 东</span>
-      <span class="map-direction" data-side="bottom">S 南</span>
-      <span class="map-direction" data-side="left">W 西</span>
+    <p class="map-datum">点击堆场或停车场定位</p>
+    <div class="map-tools">
+      <button type="button" class="map-follow" aria-pressed="true" title="切换跟随主视角或北向港区总览">跟随主视角</button>
+      <span class="map-zoom-hint"></span>
+      <button type="button" class="map-minus" aria-label="缩小地图">−</button>
+      <button type="button" class="map-plus" aria-label="放大地图">＋</button>
+    </div>
+    <div class="map-canvas" aria-label="港区设备地图，滚轮缩放，拖动平移">
+      <div class="map-layer">
+        <svg class="map-basemap" viewBox="0 0 10000 10000" preserveAspectRatio="none" aria-hidden="true"></svg>
+      </div>
+      <div class="map-labels" aria-hidden="true"></div>
+      <span class="map-focus" title="主视角中心" hidden></span>
+      <span class="map-north" title="地理北向">北 <b class="map-compass">↑</b></span>
     </div>
     <div class="map-legend"><span data-kind="sts">STS</span><span data-kind="rtg">RTG</span><span data-kind="truck">集卡</span></div>
     <select aria-label="选择地图设备"><option value="">选择设备</option></select>
     <output aria-live="polite"></output>`;
   document.body.append(panel,toggle,map);
 
-  const canvas = map.querySelector('.map-canvas'), selection = map.querySelector('select'), status = map.querySelector('output');
+  const layer = map.querySelector('.map-layer'), selection = map.querySelector('select'), status = map.querySelector('output');
+  const basemap = map.querySelector('.map-basemap');
+  const labelLayer = map.querySelector('.map-labels');
+  const controls = bindMapControls(map, zoomScene);
   const dots = new Map();
+  const yards = new Map();
+  let activeYard = null;
   let state = null, activeId = null, picking = null, polling = false, timer = null, lastPanel = '';
   let pendingView = null, switching = false, viewError = '', mapError = '';
-  let layoutSignature = '';
+  let layoutSignature = '', basemapError = '', basemapUrl = '';
 
   function updateStatus() {
-    status.textContent = viewError || mapError;
+    status.textContent = viewError || mapError || basemapError;
+  }
+
+  async function renderBasemap(url = '') {
+    if(url === basemapUrl) return;
+    basemapUrl = url;
+    basemap.replaceChildren();
+    basemapError = '';
+    if(!url) return;
+    try {
+      const response = await fetch(url);
+      if(!response.ok) throw new Error('港区底图暂不可用');
+      const {layers} = await response.json();
+      if(basemapUrl !== url) return;
+      basemap.replaceChildren(...layers.map(({kind, path}) => {
+        const shape = document.createElementNS(svgNamespace, 'path');
+        shape.dataset.kind = kind;
+        shape.setAttribute('d', path);
+        return shape;
+      }));
+    } catch {
+      if(basemapUrl === url) {
+        basemapUrl = '';
+        basemapError = '港区底图暂不可用';
+      }
+    }
+    updateStatus();
   }
 
   async function switchView() {
     if(switching || !pendingView) return;
-    const id = pendingView;
+    const target = pendingView;
     pendingView = null;
     switching = true;
     try {
       const response = await fetch(`${api}/device-view`,{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id}),
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(target),
       });
       if(!response.ok) {
         const {detail} = await response.json();
-        throw new Error(detail || '设备视角切换失败');
+        throw new Error(detail || '地图视角切换失败');
       }
+      controls.setCamera(await response.json());
     } catch(error) {
-      if(activeId === id) viewError = error.message;
+      if(target.id === activeId || target.yard_id === activeYard) viewError = error.message;
     } finally {
       switching = false;
       updateStatus();
@@ -88,7 +132,7 @@ export function createSceneInspector(api) {
 
   function showDevice(device) {
     const rows = coordinates(device.position);
-    if(device.kind !== 'truck') {
+    if(device.kind !== 'truck' && device.operating_mode !== 'static') {
       for(const [axis,label] of [['gantry','大车位置'],['trolley','小车位置'],['hoist','吊具位置']]) {
         const value = device.axes[axis];
         rows.push({label,value:Number.isFinite(value) ? `${value.toFixed(2)} m` : '—'});
@@ -99,13 +143,17 @@ export function createSceneInspector(api) {
 
   function markSelection() {
     for(const [id,dot] of dots) dot.setAttribute('aria-pressed',String(id === activeId));
+    for(const [id,{area,label}] of yards) {
+      area.setAttribute('aria-pressed',String(id === activeYard));
+      label.classList.toggle('selected', id === activeYard);
+    }
     selection.value = activeId ?? '';
   }
 
   function setMapOpen(open) {
     map.hidden = !open;
     toggle.setAttribute('aria-expanded',String(open));
-    if(open) refresh();
+    if(open) {controls.draw();refresh();}
   }
 
   function selectDevice(device, focusCamera = false) {
@@ -115,7 +163,7 @@ export function createSceneInspector(api) {
     markSelection();
     setMapOpen(true);
     if(focusCamera) {
-      pendingView = device.id;
+      pendingView = {id:device.id};
       switchView();
     }
   }
@@ -124,6 +172,7 @@ export function createSceneInspector(api) {
     picking?.abort();
     picking = null;
     activeId = null;
+    activeYard = null;
     panel.hidden = true;
     viewError = '';
     updateStatus();
@@ -138,17 +187,23 @@ export function createSceneInspector(api) {
   }
 
   function render(snapshot) {
+    controls.setCamera(snapshot);
     const {map:layout,devices} = snapshot;
+    renderBasemap(layout.basemap_url);
     const nextLayout = JSON.stringify(layout);
     if(nextLayout !== layoutSignature) {
       layoutSignature = nextLayout;
-      canvas.querySelectorAll('.map-region,.map-landmark').forEach(element => element.remove());
-      canvas.style.aspectRatio = layout.aspect_ratio || '';
-      map.querySelector('.map-datum').textContent = layout.name;
+      layer.querySelectorAll('.map-region,.map-landmark').forEach(element => element.remove());
+      labelLayer.replaceChildren();
+      yards.clear();
+      const labels = [];
+      const locations = layout.regions.some(region => region.kind === 'parking' && region.yard_id)
+        ? '点击堆场或停车场定位' : '点击堆场定位';
+      map.querySelector('.map-datum').textContent = layout.name+' · '+locations;
       for(const region of layout.regions) {
         const {x:left,y:bottom} = plot(region.sw,layout.bounds);
         const {x:right,y:top} = plot(region.ne,layout.bounds);
-        const area = document.createElement('span');
+        const area = document.createElement(region.yard_id ? 'button' : 'span');
         area.className = 'map-region';
         area.dataset.kind = region.kind;
         Object.assign(area.style,{left:`${left}%`,top:`${top}%`,width:`${right-left}%`,height:`${bottom-top}%`});
@@ -159,8 +214,34 @@ export function createSceneInspector(api) {
           });
           area.style.clipPath = `polygon(${points.join(',')})`;
         }
-        area.textContent = region.name;
-        canvas.insertBefore(area,canvas.querySelector('.map-direction'));
+        const label = document.createElement('span');
+        label.className = 'map-label';
+        label.textContent = region.name;
+        if(region.name) {
+          labelLayer.append(label);
+          labels.push({element:label, x:(left+right)/200, y:(top+bottom)/200});
+        }
+        if(region.yard_id) {
+          area.type = 'button';
+          area.dataset.yardId = region.yard_id;
+          area.title = region.kind === 'parking' ? '俯视停车场'
+            : `俯视${region.yard_id.startsWith('extension/')?'扩建':''}${region.name}堆场`;
+          area.setAttribute('aria-label',area.title);
+          area.onclick = () => {
+            dismiss();
+            activeYard = region.yard_id;
+            markSelection();
+            pendingView = {yard_id:activeYard};
+            switchView();
+          };
+          label.dataset.yardId = region.yard_id;
+          area.onpointerenter = () => label.classList.add('hovered');
+          area.onpointerleave = () => label.classList.remove('hovered');
+          area.onfocus = () => label.classList.add('focused');
+          area.onblur = () => label.classList.remove('focused');
+          yards.set(region.yard_id,{area,label});
+        }
+        layer.append(area);
       }
       if(layout.control_center) {
         const center = plot(layout.control_center,layout.bounds);
@@ -169,10 +250,13 @@ export function createSceneInspector(api) {
         landmark.style.left = `${center.x}%`;
         landmark.style.top = `${center.y}%`;
         const label = document.createElement('span');
+        label.className = 'map-label map-control-label';
         label.textContent = '主控台';
-        landmark.append(label);
-        canvas.append(landmark);
+        labelLayer.append(label);
+        labels.push({element:label, x:center.x/100, y:center.y/100, offsetX:-23});
+        layer.append(landmark);
       }
+      controls.setLayout(layout,labels);
     }
     if(devices.map(d=>d.id).join() !== state?.devices.map(d=>d.id).join()) {
       const ids = new Set(devices.map(d=>d.id));
@@ -191,12 +275,13 @@ export function createSceneInspector(api) {
         dot.type = 'button';
         dot.className = 'map-device';
         dot.dataset.kind = device.kind;
+        if(device.operating_mode === 'static') dot.dataset.operatingMode = 'static';
         dot.setAttribute('aria-label',device.name);
         dot.onclick = () => {
           dismiss();
           selectDevice(state.devices.find(d=>d.id===device.id),true);
         };
-        canvas.append(dot);
+        layer.append(dot);
         dots.set(device.id,dot);
       }
       const {x,y} = plot(device.position,layout.bounds);
@@ -265,5 +350,5 @@ export function createSceneInspector(api) {
     selectDevice(device,true);
   };
   document.addEventListener('visibilitychange',refresh);
-  return {pick,dismiss};
+  return {pick,dismiss,setCamera:controls.setCamera};
 }

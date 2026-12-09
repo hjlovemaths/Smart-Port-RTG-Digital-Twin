@@ -36,6 +36,15 @@ def is_ship_scan_prompt(text: str) -> bool:
     return ship_scan_crane(text) is not None
 
 
+def rtg_view_id(text: str) -> str | None:
+    match = re.fullmatch(
+        r"(?:请\s*)?(?:把视角\s*)?(?:切(?:换)?到|聚焦|跟随)\s*(?:当前场景的\s*)?(?:设备\s*)?"
+        r"RTG_?([0-9]{1,3})\s*(?:的?\s*视角)?(?:[，,]?\s*并跟随(?:它)?)?[。！!]?",
+        text.strip(), re.IGNORECASE,
+    )
+    return f"RTG_{int(match[1]):02d}" if match and int(match[1]) else None
+
+
 def yard_scan_bay(text: str) -> str | None:
     text = re.sub(r"\s+", "", text.upper()).rstrip("。！!")
     bay = r"([1-4]C)[/\-]?(\d{1,3})贝?"
@@ -338,10 +347,15 @@ def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, An
             value = normalize_survey_bay_id(value) if name == "set_viewport_view" else normalize_bay_id(value)
         if key == "order_id":
             value = value.upper()
+        if key == "rtg_id":
+            number = int(value[3:].lstrip("_"))
+            if not number:
+                raise ValueError("rtg_id must identify a numbered RTG device")
+            value = f"RTG_{number:02d}"
         if key == "crane_id":
-            maximum = 8 if prop == runtime_catalog.MANUAL_CRANE else 7
-            match = re.fullmatch(rf"(?:STS[_ -]?)?0?([1-{maximum}])", value.upper())
-            if not match:
+            maximum = 16 if prop == runtime_catalog.MANUAL_CRANE else 7
+            match = re.fullmatch(r"(?:STS[_ -]?)?([0-9]{1,2})", value.upper())
+            if not match or not 1 <= int(match.group(1)) <= maximum:
                 raise ValueError(f"crane_id must be STS_01 through STS_{maximum:02d}")
             value = f"STS_{int(match.group(1)):02d}"
         if key.endswith("_path") and (not value.startswith("/") or ".." in value or ":" in value):
@@ -350,6 +364,8 @@ def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, An
     action = result.get("action")
     required = set()
     if name == "set_viewport_view":
+        if "rtg_id" in result and (result["target"] != "rtg" or result.get("view") == "under_trolley"):
+            raise ValueError("rtg_id requires target=rtg and an exterior view")
         selectors = result.keys() & runtime_catalog.IECS_ORDER_SELECTORS.keys()
         if result["target"] == "iecs_order":
             if len(selectors) != 1:
@@ -406,7 +422,10 @@ def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, An
         if action == "submit": required.add("flow")
         if "vessel" in result and (action != "submit" or result.get("flow") not in {"unload", "load"}):
             raise ValueError("货船选项用于卸船入场或堆场装船。")
-        if result.keys() & {"source_yard","target_yard","crane","lane","size_ft","vessel"} and (action != "submit" or not result.get("port")):
+        order_fields = {"source_yard", "target_yard", "lane", "size_ft", "vessel"}
+        if action not in {"mixed", "port_batch", "port_full"}:
+            order_fields.add("crane")
+        if result.keys() & order_fields and (action != "submit" or not result.get("port")):
             raise ValueError("指定场号、岸桥、车道或尺型时须提交全港仿真任务")
         if action == "speed": required.add("speed")
     if name == "control_sea_motion":

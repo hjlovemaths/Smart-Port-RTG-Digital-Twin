@@ -38,10 +38,18 @@ def survey_rtg06_status(stage):
     driver = active_rtg06_driver(stage)
     if driver and driver.survey:
         return dict(driver.motion.state(), driving=True)
+    from waigaoqiao_rtg_control import active_control
+
+    control = active_control(stage)
+    if control and control.motion:
+        return dict(control.motion.state(), driving=False, automation=True, control_source=control.owner)
     simulation = _survey_simulation(stage)
-    if simulation and simulation.motion:
-        return dict(simulation.motion.state(), driving=False, automation=True)
-    state = rig_status(stage)
+    if simulation:
+        handoff = simulation.batch.actors.get('RTG_06') if simulation.batch else None
+        motion = handoff.motion if handoff else simulation.motion
+        if motion:
+            return dict(motion.state(), driving=False, automation=True)
+    state = rig_status(stage, full_yard=True)
     return dict(state, driving=False) if state else None
 
 
@@ -60,7 +68,7 @@ def order_uses_rtg06(order):
 def _dispatch_conflict(stage):
     simulation = _survey_simulation(stage)
     if simulation:
-        return '1C46 调度演示正在使用 RTG06，请先结束或重置演示' if simulation.motion else ''
+        return '1C46 调度演示正在使用 RTG06，请先结束或复位演示' if simulation.motion or simulation.batch else ''
     runtime = getattr(builtins, '_iecs_runtime', None)
     if runtime is None or runtime.closed or runtime.stage != stage:
         return ''
@@ -82,6 +90,11 @@ class RTG06Driver:
             raise ValueError('RTG06 场景尚未加载，请稍后重新进入')
         if conflict := _dispatch_conflict(stage):
             raise ValueError(conflict)
+        if self.survey:
+            from waigaoqiao_rtg_control import active_control
+
+            if active_control(stage):
+                raise ValueError('RTG06 已由 ZMQ 或 Twin 调试接管，请先断开该链路')
 
         self.stage = stage
         self.owner = owner
@@ -94,7 +107,7 @@ class RTG06Driver:
         self.axes = (0., 0., 0.)
         self.braking = False
         self.view = 'under'
-        self.fov = 140.
+        self.fov = 90.
         self.camera_fov = None
         self.notice = ''
         self.notice_until = 0.
@@ -108,7 +121,7 @@ class RTG06Driver:
             # The small session layer is shared with the operator viewport and
             # the port view while the lease is active, then restored on release.
             if self.survey:
-                self.motion = SurveyRTGMotion(stage, self.motion_layer)
+                self.motion = SurveyRTGMotion(stage, self.motion_layer, full_yard=True)
                 self.limits = self.motion.limits
             else:
                 with Usd.EditContext(stage, self.motion_layer):
@@ -240,8 +253,8 @@ class RTG06Driver:
         if view not in VIEWS:
             raise ValueError('无效 RTG06 视角')
         fov = payload.get('fov', self.fov)
-        if type(fov) not in (int, float) or not 40 <= fov <= 140:
-            raise ValueError('视野角度须在 40° 到 140° 之间')
+        if type(fov) not in (int, float) or not 10 <= fov <= 90:
+            raise ValueError('视野角度须在 10° 到 90° 之间')
 
         if 'lock' in payload:
             lock = payload['lock']
@@ -251,6 +264,7 @@ class RTG06Driver:
             if brake or any(axes) or not self.private_view.ready():
                 raise ValueError('请停止轴运动并等待驾驶画面就绪后操作锁具')
             self.motion.set_lock(lock)
+            self.notice = ''
 
         camera_changed = view != self.view or fov != self.fov
         self.axes = (0., 0., 0.) if brake else axes
@@ -280,7 +294,10 @@ class RTG06Driver:
                 at_limit.append(label)
         notice = '、'.join(at_limit) + '已到达仿真行程限位' if at_limit else ''
         if self.survey:
-            notice = self.motion.move(target) or notice
+            if self.axes[2] < 0 and not any(self.axes[:2]):
+                notice = self.motion.lower_manually(target, dt) or notice
+            else:
+                notice = self.motion.move(target) or notice
         else:
             point = Gf.Vec3d(target[1], target[0], target[2])
             self.motion.command(point)
@@ -303,7 +320,9 @@ class RTG06Driver:
             return
         if now - self.last_input > INPUT_TIMEOUT_SECONDS or not self.private_view.ready():
             self.axes = (0., 0., 0.)
-        if any(self.axes) and dt > 0.:
+        if self.survey and self.motion.lock_target is not None:
+            self.motion.advance_lock(min(dt, .1))
+        elif any(self.axes) and dt > 0.:
             self._jog(min(dt, .1))
         self.private_view.tick()
         self.update_ms = (time.monotonic() - started) * 1000.
