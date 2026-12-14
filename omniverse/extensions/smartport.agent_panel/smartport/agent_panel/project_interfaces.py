@@ -160,7 +160,8 @@ def _iecs(owner, args, *, web=False):
         selection = {key: args[key] for key in ("order_id", "order_index") if key in args}
         if selection:
             return owner.set_view({"target": "iecs_order", **selection})
-        if runtime.cached.get("mode") == "survey_handoff" or runtime.cached.get("external", {}).get("scene_qc"):
+        external = runtime.cached.get("external", {})
+        if runtime.cached.get("mode") == "survey_handoff" or external.get("scene_qc") or external.get("fleet"):
             order = next((order for order in runtime.orders.values() if order['status'] == 'running'), runtime.order)
             if order:
                 return owner.set_view({"target": "iecs_order", "order_id": order["id"]})
@@ -211,26 +212,42 @@ def _iecs(owner, args, *, web=False):
 def external_iecs(owner, payload):
     action = payload.get("action")
     runtime = iecs_runtime(owner.stage)
-    if action in ("start", "start_edge"):
+    modes = {"edge_motion_fleet": "start_edge_fleet", "edge_protocol_fleet": "start_edge_jobs"}
+    if action in ("start", "start_edge", "start_fleet", *modes.values()):
         from waigaoqiao_iecs_runtime import external_scene_crane, survey_layout
+        entry = load("iecs_launch")
         surveyed = survey_layout(owner.stage)
+        fleet = action == "start_fleet"
+        edge_fleet = action in modes.values()
         if surveyed and action == "start_edge":
             raise ValueError("外高桥 Kit 支持 IECS 下发数字孪生任务，边缘设备控制需现场配置。")
+        if (fleet or edge_fleet) and not (surveyed and entry.survey_fleet_available(owner.stage)):
+            label = "76 台边缘作业" if action == "start_edge_jobs" else "76 台边缘联测" if edge_fleet else "五单接入"
+            raise ValueError(f"{label}需要打开已标定的本机 waisi.usda 场景")
         if runtime and runtime.external:
-            if (runtime.external.snapshot().get("role") == "iecs") != (action == "start_edge"):
+            external = runtime.external.snapshot()
+            if external.get("mode") in modes:
+                current = modes[external["mode"]]
+            elif external.get("fleet"):
+                current = "start_fleet"
+            else:
+                current = "start_edge" if external.get("role") == "iecs" else "start"
+            if current != action:
                 raise ValueError("请先关闭当前 IECS 接入")
             return runtime
         if runtime and any(order["status"]!="completed" for order in runtime.engine.orders.values()):
             raise ValueError("请先完成或复位当前模拟任务")
 
         config = None
-        crane = "STS_01"
-        if action == "start":
+        cranes = imported_sts.CRANES if edge_fleet else ("STS_01",)
+        if action in ("start", "start_fleet"):
             # Read deployment settings before opening the listener or taking controller ownership.
             import runpy
             config = runpy.run_path(str(Path(__file__).resolve().parents[5]/"services"/"iecs_external_http.py"))["ExternalConfig"].environment()
-            if surveyed:
-                crane = external_scene_crane(config)
+            if fleet:
+                cranes = entry.survey_fleet_cranes()
+            elif surveyed:
+                cranes = (external_scene_crane(config),)
 
         def guard():
             if surveyed:
@@ -241,23 +258,32 @@ def external_iecs(owner, payload):
                 from iecs_runtime import require_rtg06_available
                 require_rtg06_available(owner.stage)
             require_idle(owner,allow_iecs=True)
-            owner._guard_manual("sts",crane,allow_iecs=True)
+            for crane in cranes:
+                owner._guard_manual("sts",crane,allow_iecs=True)
 
         guard()
         if action == "start_edge":
-            return load("iecs_launch").launch(restart=runtime is not None,stage=owner.stage,port=None,
-                                             with_ui=False,edge=True,external_guard=guard)
+            return entry.launch(restart=runtime is not None,stage=owner.stage,port=None,
+                                with_ui=False,edge=True,external_guard=guard)
         if surveyed:
-            if controller := owner.owned_sts.pop(crane, None):
-                controller.close()
             panel = current_sts_panel(owner.stage)
-            if panel and hasattr(panel, 'release_cad'):
-                panel.release_cad(crane)
-        return load("iecs_launch").launch(restart=runtime is not None,stage=owner.stage,port=None,
-                                         with_ui=False,external_config=config,external_guard=guard)
+            for crane in cranes:
+                if controller := owner.owned_sts.pop(crane, None):
+                    controller.close()
+                if panel and hasattr(panel, 'release_cad'):
+                    panel.release_cad(crane)
+        if edge_fleet:
+            option = "edge_jobs" if action == "start_edge_jobs" else "edge_fleet"
+            return entry.launch(restart=runtime is not None, stage=owner.stage, external_guard=guard, **{option: True})
+        return entry.launch(restart=runtime is not None,stage=owner.stage,port=None,
+                            with_ui=False,fleet=fleet,external_config=config,external_guard=guard)
     if not runtime or not runtime.external:
         raise ValueError("请先开启真实 IECS 接入")
     if action == "stop":
+        state = runtime.external.snapshot()
+        if state.get("mode") in modes:
+            runtime.close()
+            return None
         unfinished = (any(order["status"]!="completed" for order in runtime.engine.orders.values())
                       or runtime.external.snapshot()["status"] == "finalizing")
         if unfinished and (not runtime.external.fault or payload.get("abort") is not True):
@@ -276,7 +302,13 @@ def external_iecs(owner, payload):
         runtime.process({"action":"speed","value":speed})
         runtime.publish()
     elif action == "focus":
-        _iecs(owner, {"action":"focus"}, web=True)
+        mode = runtime.external.snapshot().get("mode")
+        if mode == "edge_protocol_fleet":
+            owner.switch_camera({"camera_path": "/World/Port_Overview"})
+        elif mode in modes:
+            runtime.focus()
+        else:
+            _iecs(owner, {"action":"focus"}, web=True)
     else:
         raise ValueError("无效的真实 IECS 操作")
     return runtime

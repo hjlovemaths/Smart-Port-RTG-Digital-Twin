@@ -9,6 +9,7 @@ from functools import partial
 from pathlib import Path
 
 from iecs_external_http import ExternalConfig, ExternalHTTP, OUTBOUND_TELEMETRY
+from iecs_unload_exchange import HEARTBEATS, PING
 
 
 DEVICE_PREFIXES = {'STS': 'QC', 'RTG': 'RTG', 'AIV': 'AIV'}
@@ -22,7 +23,7 @@ def device_kind(name):
     return DEVICE_PREFIXES[match[1]]
 
 
-def load_edge_config(path=EDGE_CONFIG):
+def load_fleet_config(path=EDGE_CONFIG):
     config = json.loads(path.read_text(encoding='utf-8'))
     port, devices = config['iecsPort'], config['devices']
     for name in devices:
@@ -31,6 +32,22 @@ def load_edge_config(path=EDGE_CONFIG):
     if (any(type(value) is not int or not 1 <= value <= 65535 for value in ports)
             or len(set(ports)) != len(ports)):
         raise ValueError('IECS 和各边缘设备需要使用不同的合法端口')
+    scene, scene_devices = config.get('scene', ''), config.get('sceneDevices', {})
+    if not isinstance(scene, str) or not isinstance(scene_devices, dict):
+        raise ValueError('本机场景或设备绑定格式无效')
+    if scene_devices:
+        if not scene or scene_devices.keys() != devices.keys():
+            raise ValueError('每个边缘端口都需要绑定该场景中的一个设备')
+        if any(not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', name)
+               or (name in devices and name != alias) for alias, name in scene_devices.items()):
+            raise ValueError('场景设备编号无效或与报文编号冲突')
+        if len(set(scene_devices.values())) != len(devices):
+            raise ValueError('同一场景设备只能绑定一个边缘端口')
+    return port, devices, scene, scene_devices
+
+
+def load_edge_config(path=EDGE_CONFIG):
+    port, devices, _, _ = load_fleet_config(path)
     return port, devices
 
 
@@ -204,7 +221,7 @@ class EdgeDevice:
         pid = packet.get('pid')
         if type(pid) is not int or packet.get('machNo') != self.name or packet.get('machType') != self.kind:
             raise ValueError('报文 PID、设备编号或设备类型不匹配')
-        if pid == {'QC': 156, 'RTG': 243, 'AIV': 410}[self.kind]:
+        if pid == PING[self.kind]:
             return False
         session = packet.get('pilotSession')
         if not isinstance(session, str) or not session:
@@ -245,13 +262,14 @@ class EdgeDevice:
             try:
                 duplicate = self.receive(packet)
                 self.last_contact = time.monotonic()
-                future.set_result((200, {'success': True, 'duplicate': duplicate}))
+                reply = self.snapshot() if packet['pid'] == PING[self.kind] else {}
+                future.set_result((200, {'success': True, 'duplicate': duplicate, **reply}))
             except (KeyError, TypeError, ValueError) as error:
                 future.set_result((400, {'success': False, 'message': str(error)}))
         now = time.monotonic()
         if now - self.last_contact < 12 and now - self.last_heartbeat >= 5:
             self.last_heartbeat = now
-            self.send({'QC': 129, 'RTG': 215, 'AIV': 411}[self.kind],
+            self.send(HEARTBEATS[self.kind],
                       deviceState='2' if self.fault else '1', machState='2' if self.fault else '1')
 
     def close(self):

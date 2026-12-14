@@ -15,9 +15,20 @@
 | 集卡驾驶员 | 独立驾驶员登录，01号集卡键盘驾驶、内外跟随视角、碰撞停车与落海复位 | [账号与驾驶操作](omniverse/docs/TRUCK_DRIVER.md) |
 | RTG驾驶员 | 独立RTG登录，140°下视跟随、F调视野、V切视角和键盘轴控制；可与集卡同时操作 | [RTG账号与操作](omniverse/docs/RTG_DRIVER.md) |
 | STS驾驶员 | STS_01独立登录、视角及键盘轴控制 | [STS账号与操作](omniverse/docs/STS_DRIVER.md) |
+| Sim2Real | 原生 RTG220 PhysX 抓放箱、Omniverse RTX 网页推流和参数控制 | [抓箱仿真](#sim2real-抓箱仿真) |
 | Isaac Sim | 可显式启用的物理原型、RTX LiDAR 与点云采集；需要对应运行环境 | [物理说明](omniverse/docs/RTG_ISAAC_PHYSICS.md)、[雷达排障](omniverse/docs/RTG_LIDAR_TROUBLESHOOTING.md) |
 
 设备运动与作业演示作用于数字场景。Agent 不向 PLC／RCMS 下发真实设备控制命令；实时模式接收外部数据来驱动画面。
+
+## Sim2Real 抓箱仿真
+
+在 Omniverse 中直接打开 [`omniverse/scenes/sim2real_rtg220.usda`](omniverse/scenes/sim2real_rtg220.usda)，或运行 [`open_sim2real_scene.cmd`](open_sim2real_scene.cmd) 打开 Smart Port Omniverse。按时间轴播放即可查看随场景提供的默认 PhysX 轨迹。
+
+场景取自外四 `waisi` 的 4C／015 贝位，复用 RTG220 的 CAD 大车、小车、20 尺吊具、钢丝绳、R03 现有箱垛、现有集卡和实测车道。RTG 大车全程固定，集卡全程停在车道上。小车沿同贝位移动，吊具负责取箱、起升和落箱。小车停稳后保留 7 秒观察余摆，再进行落箱。可切换场景中的 `Overview` 和 `Sway` 相机。
+
+在 Smart Port Omniverse 的「RTG220 抓放仿真」面板中可调箱重、转运绳长、摆动阻尼、风速风向、小车和吊具速度。点击「求解并播放」后，本机 Isaac Sim 在独立进程中计算，随后将轨迹写入当前 USD 会话并播放。Windows 安装位置默认为 `D:/isaacsim`，可使用 `SMARTPORT_ISAAC_SIM_ROOT` 指定其他路径。PhysX 使用刚体和等效绳索约束计算箱体摆动及车板接触。风沿大车方向导致偏移超过锁具对位容差时，面板会提示调整风场参数。
+
+启动港区浏览器服务后，Sim2Real 仿真员登录进入 `/sim2real`，管理员也可从港区菜单进入「抓箱仿真」。网页接收同一 USDA 场景在独立 Omniverse RTX 视口生成的画面流，提供修改参数、求解、播放、暂停、复位和切换相机的控制。大车与集卡保持固定。一个登录会话持有控制权，其他获授权会话可以观看。
 
 ## 项目定位
 
@@ -508,6 +519,11 @@ C01-C33。需要重建当前会话相机时可再次调用 `create_rtg_virtual_c
 清理当前会话生成的相机使用 `cleanup_rtg_virtual_cameras()`。
 
 ### 5. 启动 viewport-only WebRTC 画面
+
+IECS 账号单人运行五单联动时，双击 `start_iecs_high_fps.cmd`，在 `http://localhost:8011/` 登录。
+这个入口将主视频流分配给 IECS，固定三维视口与视频均为 1920×1080，使用 DLSS 质量档，目标为 120 FPS。可在工作台查看实际播放帧率。
+五票联调步骤见[本机三维五单联动](omniverse/docs/IECS_RUN.md#本机三维五单联动)。
+测试 16 台桥吊、30 台 RTG 和 30 辆车同时运动时，在「真实 IECS 调度」选择「76 台边缘联测」。参见[76 台边缘设备同步运动测试](omniverse/docs/IECS_RUN.md#76-台边缘设备同步运动测试)。
 
 **多账号低负载启动：** 保存场景并关闭当前Kit后，运行根目录的
 `start_webrtc_balanced.cmd`，管理画面为 `1920×1080 @ 30 FPS`。

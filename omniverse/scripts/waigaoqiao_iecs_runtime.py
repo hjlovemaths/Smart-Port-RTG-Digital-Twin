@@ -106,12 +106,16 @@ class SurveyHandoff:
         self.order = None
         self.last_error = ''
         self.deck = truck_deck(stage)
+        from waigaoqiao_iecs_yard import native_yard_visible
+        self.native_handoff = native_yard_visible(stage)
         self.vehicle = dict(id=VEHICLE, number='01', position=list(self.deck), status='idle', load=None, order=None)
         self.vehicles[VEHICLE] = self.vehicle
-        self.scene_report = dict(ok=True, errors=[], scenario='RTG06 · 1C46 ↔ 01号集卡')
+        self.scene_report = dict(ok=True, errors=[], scenario=self.handoff_scenario())
         if db_path is None:
             DATABASE.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(DATABASE if db_path is None else db_path))
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA synchronous=FULL')
         self.db.execute('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time REAL, kind TEXT, payload TEXT)')
         previous = self.db.execute("SELECT payload FROM events WHERE kind='order_created' ORDER BY id DESC LIMIT 1").fetchone()
         if previous:
@@ -149,12 +153,15 @@ class SurveyHandoff:
         return dict(name='IECS', mode='survey_handoff', simulation_time=self.time, speed=self.speed, paused=self.paused,
                     orders=copy.deepcopy(list(self.orders.values())), **copy.deepcopy(progress),
                     error=self.last_error, events=list(reversed(self.recent_history())),
-                    scene_checks=self.scene_report, supported_flows=['transfer'],
+                    scene_checks=self.scene_report, supported_flows=['transfer'] if self.native_handoff else [],
                     **self.batch_controls, survey_batch_active=self.batch is not None,
                     port_available=False, full_port_available=False, mixed_pending=[])
 
     def publish(self):
         self.cached = self.snapshot()
+
+    def handoff_scenario(self):
+        return 'RTG06 · 1C46 ↔ 01号集卡' if self.native_handoff else '当前场景支持已标定的联动作业'
 
     def vehicle_path(self, vehicle):
         if self.batch:
@@ -182,7 +189,10 @@ class SurveyHandoff:
 
     def _create_motion(self):
         from waigaoqiao_rtg_control import active_control
+        from waigaoqiao_iecs_yard import native_yard_visible
 
+        if not native_yard_visible(self.stage):
+            raise ValueError('当前场景的 RTG_06 不可见，请使用已标定的联动或真实 IECS 任务')
         if active_control(self.stage):
             raise ValueError('RTG06 已由 ZMQ 或 Twin 调试接管，请先断开该链路')
         self.layer = Sdf.Layer.CreateAnonymous('waigaoqiao_iecs_handoff.usda')
@@ -368,7 +378,7 @@ class SurveyHandoff:
         self.vehicle.update(status='idle',order=None,load=None)
         self.vehicles = {VEHICLE: self.vehicle}
         self.containers = {CONTAINER: dict(id=CONTAINER, location='1C/046/R03')}
-        self.scene_report = dict(ok=True, errors=[], scenario='RTG06 · 1C46 ↔ 01号集卡')
+        self.scene_report = dict(ok=True, errors=[], scenario=self.handoff_scenario())
         self.event('reset')
 
     def close(self):

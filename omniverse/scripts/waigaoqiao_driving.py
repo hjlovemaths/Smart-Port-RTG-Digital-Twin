@@ -15,22 +15,13 @@ YARD_RTGS = '/World/SurveyYardRTGs'
 class SurveyPavement:
     """Use the horizontal deck faces so diagonal bridges end at real edges."""
 
-    def __init__(self, stage, *, targets=None):
+    def __init__(self, stage, *, targets=None, surfaces=None):
         self.cells = defaultdict(list)
         self.bounds = []
         requested = {(math.floor(x / CELL), math.floor(y / CELL)) for x, y in targets} if targets else None
         route_cells = self._route_cells(requested)
-        cache = UsdGeom.XformCache()
-        surfaces = list(stage.GetPrimAtPath('/World').GetChildren())
-        parking = stage.GetPrimAtPath(f'{PARKING_PATH}/Pavement')
-        if parking:
-            surfaces.append(parking)
-        for prim in surfaces:
-            if not prim.IsA(UsdGeom.Mesh) or prim.GetAttribute('userProperties:site_role').Get() not in PAVEMENT:
-                continue
-            mesh = UsdGeom.Mesh(prim)
-            matrix = cache.GetLocalToWorldTransform(prim)
-            faces = self._route_faces(mesh, matrix, route_cells) if route_cells else self._faces(mesh, matrix)
+        for surface in surfaces if surfaces is not None else self.surfaces(stage):
+            faces = self._route_faces(surface, route_cells) if route_cells else self._faces(surface)
             for face in faces:
                 z = face[0][2]
                 if z < -.06 or any(abs(p[2] - z) > .0001 for p in face[1:]):
@@ -49,13 +40,32 @@ class SurveyPavement:
         if not self.bounds:
             raise ValueError('外高桥场景缺少已测绘的码头和引桥路面')
 
+        # Most road positions have several overlapping faces. The first
+        # containing face in height order is the top surface.
+        for entries in self.cells.values():
+            entries.sort(key=lambda entry: entry[-1], reverse=True)
+
     @staticmethod
-    def _faces(mesh, matrix):
-        vertices = [tuple(matrix.Transform(Gf.Vec3d(p))) for p in mesh.GetPointsAttr().Get()]
+    def surfaces(stage):
+        cache = UsdGeom.XformCache()
+        surfaces = list(stage.GetPrimAtPath('/World').GetChildren())
+        parking = stage.GetPrimAtPath(f'{PARKING_PATH}/Pavement')
+        if parking:
+            surfaces.append(parking)
+        for prim in surfaces:
+            if prim.IsA(UsdGeom.Mesh) and prim.GetAttribute('userProperties:site_role').Get() in PAVEMENT:
+                mesh = UsdGeom.Mesh(prim)
+                yield (mesh.GetPointsAttr().Get(), mesh.GetFaceVertexIndicesAttr().Get(),
+                       mesh.GetFaceVertexCountsAttr().Get(), cache.GetLocalToWorldTransform(prim))
+
+    @staticmethod
+    def _faces(surface):
+        points, indices, counts, matrix = surface
+        vertices = [tuple(matrix.Transform(Gf.Vec3d(p))) for p in points]
         # Slice a Python copy. Slicing Vt arrays repeatedly copies their backing storage.
-        indices = list(mesh.GetFaceVertexIndicesAttr().Get())
+        indices = list(indices)
         cursor = 0
-        for count in list(mesh.GetFaceVertexCountsAttr().Get()):
+        for count in counts:
             yield [vertices[i] for i in indices[cursor:cursor + count]]
             cursor += count
 
@@ -76,15 +86,16 @@ class SurveyPavement:
         return np, grid.cumsum(axis=0).cumsum(axis=1), x0, y0, x1, y1
 
     @staticmethod
-    def _route_faces(mesh, matrix, route_cells):
+    def _route_faces(surface, route_cells):
+        points, indices, counts, matrix = surface
         np, grid, x0, y0, x1, y1 = route_cells
-        counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get())
+        counts = np.asarray(counts)
         counts = counts[counts > 0]
         if not len(counts):
             return
-        indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get())
+        indices = np.asarray(indices)
         transform = np.asarray(matrix, dtype=np.float64)
-        vertices = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64) @ transform[:3, :3] + transform[3, :3]
+        vertices = np.asarray(points, dtype=np.float64) @ transform[:3, :3] + transform[3, :3]
         start = np.r_[0, counts[:-1].cumsum()]
         ordered = vertices[indices]
         lo, hi = np.minimum.reduceat(ordered, start, axis=0), np.maximum.reduceat(ordered, start, axis=0)
@@ -102,10 +113,10 @@ class SurveyPavement:
             yield ordered[start[i]:start[i] + counts[i]].tolist()
 
     def height(self, x, y):
-        return max((z for xmin, ymin, xmax, ymax, polygon, z
+        return next((z for xmin, ymin, xmax, ymax, polygon, z
                     in self.cells.get((math.floor(x/CELL), math.floor(y/CELL)), ())
                     if xmin <= x <= xmax and ymin <= y <= ymax and contains((x, y), polygon)),
-                   default=None)
+                    None)
 
 
 def yard_boxes(prim):

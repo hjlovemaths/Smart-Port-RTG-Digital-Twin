@@ -13,7 +13,7 @@ from spectator_stream import SPECTATOR_SIGNAL_PORTS, SPECTATOR_TARGET_FPS
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PACED_RENDER_PROFILES = ("balanced", "performance")
+PACED_RENDER_PROFILES = ("balanced", "performance", "quality")
 
 
 def balanced_run_loop_settings(fps: int) -> dict[str, bool | int | str]:
@@ -37,10 +37,11 @@ def balanced_run_loop_settings(fps: int) -> dict[str, bool | int | str]:
 
 def build_command(kit_root: Path, width: int, height: int, fps: int,
                   http_port: int, signal_port: int, stream_port: int, *,
-                  render_profile: str = "scene") -> list[str]:
+                  render_profile: str = "scene", iecs_primary: bool = False) -> list[str]:
     release = kit_root / "_build/windows-x86_64/release"
     bootstrap = PROJECT_ROOT / "omniverse/scripts/start_headless_webrtc.py"
-    loop_rate = max(2 * SPECTATOR_TARGET_FPS, fps) if render_profile in PACED_RENDER_PROFILES else 0
+    paced = iecs_primary or render_profile in PACED_RENDER_PROFILES
+    loop_rate = max(2 * SPECTATOR_TARGET_FPS, fps) if paced else 0
     command = [
         str(release / "kit/kit.exe"),
         str(release / "apps/smartport.rtg_composer.kit"),
@@ -69,7 +70,7 @@ def build_command(kit_root: Path, width: int, height: int, fps: int,
         f"--/exts/omni.kit.livestream.app/primaryStream/targetFps={fps}",
         *[
             f"--/exts/omni.kit.livestream.app/spectatorStream/{index}/{key}={value}"
-            for index, port in enumerate(SPECTATOR_SIGNAL_PORTS)
+            for index, port in enumerate(() if iecs_primary else SPECTATOR_SIGNAL_PORTS)
             for key, value in {
                 "streamType": "webrtc", "signalPort": port, "streamPort": 48000 + index * 2,
                 "targetFps": SPECTATOR_TARGET_FPS, "width": width, "height": height, "allowDynamicResize": "false",
@@ -78,6 +79,8 @@ def build_command(kit_root: Path, width: int, height: int, fps: int,
         "--/smartport/webrtc/browserAgentOnly=true",
         f"--/exts/omni.services.transport.server.http/port={http_port}",
     ]
+    if iecs_primary:
+        command.extend(("--/smartport/webrtc/iecsPrimary=true", "--/app/window/blockAllInput=true"))
     if loop_rate:
         # Apply limits before Kit starts its run loops. Independent pacing also
         # works before the headless renderer starts producing present events.
@@ -97,6 +100,13 @@ def main() -> int:
     parser.add_argument("--width", type=int, default=2560)
     parser.add_argument("--height", type=int, default=1440)
     parser.add_argument("--fps", type=int, default=60)
+    parser.add_argument("--iecs-primary", action="store_true",
+                        help="Reserve the primary video stream for IECS and omit shared spectator streams")
+    fleet_mode = parser.add_mutually_exclusive_group()
+    fleet_mode.add_argument("--start-edge-fleet", action="store_true",
+                            help="Start the local 76-device synchronized motion test when the Waisi IECS workbench opens")
+    fleet_mode.add_argument("--start-edge-jobs", action="store_true",
+                            help="Open 76 digital equipment endpoints and wait for the external IECS job script")
     parser.add_argument("--render-profile", choices=("scene", *PACED_RENDER_PROFILES), default="scene",
                         help="RTX profile for the shared viewport (default: scene)")
     parser.add_argument("--http-port", type=int, default=8011)
@@ -110,23 +120,34 @@ def main() -> int:
         args.stage = config_path.parent / project.get("webStage", project["stage"])
     if min(args.width, args.height, args.fps) <= 0 or args.width % 2 or args.height % 2:
         parser.error("Width and height must be positive even numbers; FPS must be positive")
+    if (args.start_edge_fleet or args.start_edge_jobs) and (
+            not args.iecs_primary or args.live_twin or args.stage.name.casefold() != 'waisi.usda'):
+        parser.error("76-device modes require --iecs-primary and the waisi.usda stage without --live-twin")
     if any(not 1 <= port <= 65535 for port in (args.http_port, args.signal_port, args.stream_port)):
         parser.error("Ports must be between 1 and 65535")
     command = build_command(args.kit_root.resolve(), args.width, args.height, args.fps,
                             args.http_port, args.signal_port, args.stream_port,
-                            render_profile=args.render_profile)
+                            render_profile=args.render_profile, iecs_primary=args.iecs_primary)
     for path in (Path(command[0]), Path(command[1]), args.stage):
         if not path.is_file():
             parser.error(f"Required file does not exist: {path}")
     stage_name = args.stage.name.casefold()
     default_vehicle_type = "ITK" if stage_name in {"waigaoqiao_kit.usda", "waisi.usda"} else "AIV"
-    usd_scene_delegate = args.usd_scene_delegate or stage_name == "waisi.usda"
+    # The isolated IECS primary session drives articulated instances every frame.
+    # Set both Composer settings before loading its scene, without persisting them
+    # to the desktop application's preferences. An explicit USD override wins.
+    fleet_renderer = (args.iecs_primary and stage_name == "waisi.usda"
+                      and not args.live_twin and not args.usd_scene_delegate)
+    usd_scene_delegate = args.usd_scene_delegate or (stage_name == "waisi.usda" and not fleet_renderer)
+    if fleet_renderer:
+        command.extend(("--/app/settings/persistent=false", "--/app/useFabricSceneDelegate=true",
+                        "--/persistent/app/useFabricSceneDelegate=true"))
     iecs_vehicle_type = os.environ.get("SMARTPORT_IECS_VEHICLE_TYPE", default_vehicle_type)
     if args.dry_run:
         print(json.dumps({"command": command, "stage": str(args.stage.resolve()),
                           "render_profile": args.render_profile, "usd_scene_delegate": usd_scene_delegate,
-                          "live_twin": args.live_twin,
-                          "iecs_vehicle_type": iecs_vehicle_type,
+                          "live_twin": args.live_twin, "iecs_primary": args.iecs_primary, "start_edge_fleet": args.start_edge_fleet,
+                          "start_edge_jobs": args.start_edge_jobs, "iecs_vehicle_type": iecs_vehicle_type,
                           "viewer_url": f"http://localhost:{args.http_port}"}, indent=2))
         return 0
     # Refuse to steal the existing stream or discard an open USD session.
@@ -149,7 +170,8 @@ def main() -> int:
               "target_fps": args.fps, "http_port": args.http_port,
               "render_profile": args.render_profile,
               "signal_port": args.signal_port, "stream_port": args.stream_port,
-              "usd_scene_delegate": usd_scene_delegate, "live_twin": args.live_twin,
+              "usd_scene_delegate": usd_scene_delegate, "live_twin": args.live_twin, "start_edge_fleet": args.start_edge_fleet,
+              "start_edge_jobs": args.start_edge_jobs,
               "status_path": str(status_path)}
     environment = dict(os.environ, SMARTPORT_HEADLESS_CONFIG=json.dumps(config),
                        SMARTPORT_IECS_VEHICLE_TYPE=iecs_vehicle_type)

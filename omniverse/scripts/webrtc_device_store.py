@@ -44,6 +44,12 @@ RECORD_FIELDS = ('id', 'scene_id', 'category', *DETAIL_FIELDS)
 INSERT = 'INSERT INTO devices (' + ', '.join(RECORD_FIELDS) + ') VALUES (' + ', '.join(f':{key}' for key in RECORD_FIELDS) + ')'
 UPDATE = 'UPDATE devices SET ' + ', '.join(f'{key} = :{key}' for key in DETAIL_FIELDS) + ' WHERE id = :id AND deleted = 0'
 SELECT = 'SELECT ' + ', '.join(RECORD_FIELDS) + ' FROM devices WHERE deleted = 0'
+EDGE_VEHICLE_BINDINGS = '''
+    CREATE TABLE IF NOT EXISTS iecs_vehicle_bindings (
+        alias TEXT PRIMARY KEY NOT NULL,
+        device_id TEXT NOT NULL UNIQUE
+    )
+'''
 
 
 class DeviceNotFound(ValueError):
@@ -228,3 +234,81 @@ class DeviceStore:
                     db.execute(INSERT, device)
                 elif existing['scene_id'] is None:
                     db.execute('UPDATE devices SET scene_id=? WHERE id=?', (device['scene_id'], existing['id']))
+
+    def bind_iecs_vehicles(self, aliases):
+        """Pin loopback IECS vehicle aliases to existing equipment registry identities."""
+        if any(not isinstance(key, str) or not SCENE_ID.fullmatch(key) or kind not in ('aiv', 'external_truck')
+               for key, kind in aliases.items()):
+            raise ValueError('联测车辆编号或类别无效')
+        with self._db(write=True) as db:
+            db.execute(EDGE_VEHICLE_BINDINGS)
+            profiles = {row['id']: dict(row) for row in db.execute(f"{SELECT} AND category='vehicle'")}
+            bindings = dict(db.execute('SELECT alias, device_id FROM iecs_vehicle_bindings'))
+            selected = {}
+            reserved = set(bindings.values())
+            for alias, kind in aliases.items():
+                device_id = bindings.get(alias)
+                if not device_id:
+                    continue
+                profile = profiles.get(device_id)
+                if profile and profile['vehicle_type'] == kind:
+                    selected[alias] = profile
+                else:
+                    db.execute('DELETE FROM iecs_vehicle_bindings WHERE alias=?', (alias,))
+                    reserved.discard(device_id)
+
+            def rank(profile, alias):
+                if match := re.fullmatch(r'AIV(\d+)', alias, re.IGNORECASE):
+                    long_id = f'AIV{int(match[1]):03}'
+                    choices = (long_id, alias)
+                else:
+                    choices = (alias,)
+                rank_by_name = {name.casefold(): index for index, name in enumerate(choices)}
+                return min(rank_by_name.get((profile[field] or '').casefold(), len(choices))
+                           for field in ('scene_id','number'))
+
+            # Preserve exact known device numbers before consuming unassigned registered vehicles.
+            for match_only in (True, False):
+                for alias, kind in aliases.items():
+                    if alias in selected:
+                        continue
+                    available = [profile for profile in profiles.values()
+                                 if profile['vehicle_type'] == kind and profile['id'] not in reserved]
+                    if match_only:
+                        rank_limit = 2 if kind == 'aiv' else 1
+                        available = [profile for profile in available if rank(profile, alias) < rank_limit]
+                    else:
+                        # A former temporary AIV01 record is another spelling
+                        # of a selected AIV001, rather than a spare vehicle.
+                        available = [profile for profile in available if not any(
+                            aliases[other] == kind and rank(profile, other) < (2 if kind == 'aiv' else 1)
+                            for other in selected)]
+                    if available:
+                        profile = min(available, key=lambda row: (rank(row, alias), row['number'].casefold(), row['id']))
+                        selected[alias] = profile
+                        reserved.add(profile['id'])
+
+            for alias, kind in aliases.items():
+                if alias in selected and bindings.get(alias) == selected[alias]['id']:
+                    continue
+                profile = selected.get(alias)
+                scene_id = profile['scene_id'] if profile else None
+                if not scene_id:
+                    scene_id = alias
+                    if db.execute('SELECT 1 FROM devices WHERE scene_id=?', (scene_id,)).fetchone():
+                        scene_id = f'IECS-vehicle-{uuid4()}'
+                if profile is None:
+                    number = alias
+                    if db.execute(f"{SELECT} AND category='vehicle' AND number=? COLLATE NOCASE", (number,)).fetchone():
+                        number = f'IECS-{alias}'
+                        if db.execute(f"{SELECT} AND category='vehicle' AND number=? COLLATE NOCASE", (number,)).fetchone():
+                            number = f'IECS-{uuid4()}'
+                    profile = dict(id=str(uuid4()), scene_id=scene_id, category='vehicle',
+                                   **_details(dict(number=number, vehicle_type=kind), 'vehicle'))
+                    db.execute(INSERT, profile)
+                    selected[alias] = profile
+                elif not profile['scene_id']:
+                    db.execute('UPDATE devices SET scene_id=? WHERE id=?', (scene_id, profile['id']))
+                    profile['scene_id'] = scene_id
+                db.execute('INSERT INTO iecs_vehicle_bindings(alias,device_id) VALUES (?,?)', (alias, profile['id']))
+            return selected

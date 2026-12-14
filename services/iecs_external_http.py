@@ -5,6 +5,8 @@ import ipaddress
 import json
 import os
 import queue
+import socket
+import socketserver
 import threading
 import time
 from collections import deque
@@ -69,6 +71,21 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class IECSHTTPServer(ThreadingHTTPServer):
+    def server_bind(self):
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            # Windows SO_REUSEADDR allows two running servers on the same port.
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        if self.server_address[0] == '127.0.0.1':
+            # All fleet listeners use this numeric address. Avoid a synchronous
+            # reverse DNS lookup for every device on workstations without DNS.
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+        else:
+            super().server_bind()
+
+
 class TrafficLog:
     """Bounded, per-link HTTP exchanges. Headers are kept out of the log."""
 
@@ -109,7 +126,7 @@ class TrafficLog:
 
 class ExternalHTTP:
     def __init__(self, config, snapshot, *, destination=None, receive_landing=False, on_exchange=None,
-                 business_timeout=2.):
+                 business_timeout=2., queries=None, submit_order=None):
         self.config = config
         self.destination = destination or (lambda body: config.callback)
         self.business_timeout = business_timeout
@@ -148,31 +165,44 @@ class ExternalHTTP:
             def do_GET(self):
                 if not self.authorized():
                     return self.reply(403, {'success': False})
-                if self.path != '/health':
-                    return self.reply(404, {'success': False})
-                self.reply(200, snapshot())
+                if self.path == '/health':
+                    return self.reply(200, snapshot())
+                query = (queries or {}).get(self.path)
+                if query:
+                    return self.reply(200, query())
+                self.reply(404, {'success': False})
+
+            def read_payload(self):
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 65536:
+                    raise ValueError('Invalid request length')
+                self.raw = self.rfile.read(length)
+                payload = json.loads(self.raw)
+                if not isinstance(payload, dict):
+                    raise ValueError('Expected a JSON object')
+                return payload
 
             def do_POST(self):
                 if not self.authorized():
                     return self.reply(403, {'success': False})
+                if submit_order is not None and self.path == '/orders':
+                    try:
+                        order_id = submit_order(self.read_payload())
+                    except (ValueError, OSError, RecursionError) as exc:
+                        return self.reply(400, {'success': False, 'message': str(exc)})
+                    return self.reply(202, {'success': True, 'id': order_id})
                 if self.path != '/process' and not (receive_landing and self.path == '/landBoxApply'):
                     return self.reply(404, {'success': False})
-                raw = b''
+                self.raw = b''
                 payload = None
                 try:
-                    length = int(self.headers.get('Content-Length', '0'))
-                    if not 0 < length <= 65536:
-                        raise ValueError('Invalid request length')
-                    raw = self.rfile.read(length)
-                    payload = json.loads(raw)
-                    if not isinstance(payload, dict):
-                        raise ValueError('Expected a JSON object')
+                    payload = self.read_payload()
                     if receive_landing and (self.path == '/landBoxApply') != (payload.get('pid') == 173):
                         raise ValueError('PID 173 must use /landBoxApply')
                 except (ValueError, OSError, RecursionError) as exc:
-                    self.exchange = transport.traffic.begin('received',self.path,raw.decode('utf-8','replace'),payload)
+                    self.exchange = transport.traffic.begin('received',self.path,self.raw.decode('utf-8','replace'),payload)
                     return self.reply(400, {'success': False, 'message': str(exc)})
-                self.exchange = transport.traffic.begin('received',self.path,raw.decode('utf-8','replace'),payload)
+                self.exchange = transport.traffic.begin('received',self.path,self.raw.decode('utf-8','replace'),payload)
                 result = Future()
                 try:
                     if transport.stopping.is_set():
@@ -184,7 +214,7 @@ class ExternalHTTP:
                     result.cancel()
                     self.reply(503, {'success': False, 'message': 'Twin is busy. Retry the same message.'})
 
-        self.server = ThreadingHTTPServer((config.bind, config.port), Handler)
+        self.server = IECSHTTPServer((config.bind, config.port), Handler)
         self.port = self.server.server_address[1]
         threading.Thread(target=self._work, name='IECS callbacks', daemon=True).start()
         threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': .1},

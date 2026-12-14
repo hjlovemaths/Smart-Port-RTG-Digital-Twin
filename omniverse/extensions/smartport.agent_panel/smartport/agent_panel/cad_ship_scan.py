@@ -3,6 +3,7 @@
 import asyncio
 from collections import Counter
 from dataclasses import dataclass
+from statistics import median
 
 from . import imported_sts, sim_pointcloud
 
@@ -62,7 +63,8 @@ class Scanner:
         self.sensor = sensors[0]
         self.vessel = self.root.GetAttribute("sts:servingVessel").Get()
         ship = stage.GetPrimAtPath(self.vessel) if self.vessel else None
-        if not ship or not ship.GetChild("DemoBayLayout"):
+        layout = (ship.GetChild("DemoBayLayout") or ship.GetChild("BayPlan")) if ship else None
+        if not layout or not ship.GetChild("Hull"):
             raise ValueError(f"{crane} 当前没有配置可扫描的船舶贝位。")
         transforms = UsdGeom.XformCache()
         bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"])
@@ -72,14 +74,23 @@ class Scanner:
         origin = sensor_bounds.GetMidpoint()
         origin[2] = sensor_bounds.GetMin()[2] - .02 / self.scale
         self.local_origin = transforms.GetLocalToWorldTransform(self.sensor).GetInverse().Transform(origin)
-        self.hull = bounds.ComputeWorldBound(ship.GetChild("Hull")).ComputeAlignedRange()
+        self.ship_to_world = transforms.GetLocalToWorldTransform(ship)
+        self.world_to_ship = self.ship_to_world.GetInverse()
+        self.hull = bounds.ComputeRelativeBound(ship.GetChild("Hull"), ship).ComputeAlignedRange()
+        markers = sorted(
+            (self.world_to_ship.Transform(transforms.GetLocalToWorldTransform(marker).ExtractTranslation())[1],
+             marker.GetAttribute("ship:bay").Get())
+            for marker in layout.GetFilteredChildren(Usd.TraverseInstanceProxies())
+            if marker.GetAttribute("ship:bay").HasValue()
+        )
         pitch = ship.GetAttribute("ship:displayBayPitch").Get()
-        self.bays = [
-            Bay(marker.GetAttribute("ship:bay").Get(), transforms.GetLocalToWorldTransform(marker).ExtractTranslation()[1], pitch / 2)
-            for marker in ship.GetChild("DemoBayLayout").GetChildren()
-        ]
+        if not markers or (pitch is None and len(markers) < 2):
+            raise ValueError(f"{crane} 当前没有配置可扫描的船舶贝位。")
+        if pitch is None:
+            pitch = median(right[0] - left[0] for left, right in zip(markers, markers[1:]))
+        self.bays = [Bay(number, y, pitch / 2) for y, number in markers]
         self.fan = directions()
-        self.deck_z = transforms.GetLocalToWorldTransform(ship).Transform(
+        self.deck_z = self.ship_to_world.Transform(
             Gf.Vec3d(0, 0, ship.GetAttribute("ship:deckZ").Get()))[2]
 
     def origin(self):
@@ -88,25 +99,32 @@ class Scanner:
         return UsdGeom.XformCache().GetLocalToWorldTransform(self.sensor).Transform(self.local_origin)
 
     def current_bay(self):
-        y = self.origin()[1]
+        y = self.world_to_ship.Transform(self.origin())[1]
         bay = min(self.bays, key=lambda bay: abs(bay.y - y))
         if abs(bay.y - y) > bay.half_pitch:
             raise ValueError("激光 110 当前位于贝位之外，无法采集当前贝。")
         return bay
 
     def demo_targets(self):
+        from pxr import Gf, UsdGeom
+
         origin = self.origin()
         current = imported_sts.positions(self.root)
         limits = imported_sts.limits(self.root)
+        gantry_axis, trolley_axis = imported_sts.travel_directions(
+            UsdGeom.XformCache().GetLocalToWorldTransform(self.root))
+        center_x = self.hull.GetMidpoint()[0]
         candidates = [
-            (bay, current["gantry"] + (bay.y - origin[1]) * self.scale) for bay in self.bays
+            (bay, self.ship_to_world.Transform(Gf.Vec3d(center_x, bay.y, 0)) - origin) for bay in self.bays
         ]
-        candidates = [(bay, axis) for bay, axis in candidates if limits["gantry"][0] <= axis <= limits["gantry"][1]]
+        candidates = [(bay, current["gantry"] + Gf.Dot(delta, gantry_axis) * self.scale, delta)
+                      for bay, delta in candidates]
+        candidates = [(bay, axis, delta) for bay, axis, delta in candidates
+                      if limits["gantry"][0] <= axis <= limits["gantry"][1]]
         if not candidates:
             raise ValueError(f"{self.crane} 当前限位内没有可扫的船舶贝位。")
-        bay, gantry = min(candidates, key=lambda item: abs(item[0].y - origin[1]))
-        x = self.hull.GetMidpoint()[0]
-        start = current["trolley"] + (origin[0] - x) * self.scale - 3.
+        bay, gantry, delta = min(candidates, key=lambda item: abs(item[1] - current["gantry"]))
+        start = current["trolley"] + Gf.Dot(delta, trolley_axis) * self.scale - 3.
         end = start + 6.
         if not limits["trolley"][0] <= start < end <= limits["trolley"][1]:
             raise ValueError(f"{self.crane} 船箱区上方没有足够的小车扫掠行程。")
@@ -118,12 +136,19 @@ class Scanner:
 
         origin = tuple(self.origin())
         rays = [query.Ray(origin, tuple(ray), .10 / self.scale, range_m / self.scale, False)
-                for ray in self.fan.reshape(-1, 3)]
+                for ray in self.world_rays(self.fan.reshape(-1, 3))]
         hits = await sim_pointcloud._raycast(query, query.acquire_raycast_query_interface(),
                                              omni.kit.app.get_app(), rays)
         paths = [hit.get_target_usd_path() if hit.valid else "" for hit in hits]
         return sim_pointcloud._ship_points(hits, paths, {SCANNER: slice(0, len(hits))},
-                                          vessel=self.vessel, bay_window=bay.window)
+                                          vessel=self.vessel, bay_window=bay.window,
+                                          world_to_ship=self.world_to_ship, crane=self.crane)
+
+    def world_rays(self, rays):
+        from pxr import Gf, UsdGeom
+
+        gantry, trolley = imported_sts.travel_directions(UsdGeom.XformCache().GetLocalToWorldTransform(self.root))
+        return (trolley * float(x) + gantry * float(y) + Gf.Vec3d(0, 0, float(z)) for x, y, z in rays)
 
     def metadata(self, bay):
         return {
@@ -136,9 +161,11 @@ class Scanner:
 async def capture_current_bay(stage, project_root, range_m, crane):
     scanner = Scanner(stage, crane)
     bay = scanner.current_bay()
-    x = scanner.origin()[0]
+    x = scanner.world_to_ship.Transform(scanner.origin())[0]
     if not scanner.hull.GetMin()[0] < x < scanner.hull.GetMax()[0]:
-        raise ValueError(f"请先把 {crane} 小车停在船箱区上方，再采集当前贝位。")
+        target_bay, gantry, start, end = scanner.demo_targets()
+        raise ValueError(f"{crane} 小车未到船箱区上方。可移至 {target_bay.number:02d} 贝"
+                         f"（大车 {gantry:.2f} m，小车 {(start + end) / 2:.2f} m）后采集。")
     points, labels, stats = await scanner.sample(bay, range_m)
     if not points:
         raise ValueError("当前贝没有收到船体或箱体点云，请检查机位、遮挡和量程。")
@@ -198,7 +225,8 @@ async def run(runtime, stage, crane):
             await move(hoist=max(controller.hoist_home, controller.state["hoist"]))
             await move(gantry=gantry, trolley=start)
             origin = scanner.origin()
-            focus = [scanner.hull.GetMidpoint()[0], bay.y, (origin[2] + scanner.deck_z) / 2]
+            focus = list(scanner.ship_to_world.Transform(Gf.Vec3d(scanner.hull.GetMidpoint()[0], bay.y, 0)))
+            focus[2] = (origin[2] + scanner.deck_z) / 2
             runtime.set_view({"target": "sts", "crane_id": crane, "_focus_point": focus,
                               "view": "angled", "azimuth_deg": -164, "elevation_deg": 9,
                               "distance_m": 70, "field_of_view_deg": 62})
@@ -211,8 +239,8 @@ async def run(runtime, stage, crane):
             while not finished_sample or pending is not None:
                 last = await step(last)
                 origin = scanner.origin()
-                beams = scanner.fan[round((last * 8) % 20), ::10]
-                ends = [origin + Gf.Vec3d(*ray) * min(RANGE_M / scanner.scale,
+                beams = scanner.world_rays(scanner.fan[round((last * 8) % 20), ::10])
+                ends = [origin + ray * min(RANGE_M / scanner.scale,
                         max(0, (scanner.deck_z - origin[2]) / ray[2])) for ray in beams]
                 display.draw_fans([(origin, ends)])
                 operation["progress"] = (controller.state["trolley"] - start) / (end - start)

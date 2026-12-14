@@ -117,14 +117,18 @@ async def start() -> None:
         render_profile = config.get("render_profile", "scene")
         from launch_kit_webrtc import PACED_RENDER_PROFILES, balanced_run_loop_settings
 
-        if render_profile in PACED_RENDER_PROFILES:
+        iecs_primary = bool(settings.get("/smartport/webrtc/iecsPrimary"))
+        if iecs_primary or render_profile in PACED_RENDER_PROFILES:
             # Late-loaded livestream extensions supply their own loop settings.
             for key, value in balanced_run_loop_settings(config["target_fps"]).items():
                 settings.set(key, float(value) if key.endswith("/rateLimitFrequency") else value)
+        if iecs_primary:
+            await stream.fit_fixed_stream_texture(app, shared_viewport(), config["width"], config["height"])
+        if render_profile in PACED_RENDER_PROFILES:
             viewport = shared_viewport()
             product_path = viewport.render_product_path if viewport is not None else None
             if not stream.apply_balanced_render_profile(context.get_stage(), product_path, dlss_mode=render_profile):
-                print("[Smart Port Headless] RTX profile skipped: shared viewport render product unavailable")
+                print("[Smart Port Headless] RTX profile skipped: viewport or required RTX settings unavailable")
                 render_profile = "scene"
         window = omni.appwindow.get_default_app_window()
         actual = (window.get_width(), window.get_height())
@@ -150,9 +154,30 @@ async def start() -> None:
 
                 start_live_driver()
         sky_ready = sync_shared_sky()
+        await app.next_update_async()
+        viewport = shared_viewport()
+        render_state = stream.read_stream_render_quality(context.get_stage(), viewport.render_product_path if viewport else None)
+        render_state["use_usd_attributes"] = settings.get("/app/hydra/renderSettings/useUsdAttributes")
+        if viewport and viewport.resolution:
+            render_state["texture_resolution"] = list(viewport.resolution)
+            render_state["texture_scale"] = viewport.resolution_scale
+        if iecs_primary and (render_state.get("resolution") != list(requested)
+                             or render_state.get("texture_resolution") != list(requested)):
+            raise RuntimeError(f"IECS viewport did not retain {requested}: {render_state}")
+        if config.get('start_edge_fleet') or config.get('start_edge_jobs'):
+            from smartport.agent_panel.project_interfaces import external_iecs
+            from smartport.agent_panel.scene_runtime import SceneRuntime
+
+            owner = SceneRuntime(Path(__file__).resolve().parents[2])
+            owner.bind(context.get_stage())
+            external_iecs(owner, {'action': 'start_edge_jobs' if config.get('start_edge_jobs') else 'start_edge_fleet'})
         status = {"ready": True, "no_window": True, "stage": context.get_stage_url(),
-                  "framebuffer": list(actual), "target_fps": config["target_fps"],
-                  "render_profile": render_profile, "sky_background": "color" if sky_ready else "scene",
+                  "framebuffer": list(actual),
+                  "target_fps": settings.get("/exts/omni.kit.livestream.app/primaryStream/targetFps"),
+                  "iecs_primary": iecs_primary,
+                  "fabric_scene_delegate": bool(settings.get("/app/useFabricSceneDelegate")),
+                  "render_profile": render_profile, "rtx_viewport": render_state,
+                  "sky_background": "color" if sky_ready else "scene",
                   "viewer_url": f"http://localhost:{config['http_port']}"}
         status_path.write_text(json.dumps(status, indent=2), encoding="utf-8")
         print("[Smart Port Headless] Ready:", json.dumps(status))

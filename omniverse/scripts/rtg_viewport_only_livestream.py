@@ -141,10 +141,9 @@ def _set_viewport_read_only(enabled: bool = True) -> None:
 
     settings = carb.settings.get_settings()
     read_only = bool(enabled)
-    # Viewport-only is read-only for scene edits, not input-disabled.  Kit's
-    # appwindow guard is separate from viewport selection/camera settings and
-    # can otherwise discard all WebRTC mouse/keyboard events.
-    settings.set("/app/window/blockAllInput", False)
+    # IECS navigation uses authenticated workbench actions. Its primary video
+    # must keep raw Kit input blocked, including after a viewport reconfiguration.
+    settings.set("/app/window/blockAllInput", bool(settings.get("/smartport/webrtc/iecsPrimary")))
     settings.set("/app/window/drawMouse", True)
     settings.set("/persistent/app/viewport/coiDoubleClick", True)
     settings.set("/persistent/app/viewport/coiDoubleClickObjectOnly", True)
@@ -782,6 +781,67 @@ def _set_viewport_camera(camera_path: str | None = None) -> None:
         print(f"[RTG Viewport Stream] camera bind skipped: {exc}")
 
 
+_QUALITY_OVERRIDES = {
+    "omni:rtx:post:aa:op": "dlss",
+    "omni:rtx:post:dlss:execMode": "quality",
+    "omni:rtx:post:motionblur:enabled": False,
+    "omni:rtx:post:dof:overrideEnabled": True,
+    "omni:rtx:post:dof:enabled": False,
+    "omni:rtx:dlss:frameGeneration": False,
+}
+
+
+async def fit_fixed_stream_texture(app: Any, viewport: Any, width: int, height: int) -> None:
+    """Match the active Hydra texture and RenderProduct to the fixed primary stream."""
+    from pxr import Gf, Usd, UsdRender
+
+    if viewport is None:
+        raise RuntimeError("IECS stream viewport is unavailable")
+    requested = (width, height)
+    stage = viewport.stage
+    original = UsdRender.Product.Get(stage, viewport.render_product_path) if viewport.render_product_path else None
+    resolution_attr = original.GetResolutionAttr() if original else None
+    print("[RTG Viewport Stream] Before fixed-size capture:",
+          f"Hydra texture={viewport.resolution}, scale={viewport.resolution_scale},",
+          f"RenderProduct={resolution_attr.Get() if resolution_attr else None},",
+          f"resolution authored={resolution_attr.HasAuthoredValueOpinion() if resolution_attr else None}")
+    # A fill-frame viewport follows the UI canvas and may ignore a fixed
+    # texture size when the window is laid out again.
+    viewport.fill_frame = False
+    viewport.resolution_scale = 1.0
+    viewport.resolution = requested
+    product_size = None
+    for _ in range(120):
+        await app.next_update_async()
+        path = viewport.render_product_path
+        product = UsdRender.Product.Get(stage, path) if path else None
+        if not product:
+            continue
+        attr = product.GetResolutionAttr()
+        product_size = tuple(attr.Get())
+        if product_size != requested:
+            with Usd.EditContext(stage, stage.GetSessionLayer()):
+                attr.Set(Gf.Vec2i(*requested))
+        elif viewport.resolution == requested:
+            return
+    raise RuntimeError(f"IECS requires {requested}, got texture {viewport.resolution}, RenderProduct {product_size}")
+
+
+def read_stream_render_quality(stage: Any, render_product_path: Any) -> dict:
+    """Read composed settings recognized by the RTX schemas on the captured viewport."""
+    from pxr import UsdRender
+
+    product = UsdRender.Product.Get(stage, render_product_path) if render_product_path else None
+    if not product:
+        return {}
+    prim = product.GetPrim()
+    definition = prim.GetPrimDefinition()
+    values = {name: prim.GetAttribute(name).Get() for name in _QUALITY_OVERRIDES
+              if definition.GetAttributeDefinition(name)}
+    return {"render_product": str(prim.GetPath()), "resolution": list(product.GetResolutionAttr().Get()),
+            "settings": values}
+
+
 def apply_balanced_render_profile(stage: Any, render_product_path: Any, *, dlss_mode: str = "balanced") -> bool:
     """Reduce RTX work for the shared stream through its USD session layer."""
     from pxr import Sdf, Usd, UsdRender  # type: ignore
@@ -793,17 +853,29 @@ def apply_balanced_render_profile(stage: Any, render_product_path: Any, *, dlss_
         return False
     prim = product.GetPrim()
     with Usd.EditContext(stage, stage.GetSessionLayer()):
+        if dlss_mode == "quality":
+            # Use Kit's RenderProduct APIs. Creating an arbitrary lookalike
+            # attribute also succeeds in USD, even when Hydra cannot consume it.
+            definition = prim.GetPrimDefinition()
+            for name, value in _QUALITY_OVERRIDES.items():
+                if not definition.GetAttributeDefinition(name):
+                    return False
+                options = prim.GetAttribute(name).GetMetadata("allowedTokens")
+                if options and value not in options:
+                    return False
+            if not all(prim.GetAttribute(name).Set(value) for name, value in _QUALITY_OVERRIDES.items()):
+                return False
         overrides = (
-            ("omni:rtx:post:dlss:execMode", Sdf.ValueTypeNames.Token, dlss_mode),
-            ("omni:rtx:dlss:frameGeneration", Sdf.ValueTypeNames.Bool, False),
             # Stream through newly visible yard/crane materials without blocking
             # a frame for synchronous material loading or MDL warmup.
             ("omni:rtx:material:db:syncLoads", Sdf.ValueTypeNames.Bool, False),
             ("omni:rtx:scene:hydra:materialSyncLoads", Sdf.ValueTypeNames.Bool, False),
             ("omni:rtx:scene:hydra:mdlMaterialWarmup", Sdf.ValueTypeNames.Bool, False),
         )
-        return all(prim.CreateAttribute(name, type_name, custom=False).Set(value)
-                   for name, type_name, value in overrides)
+        if dlss_mode != "quality":
+            overrides += (("omni:rtx:post:dlss:execMode", Sdf.ValueTypeNames.Token, dlss_mode),
+                          ("omni:rtx:dlss:frameGeneration", Sdf.ValueTypeNames.Bool, False))
+        return all(prim.CreateAttribute(name, type_name, custom=False).Set(value) for name, type_name, value in overrides)
 
 
 def start_viewport_only_livestream(
@@ -829,7 +901,9 @@ def start_viewport_only_livestream(
 
     settings = carb.settings.get_settings()
     from spectator_stream import configure_spectator
-    configure_spectator(settings)
+    iecs_primary = bool(settings.get("/smartport/webrtc/iecsPrimary"))
+    if not iecs_primary:
+        configure_spectator(settings)
     settings.set("/smartport/webrtc/browserAgentOnly", True)
     if hide_kit_ui:
         # Capture before hideUi mutates the existing viewport flags so the
@@ -875,7 +949,9 @@ def start_viewport_only_livestream(
         f"[RTG Viewport Stream] stream profile: {int(width)}x{int(height)} "
         f"@ {int(target_fps)} FPS"
     )
-    if read_only:
+    if iecs_primary:
+        print("[RTG Viewport Stream] IECS primary video; camera navigation via workbench")
+    elif read_only:
         print(
             "[RTG Viewport Stream] click inspection enabled; native camera controls preserved"
         )

@@ -1,6 +1,7 @@
 """Apply equipment register names and number plates to the live USD stage."""
 import hashlib
 import os
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -39,6 +40,8 @@ def equipment(stage, *, parked=True):
             root = stage.GetPrimAtPath(PARKING + '/' + group)
             if root:
                 for prim in root.GetChildren():
+                    if not prim:
+                        continue
                     number = attribute(prim, 'vehicle:number') or prim.GetName()
                     fallback = f'WQ-ITT-{number[1:].lstrip("0").zfill(2)}' if group == 'TruckFleet' else number.replace('AGV', 'AIV')
                     yield attribute(prim, 'smartPort:deviceId') or fallback, 'vehicle', prim, None
@@ -150,7 +153,7 @@ def _fleet_placement(prim, transforms):
     return transforms.GetLocalToWorldTransform(model), UsdGeom.Imageable(prim).ComputeVisibility()
 
 
-def _panel(stage, path, text, kind, points):
+def _panel_geometry(stage, path, text, kind, points):
     texture = _texture(text, kind)
     mesh = UsdGeom.Mesh.Define(stage, path)
     mesh.CreatePointsAttr([Gf.Vec3f(*point) for point in points])
@@ -187,6 +190,28 @@ def _panel(stage, path, text, kind, points):
     UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
 
 
+def _panel(stage, path, text, kind, points):
+    """Publish a complete label and its material together on the live stage."""
+    # Building a material graph directly in a rendered stage emits a separate
+    # change for nearly every property. Keep each actor's existing time-sliced
+    # refresh, but publish each finished panel in one change notification.
+    drawing = Usd.Stage.CreateInMemory('equipment_label_build.usda')
+    _panel_geometry(drawing, path, text, kind, points)
+    source, destination = drawing.GetRootLayer(), stage.GetEditTarget().GetLayer()
+    panel = Sdf.Path(path)
+    material = Sdf.Path(path + '_Material')
+    parent = panel.GetParentPath()
+    parent_exists = bool(stage.GetPrimAtPath(parent))
+    with Sdf.ChangeBlock():
+        parent_spec = Sdf.CreatePrimInLayer(destination, parent)
+        if not parent_exists:
+            parent_spec.specifier = Sdf.SpecifierDef
+        if not Sdf.CopySpec(source, panel, destination, panel):
+            raise ValueError(f'无法创建设备标牌：{path}')
+        if not Sdf.CopySpec(source, material, destination, material):
+            raise ValueError(f'无法创建设备标牌材质：{path}')
+
+
 def label_task_truck(truck, number, *, plate):
     """Place the live task number on the lane truck's front face or cab roof."""
     cab = truck.GetChild('RTG_Model_Lane_Truck').GetChild('white_cab_body')
@@ -216,39 +241,90 @@ class EquipmentLabels:
         self.registered = set()
         self.applied = {}
         self.parking = RegisteredParking(stage, self.layer, self.store)
+        self.registry_reader = None
+        self.registry_version = None
+        self.registry_rows = ()
+        self.profiles = {}
 
     def close(self):
+        if self.registry_reader is not None:
+            self.registry_reader.close()
+            self.registry_reader = None
         paths = self.stage.GetSessionLayer().subLayerPaths
         if self.layer.identifier in paths:
             paths.remove(self.layer.identifier)
 
     def refresh(self):
-        actors = list(equipment(self.stage))
-        found = {key: dict(scene_id=key, number=key, category=category,
-                           **({'vehicle_type': vehicle_type(key, prim)} if category == 'vehicle' else {}))
-                 for key, category, prim, _ in actors if key not in self.registered}
+        for _ in self.refresh_steps():
+            pass
+
+    def _sync_register(self):
+        # Admin and parking updates can be committed by other processes. A
+        # persistent SQLite reader detects them without fetching every row.
+        if self.registry_reader is None:
+            self.store.path.parent.mkdir(parents=True, exist_ok=True)
+            self.registry_reader = sqlite3.connect(self.store.path, timeout=0.)
+        try:
+            version, = self.registry_reader.execute('PRAGMA data_version').fetchone()
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            # A writer is committing. Continue following crane positions with
+            # the last complete register and pick up the change next pass.
+            return False
+        updated = self.registry_version != version
+        if updated:
+            self.registry_rows = self.store.list_devices()
+        changed = self.parking.sync(self.registry_rows)
+        if changed:
+            self.registry_rows = self.store.list_devices()
+        if updated or changed:
+            self.profiles = {row['scene_id']: row for row in self.registry_rows if row['scene_id']}
+        self.registry_version = version
+        return changed
+
+    def refresh_steps(self):
+        """Yield between USD actors so a registry pass can span render ticks."""
+        actors, found = [], {}
+        for key, category, prim, record in equipment(self.stage):
+            actors.append((key, category, prim, record))
+            if key not in self.registered:
+                item = dict(scene_id=key, number=key, category=category)
+                if category == 'vehicle':
+                    item['vehicle_type'] = vehicle_type(key, prim)
+                found[key] = item
+            yield
         if found:
             self.store.ensure_scene_devices(found.values())
             self.registered.update(found)
-        rows = self.store.list_devices()
-        if self.parking.sync(rows):
-            actors = list(equipment(self.stage))
-            rows = self.store.list_devices()
-        profiles = {item['scene_id']: item for item in rows if item['scene_id']}
-        active = {str(prim.GetPath()) for _, _, prim, _ in actors}
+            yield
+        if self._sync_register():
+            actors.clear()
+            for actor in equipment(self.stage):
+                actors.append(actor)
+                yield
+        yield
+        active = set()
         transforms = UsdGeom.XformCache()
-        for path in self.applied.keys() - active:
-            self._clear(path)
-            del self.applied[path]
         for key, category, prim, record in actors:
-            profile = profiles.get(key)
+            yield
+            if not prim or (record is not None and not record):
+                continue
+            profile = self.profiles.get(key)
             path = str(prim.GetPath())
+            active.add(path)
             fleet_rtg = path.startswith(RTG_FLEET)
-            attached = fleet_rtg and key == self.live_rtg
+            attached = prim if fleet_rtg and key == self.live_rtg else None
+            if fleet_rtg:
+                operating = prim.GetChild('Operating')
+                if operating and operating.GetRelationship('iecs:renderInstances'):
+                    # The fleet renderer keeps this gantry anchor current on
+                    # every motion tick. Let painted names inherit its pose.
+                    attached = operating
             placement = _fleet_placement(prim, transforms) if fleet_rtg and not attached else None
             fields = (key, category, str(record.GetPath()) if record else '',
                       (profile['name'], profile['number'], profile['license_plate'], profile['vehicle_type']) if profile else None,
-                      placement)
+                      str(attached.GetPath()) if attached else '', placement)
             previous = self.applied.get(path)
             if previous == fields:
                 continue
@@ -271,12 +347,20 @@ class EquipmentLabels:
                     self._clear(path)
                     raise
             self.applied[path] = fields
+        for path in self.applied.keys() - active:
+            self._clear(path)
+            del self.applied[path]
+            yield
 
     def _clear(self, path):
         if path.startswith(RTG_FLEET) and (fleet := self.layer.GetPrimAtPath(FLEET_LABELS)):
             name = path.rsplit('/', 1)[-1]
             if name in fleet.nameChildren:
                 del fleet.nameChildren[name]
+        if path.startswith(RTG_FLEET) and (operating := self.layer.GetPrimAtPath(path + '/Operating')):
+            if MARKER in operating.nameChildren:
+                del operating.nameChildren[MARKER]
+                self.layer.ScheduleRemoveIfInert(operating)
         cached = self.applied.get(path)
         for target in filter(None, (path, cached[2] if cached else '')):
             if spec := self.layer.GetPrimAtPath(target):
@@ -298,9 +382,10 @@ class EquipmentLabels:
             prim.SetDisplayName(label)
             if record:
                 record.SetDisplayName(label)
+            if profile:
+                prim.CreateAttribute('smartPort:registryNumber', Sdf.ValueTypeNames.String, custom=True).Set(profile['number'])
             if category == 'vehicle':
                 prim.CreateAttribute('vehicle:type', Sdf.ValueTypeNames.String, custom=True).Set(profile['vehicle_type'])
-                prim.CreateAttribute('smartPort:registryNumber', Sdf.ValueTypeNames.String, custom=True).Set(profile['number'])
                 vehicle_path = str(prim.GetPath())
                 parked = vehicle_path.startswith(PARKING + '/')
                 if vehicle_path.startswith((PARKING + '/AGVFleet/', PARKING + '/AIVFleet/')):
@@ -324,9 +409,9 @@ class EquipmentLabels:
             elif category == 'rtg':
                 gauge = None
                 if attached:
-                    # Use the same inherited gantry transform every render tick.
-                    # Other yard rigs retain shared instances and separate decals.
-                    prim.SetInstanceable(False)
+                    if attached == prim:
+                        prim.SetInstanceable(False)
+                    path = str(attached.GetPath()) + '/' + MARKER
                     gauge = attribute(record, 'smartPort:wheelGaugeM')
                 elif placement is not None:
                     # Separate the editable decals from the shared CAD prototype.

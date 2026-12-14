@@ -1,0 +1,201 @@
+{
+  "info": {
+    "name": "IECS 76 联测 · 单票卸船入场",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "本机 8011 数字孪生。开启「76 台五类作业接入」并运行 python -X utf8 services/iecs_apifox_unload.py。实际派单由 Apifox 发给设备，Python 接收并确认设备回调及处理岸桥落箱申请。先查询 01，按返回的 body 和 url 发 02/03/04，如此循环五次。完成后用 05 查看 job_batch。 三个设备接口都标注了固定本机端口。若导入时 Apifox 选了共同的前置地址，按各请求名称上的端口切换。"
+  },
+  "variable": [
+    {
+      "key": "iecs_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 取当前工步",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-IECS-Token",
+            "value": "{{iecs_token}}"
+          }
+        ],
+        "url": {
+          "raw": "http://127.0.0.1:48673/apifox/next",
+          "host": [
+            "127.0.0.1"
+          ],
+          "path": [
+            "apifox",
+            "next"
+          ],
+          "protocol": "http",
+          "port": "48673"
+        },
+        "description": "如果没有 body，表示还在准备或在等待当前工步完成。查询到新 body 后，根据 machNo 选择设备。五步为 approach、pick、transport、place、return。"
+      }
+    },
+    {
+      "name": "01B 取纯派单 JSON（可整段复制）",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-IECS-Token",
+            "value": "{{iecs_token}}"
+          }
+        ],
+        "url": {
+          "raw": "http://127.0.0.1:48673/apifox/packet",
+          "host": [
+            "127.0.0.1"
+          ],
+          "path": [
+            "apifox",
+            "packet"
+          ],
+          "protocol": "http",
+          "port": "48673"
+        },
+        "description": "HTTP 200 时复制整份响应，按 machNo 发送到对应设备。HTTP 409 时仍在准备或等待设备确认。此请求需要新版辅助脚本。"
+      }
+    },
+    {
+      "name": "02 AIV01 · PID 412 · 48947",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-IECS-Token",
+            "value": "{{iecs_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "http://127.0.0.1:48947/process",
+          "host": [
+            "127.0.0.1"
+          ],
+          "path": [
+            "process"
+          ],
+          "protocol": "http",
+          "port": "48947"
+        },
+        "description": "先查询「01 取当前工步」。只有响应含 body 才下发。完整复制 body 对象到此请求的 JSON Body，并核对响应 url 与本请求端口一致。默认的 {} 仅为黏贴位置。发送后回到「01 取当前工步」，等设备实际完成。 用于第 1、3、5 步。 点击发送前，把 Apifox 前置地址核对为 http://127.0.0.1:48947。如果用 01B，则复制整个 HTTP 200 响应。",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "03 STS01 · PID 114 · 48901",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-IECS-Token",
+            "value": "{{iecs_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "http://127.0.0.1:48901/process",
+          "host": [
+            "127.0.0.1"
+          ],
+          "path": [
+            "process"
+          ],
+          "protocol": "http",
+          "port": "48901"
+        },
+        "description": "先查询「01 取当前工步」。只有响应含 body 才下发。完整复制 body 对象到此请求的 JSON Body，并核对响应 url 与本请求端口一致。默认的 {} 仅为黏贴位置。发送后回到「01 取当前工步」，等设备实际完成。 用于第 2 步。 点击发送前，把 Apifox 前置地址核对为 http://127.0.0.1:48901。如果用 01B，则复制整个 HTTP 200 响应。",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "04 RTG01 · PID 211 · 48917",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-IECS-Token",
+            "value": "{{iecs_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "http://127.0.0.1:48917/process",
+          "host": [
+            "127.0.0.1"
+          ],
+          "path": [
+            "process"
+          ],
+          "protocol": "http",
+          "port": "48917"
+        },
+        "description": "先查询「01 取当前工步」。只有响应含 body 才下发。完整复制 body 对象到此请求的 JSON Body，并核对响应 url 与本请求端口一致。默认的 {} 仅为黏贴位置。发送后回到「01 取当前工步」，等设备实际完成。 用于第 4 步。 点击发送前，把 Apifox 前置地址核对为 http://127.0.0.1:48917。如果用 01B，则复制整个 HTTP 200 响应。",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "05 查询工作台批次结果",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-IECS-Token",
+            "value": "{{iecs_token}}"
+          }
+        ],
+        "url": {
+          "raw": "http://127.0.0.1:48672/state",
+          "host": [
+            "127.0.0.1"
+          ],
+          "path": [
+            "state"
+          ],
+          "protocol": "http",
+          "port": "48672"
+        },
+        "description": "最后核对 job_batch.status=completed、completed=1、failed=0 和工单 location=1D4711。"
+      }
+    }
+  ]
+}

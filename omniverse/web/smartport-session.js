@@ -16,7 +16,7 @@ else if (response.ok) {
   button.style.cssText='padding:5px 9px;background:#344d62;color:white;border:0;border-radius:4px;cursor:pointer';
   panel.append(label,button);
   if(session.role==='admin'){
-    for (const [href, title] of [['/auth/accounts', '账号管理'], ['/auth/devices', '设备管理'], ['/shadows', '影子系统']]) {
+    for (const [href, title] of [['/auth/accounts', '账号管理'], ['/auth/devices', '设备管理'], ['/shadows', '影子系统'], ['/sim2real', '抓箱仿真']]) {
       const link=document.createElement('a');link.href=href;link.textContent=title;link.style.color='#9dd9ff';panel.append(link);
     }
   }

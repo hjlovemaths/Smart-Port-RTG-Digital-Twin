@@ -3,10 +3,108 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "omniverse/scripts"))
 sys.path.insert(0, str(ROOT / "omniverse/extensions/smartport.agent_panel"))
+
+
+class WaisiSimAxesTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            from pxr import Usd, UsdGeom
+        except ImportError:
+            self.skipTest("Requires the Kit USD runtime")
+        from smartport.agent_panel import scene_runtime, sim_workbench
+
+        self.stage = Usd.Stage.Open(str(ROOT / "omniverse/scenes/waisi.usda"))
+        self.runtime = scene_runtime.SceneRuntime(ROOT)
+        self.runtime.bind(self.stage)
+        viewport = SimpleNamespace(camera_path="/World/Port_Overview")
+        self.runtime._viewport = lambda: viewport
+        self.addCleanup(self.runtime.release)
+        self.sim = sim_workbench
+        self.geom = UsdGeom
+
+    def test_sim_jogs_the_visible_rtg220_and_frames_its_yard(self):
+        from waigaoqiao_iecs_yard import operating_model_in_use
+        from waigaoqiao_rtg220_live import DEVICE, RIG
+
+        rig = self.stage.GetPrimAtPath(RIG)
+        parked_model = rig.GetChild("Operating")
+        self.assertTrue(parked_model)
+        before = self.geom.XformCache().GetLocalToWorldTransform(rig).ExtractTranslation()
+        initial = self.sim.state(self.runtime)
+        self.assertEqual(initial["device_name"], DEVICE)
+        self.assertFalse(operating_model_in_use(rig))
+        self.sim.command(self.runtime, {"action": "focus"})
+        parked_eye = self.runtime._apply_view(self.runtime.follow)["eye_m"]
+        envelope = self.runtime._equipment_follow_bounds
+        for axis in ("gantry_m", "trolley_m", "hoist_m"):
+            self.sim.command(self.runtime, {"action": "jog", "axis": axis, "direction": 1})
+            if axis == "gantry_m":
+                eye = self.runtime._apply_view(self.runtime.follow)["eye_m"]
+                for actual, expected in zip(eye, parked_eye):
+                    self.assertAlmostEqual(actual, expected, places=7)
+                self.assertIs(self.runtime._equipment_follow_bounds, envelope)
+            for _ in range(31):
+                self.runtime.tick(self.stage, .1)
+            operation = self.sim.state(self.runtime)["operation"]
+            self.assertEqual(operation["status"], "completed", operation)
+            self.assertAlmostEqual(operation["positions_m"][axis], initial["positions_m"][axis] + .5, places=6)
+        after = self.geom.XformCache().GetLocalToWorldTransform(rig).ExtractTranslation()
+        self.assertAlmostEqual((after - before).GetLength(), .5, places=3)
+        self.assertEqual(rig.GetChild("Operating"), parked_model)
+        self.assertTrue(operating_model_in_use(rig))
+        self.sim.command(self.runtime, {"action": "scan_view"})
+        self.assertEqual(self.runtime.active_view["device_path"], RIG)
+        self.sim.command(self.runtime, {"action": "stop"})
+        self.assertEqual(rig.GetChild("Operating"), parked_model)
+        self.assertFalse(operating_model_in_use(rig))
+
+    def test_cad_sim_sts_jogs_ease_in_and_preserve_the_follow_envelope(self):
+        for equipment in ("sts01", "sts08"):
+            self.sim.command(self.runtime, {"equipment": equipment, "action": "focus"})
+            envelope = self.runtime._equipment_follow_bounds
+            for axis in ("gantry_m", "trolley_m", "hoist_m"):
+                response = self.sim.command(self.runtime, {"equipment": equipment, "action": "jog", "axis": axis, "direction": 1})
+                start = response["operation"]["start"][axis]
+                self.runtime.tick(self.stage, .05)
+                displacement = self.sim.state(self.runtime, equipment)["positions_m"][axis] - start
+                self.assertGreater(displacement, 0.)
+                self.assertLess(displacement, .05)
+                for _ in range(6):
+                    self.runtime.tick(self.stage, .1)
+                operation = self.sim.state(self.runtime, equipment)["operation"]
+                self.assertEqual(operation["status"], "completed", operation)
+                self.assertAlmostEqual(operation["positions_m"][axis] - operation["start"][axis], .5)
+                self.assertIs(self.runtime._equipment_follow_bounds, envelope)
+
+    def test_scan_uses_registered_cad_mounts_and_existing_vessel_bays(self):
+        from smartport.agent_panel import cad_ship_scan, imported_sts, sim_pointcloud
+        from waigaoqiao_rtg220_live import RIG
+
+        query = SimpleNamespace(Ray=lambda *args: args)
+        rays, segments = sim_pointcloud._cad_mount_rays(query, self.stage, None, 1., 60, "rtg", RIG)
+        mounts = sim_pointcloud.mount_settings("rtg", self.stage)
+        self.assertEqual(set(segments), {mount["id"] for mount in mounts})
+        self.assertEqual(len(segments), 21)
+        self.assertGreater(len(rays), 1000)
+        scanner = cad_ship_scan.Scanner(self.stage, "STS_08")
+        self.assertTrue(scanner.vessel.endswith("/Vessel_02"))
+        self.assertEqual(scanner.current_bay().number, 17)
+        self.assertGreater(len(scanner.bays), 1)
+        bay, gantry, start, end = scanner.demo_targets()
+        controller = imported_sts.Controller(self.stage, "STS_08")
+        self.addCleanup(controller.close)
+        controller.command(gantry=gantry, trolley=(start + end) / 2)
+        controller.tick(100.)
+        self.assertEqual(scanner.current_bay(), bay)
+        position = scanner.world_to_ship.Transform(scanner.origin())
+        self.assertLess(scanner.hull.GetMin()[0], position[0])
+        self.assertLess(position[0], scanner.hull.GetMax()[0])
+        self.assertIn("缺少已标定的雷达机位", sim_pointcloud.capture_unavailable(self.stage, "sts01"))
 
 
 class SimAxesUsdTests(unittest.TestCase):

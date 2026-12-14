@@ -1,16 +1,20 @@
-"""Local IECS test peer for one Twin unload, using the same HTTP device link."""
+"""Local IECS test peer for Twin unloads using the HTTP device link."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import os
 import threading
 import time
 from http.client import HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
+from uuid import uuid4
 
 from iecs_device_service import DEVICE_PORTS, DEVICE_TYPES, direct_opener, forward_request
+from iecs_external_http import IECSHTTPServer
 
 
 TWIN_BUSY = 'Twin is busy. Retry the same message.'
@@ -18,6 +22,13 @@ PILOT_IDS = ('AIV', 'STS01', 'RTG05', 'AIV01')
 CALLBACK_PATHS = ('/process', '/landBoxApply')
 DEVICE_CALLBACK_PATHS = tuple('/devices' + path for path in CALLBACK_PATHS)
 LOCAL_HOSTS = ('127.0.0.1', 'localhost')
+VISUAL_CALLBACK_DEVICE = {
+    115: 'qc', 116: 'qc', 117: 'qc', 173: 'qc',
+    212: 'rtg', 213: 'rtg', 214: 'rtg', 225: 'rtg', 234: 'rtg',
+}
+VISUAL_FLEET_SIZE = 5
+VISUAL_IDENTITIES = ('qc', 'rtg', 'vehicle', 'scene_qc', 'scene_rtg', 'scene_vehicle')
+STATE_POLL_INTERVAL = .12
 
 
 def local_origin(port):
@@ -107,7 +118,7 @@ class TestPeer:
                     response['cntrReleaseFlag'] = '1' if peer.allow_landing else '0'
                 self.reply_json(200, response)
 
-        self.server = ThreadingHTTPServer(('127.0.0.1',port),Handler)
+        self.server = IECSHTTPServer(('127.0.0.1',port),Handler)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever,kwargs={'poll_interval':.1},daemon=True).start()
 
@@ -115,14 +126,23 @@ class TestPeer:
         with self.updated:
             return len(self.messages)
 
-    def wait_callback(self, pid, timeout, *, after=0, **fields):
+    def wait_callback(self, pid, timeout, *, after=0, abort=None, **fields):
+        cursor = after
+
         def matching():
-            return next((m for m in self.messages[after:] if m['pid']==pid and
-                         all(m.get(key)==value for key,value in fields.items())),None)
+            nonlocal cursor
+            if abort is not None and abort.is_set():
+                raise InterruptedError('已停止本轮试单')
+            for message in self.messages[cursor:]:
+                if message.get('pid') == pid and all(message.get(key) == value for key, value in fields.items()):
+                    return message
+            cursor = max(cursor, len(self.messages))
+
         with self.updated:
-            if not self.updated.wait_for(matching,timeout=timeout):
+            message = self.updated.wait_for(matching,timeout=timeout)
+            if message is None:
                 raise TimeoutError(f'等待 PID {pid} {fields} 超时')
-            return matching()
+            return message
 
     def close(self):
         self.server.shutdown()
@@ -162,6 +182,8 @@ def request_twin(opener, address, path, headers, payload, *, timeout=10):
 
 
 def local_http_port(address):
+    if not isinstance(address, str):
+        return None
     try:
         url = urlsplit(address)
         if (url.scheme == 'http' and url.hostname in LOCAL_HOSTS and url.path in ('', '/')
@@ -170,6 +192,124 @@ def local_http_port(address):
     except ValueError:
         pass
     return None
+
+
+def check_visual_twin(state, *, twin_port, callback_port):
+    if not isinstance(state, dict) or not state.get('ready'):
+        raise RuntimeError('请在三维工作台选择「真实 IECS 调度」并点「开启接入」')
+    if (state.get('role'), state.get('environment'), state.get('vehicle_type')) != ('device', 'digital_twin', 'ITK'):
+        raise RuntimeError('当前端口未提供外高桥三维卸船接入，请检查工作台的设备入口')
+    if state.get('fault'):
+        raise RuntimeError(f'{state["fault"]}。请在工作台结束本轮并恢复场景，再开启接入')
+    if state.get('status') == 'completed':
+        raise RuntimeError('上一票已完成。请在工作台点「关闭接入」，再点「开启接入」')
+    if state.get('status') != 'waiting' or state.get('qc_task') or state.get('box'):
+        raise RuntimeError('当前接入已有工单，请等它完成后再开一轮')
+    if local_http_port(state.get('listen')) != twin_port:
+        raise RuntimeError('工作台显示的设备入口与脚本连接的本机端口不符')
+    if local_http_port(state.get('peer')) != callback_port:
+        raise RuntimeError(f'工作台的 IECS 回调地址须为本机端口 {callback_port}，请核对「IECS 回调」')
+    sample = state.get('sample')
+    if (not isinstance(sample, dict) or not all(isinstance(sample.get(key), str) and sample[key]
+            for key in ('ship_slot', 'yard_slot'))):
+        raise RuntimeError('当前三维场景缺少可用的船箱位或空闲场箱位')
+    if not all(isinstance(state.get(key), str) and state[key] for key in VISUAL_IDENTITIES):
+        raise RuntimeError('当前三维场景缺少已标定的桥吊、场桥或集卡')
+
+
+def unload_visual_fleet(peer, address, token='', timeout=180, *, log=print):
+    """Check all five sessions before submitting concurrently on distinct ports."""
+    primary_port = local_http_port(address)
+    if not primary_port or primary_port == peer.port:
+        raise RuntimeError('五票三维试单需要本机 HTTP 设备入口及独立回调端口')
+    opener = direct_opener()
+    headers = {'X-IECS-Token': token}
+
+    def health(port):
+        try:
+            return request_twin(opener, local_origin(port), '/health', headers, None, timeout=3)
+        except RuntimeError as exc:
+            raise RuntimeError(f'{exc}。请在三维工作台开启五组 IECS 接入') from exc
+
+    primary = health(primary_port)
+    fleet = primary.get('fleet') if isinstance(primary, dict) else None
+    if not isinstance(fleet, list) or len(fleet) != VISUAL_FLEET_SIZE:
+        raise RuntimeError('当前接入未提供五组三维设备，请在三维工作台开启五组 IECS 接入')
+    sessions = {}
+    for state in fleet:
+        port = local_http_port(state.get('listen')) if isinstance(state, dict) else None
+        if not port or port == peer.port or port in sessions:
+            raise RuntimeError('五组设备须使用不同的本机 HTTP 端口')
+        check_visual_twin(state, twin_port=port, callback_port=peer.port)
+        sessions[port] = state
+    if primary_port not in sessions:
+        raise RuntimeError('五组设备入口中缺少工作台发起接入的本机端口')
+    for key in VISUAL_IDENTITIES:
+        if len({state[key].casefold() for state in sessions.values()}) != VISUAL_FLEET_SIZE:
+            raise RuntimeError('五票试单需要五台不同的桥吊、五台不同的场桥和五台不同的集卡')
+    if len({state['sample']['yard_slot'] for state in sessions.values()}) != VISUAL_FLEET_SIZE:
+        raise RuntimeError('五票试单需要五个不同的场箱位')
+
+    for port, announced in sessions.items():
+        state = primary if port == primary_port else health(port)
+        check_visual_twin(state, twin_port=port, callback_port=peer.port)
+        if any(state[key] != announced[key] for key in (*VISUAL_IDENTITIES, 'sample')):
+            raise RuntimeError(f'端口 {port} 的设备或箱位与工作台公布的分组不符')
+
+    batch_id = uuid4().hex[:6].upper()
+    abort = threading.Event()
+    poll_lock = threading.Lock()
+    refresh_at = 0.
+    current = {}
+
+    def read_group(port):
+        # The primary /health returns the five groups from one Kit snapshot.
+        nonlocal current, refresh_at
+        with poll_lock:
+            if time.monotonic() >= refresh_at:
+                status = health(primary_port)
+                rows = status.get('fleet') if isinstance(status, dict) else None
+                if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                    raise RuntimeError('工作台已停止五组 IECS 接入')
+                current = {local_http_port(row.get('listen')): row for row in rows}
+                refresh_at = time.monotonic() + STATE_POLL_INTERVAL
+            group = current.get(port)
+            if not group or group.get('qc') != sessions[port]['qc']:
+                raise RuntimeError(f'端口 {port} 的三维设备分组已变更')
+            return group
+
+    def run(index, port, state):
+        label = f'{index}/5 {state["scene_qc"]}'
+        return unload(peer, local_origin(port), token, timeout, local_visual=True,
+                      task_suffix=f'{batch_id}{index}', box=f'TWIN{batch_id}{index}', abort=abort,
+                      read_state=lambda: read_group(port),
+                      log=lambda line: log(f'[{label}] {line}'))
+
+    log('已核对五组三维设备，开始下发五票卸船任务。')
+    results = {}
+    errors = []
+    with ThreadPoolExecutor(max_workers=VISUAL_FLEET_SIZE) as executor:
+        jobs = {executor.submit(run, index, port, state): port
+                for index, (port, state) in enumerate(sessions.items(), 1)}
+        try:
+            for future in as_completed(jobs):
+                port = jobs[future]
+                try:
+                    results[port] = future.result()
+                except (RuntimeError, TimeoutError) as exc:
+                    label = sessions[port]['scene_qc']
+                    details = f'{label}：{exc}'
+                    errors.append(details)
+                    log(details)
+        except KeyboardInterrupt:
+            with peer.updated:
+                abort.set()
+                peer.updated.notify_all()
+            raise
+    if errors:
+        raise RuntimeError(f'五票试单完成 {len(results)}/{VISUAL_FLEET_SIZE}。' + '。'.join(errors))
+    log('五票试单全部完成。')
+    return [results[port] for port in sessions]
 
 
 def check_device_services(peer, twin_address, twin_callback):
@@ -205,36 +345,60 @@ def pilot_qc_pending(state, box):
 
 
 def unload(peer, address, token='', timeout=180, *, box='TWIN000001', log=print, pilot=False,
-           verify_duplicate=False):
+           verify_duplicate=False, local_visual=False, task_suffix='001', abort=None, read_state=None):
     address = address.rstrip('/')
     headers = {'Content-Type':'application/json','X-IECS-Token':token}
     device_ports = getattr(peer, 'device_ports', None)
-    loopback = urlsplit(address).hostname in ('127.0.0.1', 'localhost', '::1')
-    if device_ports is not None:
+    if local_visual:
+        port = local_http_port(address)
+        if not port or port == peer.port:
+            raise RuntimeError('三维试单需要本机 HTTP 设备入口及独立回调端口')
+        address = local_origin(port)
+        opener = direct_opener()
+    elif device_ports is not None:
         opener = peer.device_opener
         pilot = True
     else:
+        loopback = urlsplit(address).hostname in ('127.0.0.1', 'localhost', '::1')
         opener = build_opener(ProxyHandler({})) if loopback else build_opener()
     heartbeat_at = None
+    last_phase = None
 
-    def request(path, payload=None):
-        return request_twin(opener, address, path, headers, payload)
+    def require_active():
+        if abort is not None and abort.is_set():
+            raise InterruptedError('已停止本轮试单')
 
     def wait_state(condition):
+        nonlocal last_phase
         deadline = time.monotonic()+timeout
         state = {}
         while time.monotonic()<deadline:
-            state = request('/health')
+            require_active()
+            state = read_state() if read_state else request_twin(opener, address, '/health', headers, None)
             if state.get('fault'):
                 raise RuntimeError(f'{state["fault"]}。请在工作台结束本轮并恢复场景，再开启接入')
+            phase = state.get('phase')
+            if local_visual and phase and phase != last_phase:
+                last_phase = phase
+                log(f'场景进度 · {phase}')
             if condition(state):
                 return state
             if heartbeat_at is not None:
                 heartbeat()
-            time.sleep(.12)
+            time.sleep(STATE_POLL_INTERVAL)
         raise TimeoutError(f'Twin 未到预期阶段：{state}')
 
-    state = wait_state(lambda data:data.get('ready'))
+    if local_visual:
+        require_active()
+        try:
+            state = request_twin(opener, address, '/health', headers, None, timeout=3)
+        except RuntimeError as exc:
+            raise RuntimeError(f'{exc}。请先在三维工作台点「真实 IECS 调度 → 开启接入」') from exc
+        check_visual_twin(state, twin_port=port, callback_port=peer.port)
+        log(f'{state["scene_qc"]} → {state["scene_vehicle"]} → {state["scene_rtg"]}')
+        log(f'试单箱号 {box}，箱位 {state["sample"]["ship_slot"]} → {state["sample"]["yard_slot"]}')
+    else:
+        state = wait_state(lambda data:data.get('ready'))
     vehicle_type = state.get('vehicle_type', 'ITK')
     if vehicle_type not in ('ITK', 'AIV'):
         raise RuntimeError(f'Twin 车辆类型未受支持：{vehicle_type}')
@@ -248,10 +412,12 @@ def unload(peer, address, token='', timeout=180, *, box='TWIN000001', log=print,
     if not target:
         raise RuntimeError('Twin 场景没有建议的空目标箱位')
     vehicle = state['vehicle']
+    visual_start = peer.message_count() if local_visual else 0
     if device_ports is not None:
         check_device_services(peer, address, state.get('peer', ''))
 
     def send(kind, pid, **fields):
+        require_active()
         endpoint = {'resultHost': '127.0.0.1', 'resultPort': str(peer.port)} if kind == 'AIV' else {}
         device = vehicle if kind == 'AIV' else state[kind.lower()]
         payload = {
@@ -269,6 +435,11 @@ def unload(peer, address, token='', timeout=180, *, box='TWIN000001', log=print,
             heartbeat_at = now + 5
 
     def wait_callback(pid, *, after=0, **fields):
+        if local_visual:
+            device = VISUAL_CALLBACK_DEVICE[pid]
+            kind = 'QC' if device == 'qc' else 'RTG'
+            return peer.wait_callback(pid, timeout, after=max(after, visual_start),
+                                      abort=abort, machType=kind, machNo=state[device], **fields)
         if not aiv:
             return peer.wait_callback(pid, timeout, **fields)
         deadline = time.monotonic() + timeout
@@ -281,8 +452,8 @@ def unload(peer, address, token='', timeout=180, *, box='TWIN000001', log=print,
                 if time.monotonic() >= deadline:
                     raise
 
-    qc_task, rtg_task, tos_task = 'QC-001','RTG-001','TOS-001'
-    vehicle_task = 'AIV-001' if aiv else 'TRUCK-001'
+    qc_task, rtg_task, tos_task = (f'{kind}-{task_suffix}' for kind in ('QC', 'RTG', 'TOS'))
+    vehicle_task = f'{"AIV" if aiv else "TRUCK"}-{task_suffix}'
     aiv_id = {'machType': 'AIV', 'machNo': vehicle}
     aiv_task = {'taskId': vehicle_task, 'tosTaskId': tos_task}
 
@@ -340,6 +511,8 @@ def unload(peer, address, token='', timeout=180, *, box='TWIN000001', log=print,
     send('QC',120,vehicleNo=vehicle,taskId=vehicle_task,reportStatus=0,reportType=1)
     label = vehicle if aiv else '集卡'
     log(f'桥吊接单，{label}驶往船箱位 {source}')
+    if local_visual and task_suffix == '001':
+        log('回到三维工作台点「聚焦作业」跟随本票任务。')
     wait_state(lambda data:data['qc_ready'])
     align_crane('QC', 123, 117, after=qc_start)
     wait_callback(173,cntrNo=box)
@@ -376,18 +549,33 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--twin', default='http://127.0.0.1:48731')
     parser.add_argument('--port', type=int, default=48732)
-    parser.add_argument('--token', default='')
+    parser.add_argument('--token')
     parser.add_argument('--timeout', type=float, default=180)
     parser.add_argument('--pilot', action='store_true', help='要求 Twin 为 STS01、RTG05、AIV01 联调模式')
     parser.add_argument('--device-services', action='store_true', help='通过三个独立的本机设备服务进行联调')
+    visual = parser.add_mutually_exclusive_group()
+    visual.add_argument('--local-visual', action='store_true', help='向本机外高桥三维工作台发送一票可视试单')
+    visual.add_argument('--local-visual-fleet', action='store_true', help='向本机外高桥三维工作台发送五票可视试单')
     args = parser.parse_args()
+    local_visual = args.local_visual or args.local_visual_fleet
+    if local_visual and (args.pilot or args.device_services):
+        parser.error('三维试单须使用外高桥 ITK 三维接入')
+    token = args.token
+    if token is None:
+        token = os.getenv('SMARTPORT_IECS_TOKEN', '') if local_visual else ''
+    box = 'TWIN' + uuid4().hex[:7].upper() if args.local_visual else 'TWIN000001'
     try:
         peer = TestPeer(args.port, device_ports=DEVICE_PORTS if args.device_services else None)
     except OSError as exc:
         parser.exit(1, f'IECS 联调失败：无法监听本机回调端口 {args.port}，{exc}\n')
     try:
-        unload(peer,args.twin,args.token,args.timeout,pilot=args.pilot)
+        if args.local_visual_fleet:
+            unload_visual_fleet(peer, args.twin, token, args.timeout)
+        else:
+            unload(peer, args.twin, token, args.timeout, box=box, pilot=args.pilot, local_visual=args.local_visual)
     except (RuntimeError, TimeoutError) as exc:
         parser.exit(1, f'IECS 联调失败：{exc}\n')
+    except KeyboardInterrupt:
+        parser.exit(130, '\nIECS 试单端已停止。请在工作台检查当前工单。\n')
     finally:
         peer.close()

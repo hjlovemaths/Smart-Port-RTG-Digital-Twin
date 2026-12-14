@@ -8,6 +8,27 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'omniverse' / name) for name in ('scripts', 'extensions/smartport.agent_panel')]
 
 
+def test_label_refresh_uses_last_register_while_another_writer_commits(tmp_path):
+    Usd = pytest.importorskip('pxr.Usd')
+    from contextlib import closing
+    import sqlite3
+    from port_equipment_labels import EquipmentLabels
+    from webrtc_device_store import DeviceStore
+
+    store = DeviceStore(tmp_path/'devices.db')
+    record = store.create(dict(category='sts', number='STS-01', name='One'))
+    with closing(EquipmentLabels(Usd.Stage.CreateInMemory(), store)) as labels:
+        labels.refresh()
+        with closing(sqlite3.connect(store.path)) as admin:
+            admin.execute('BEGIN EXCLUSIVE')
+            admin.execute('UPDATE devices SET name = ? WHERE id = ?', ('Two', record['id']))
+            labels.refresh()
+            assert labels.registry_rows[0]['name'] == 'One'
+            admin.commit()
+        labels.refresh()
+        assert labels.registry_rows[0]['name'] == 'Two'
+
+
 def test_survey_shadow_bootstraps_measured_layout_and_preserves_simulation_after_restart(tmp_path):
     pytest.importorskip('pxr')
     from pxr import Usd
@@ -205,3 +226,36 @@ def test_registered_vehicle_parks_in_kit_after_reopening_the_register(tmp_path, 
         assert all(item['id'] != key for item in shadow.simulation.snapshot()['devices'])
     finally:
         overlay.close()
+
+
+def test_equipment_panel_publishes_complete_material_in_one_notice(tmp_path, monkeypatch):
+    Usd = pytest.importorskip('pxr.Usd')
+    from pxr import Gf, Sdf, Tf, UsdGeom, UsdShade
+    import port_equipment_labels as labels
+
+    monkeypatch.setattr(labels, '_texture', lambda text, kind: tmp_path / (text + '.png'))
+    points = labels._quad((0., 0., 1.), 2., 1., roof=True)
+
+    def make(build):
+        stage = Usd.Stage.CreateInMemory()
+        UsdGeom.Xform.Define(stage, '/World/Truck')
+        changes = []
+        listener = Tf.Notice.Register(Usd.Notice.ObjectsChanged, lambda notice, sender: changes.append(1), stage)
+        build(stage, '/World/Truck/SmartPortEquipmentLabels/VehicleNumber', 'AIV001', 'roof', points)
+        count = len(changes)
+        listener.Revoke()
+        return stage, count
+
+    before, baseline = make(labels._panel_geometry)
+    after, batched = make(labels._panel)
+    print(f'label USD notices: individual={baseline}, batched={batched}')
+    assert 0 < batched < baseline
+    path = '/World/Truck/SmartPortEquipmentLabels/VehicleNumber'
+    for stage in (before, after):
+        mesh = UsdGeom.Mesh.Get(stage, path)
+        assert mesh and mesh.GetPrim().GetAttribute('smartPort:label').Get() == 'AIV001'
+        assert list(mesh.GetPointsAttr().Get()) == [Gf.Vec3f(*p) for p in points]
+        material = UsdShade.MaterialBindingAPI(mesh.GetPrim()).ComputeBoundMaterial()[0]
+        assert material and material.GetPath() == Sdf.Path(path + '_Material')
+        texture = UsdShade.Shader.Get(stage, material.GetPath().AppendChild('Texture'))
+        assert texture.GetInput('file').Get().path.endswith('AIV001.png')

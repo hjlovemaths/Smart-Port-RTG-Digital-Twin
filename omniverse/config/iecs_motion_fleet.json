@@ -1,0 +1,5 @@
+{
+  "coordinatorPort": 48670,
+  "firstDevicePort": 48801,
+  "groups": {"STS": 16, "RTG": 30, "AIV": 30}
+}

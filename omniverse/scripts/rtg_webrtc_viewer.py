@@ -73,7 +73,7 @@ VIEWER_HEAD = """
     // IECS handles camera gestures on window before this guard blocks any
     // remaining raw input from reaching the streaming SDK.
     const inputGuard = document.documentElement.classList.contains('smartport-iecs') ? document : window;
-    for (const event of ['pointerdown','pointerup','pointermove','mousedown','mouseup','mousemove','wheel','dblclick','contextmenu','keydown','keyup']) {
+    for (const event of ['pointerdown','pointerup','pointermove','pointercancel','mousedown','mouseup','mousemove','wheel','dblclick','contextmenu','keydown','keyup','focusin','touchstart','touchmove','touchend','beforeinput','paste']) {
       inputGuard.addEventListener(event, e => {
         if (e.target.closest?.('.control-panel,input,select,button,#iecs-workbench,#sim-workbench,#web-navigation,#web-agent,#web-agent-settings,#web-agent-response,#web-device-map,#web-container-info,#web-live-camera,#web-ship-scan,#web-yard-scan,.sts-report-panel') || !document.getElementById('remote-video')) return;
         if (event.startsWith('key') && (e.key === 'F11' || e.key === 'Escape')) { e.stopImmediatePropagation(); return; }
@@ -87,7 +87,7 @@ VIEWER_HEAD = """
 <link rel="stylesheet" href="/static/smartport-agent.css?v=36">
 <script type="module" src="/static/smartport-session.js?v=8"></script>
 <link rel="stylesheet" href="/static/smartport-iecs.css?v=9">
-<script type="module" src="/static/smartport-iecs.js?v=17"></script>
+<script type="module" src="/static/smartport-iecs.js?v=19"></script>
 <link rel="stylesheet" href="/static/smartport-sim.css?v=4">
 <script type="module" src="/static/smartport-sim.js?v=19"></script>
 <script type="module" src="/static/smartport-agent.js?v=30"></script>
@@ -102,21 +102,42 @@ VIEWER_HEAD = """
 def build_viewer_page(stock_html: str) -> str:
     """Configure the vendor's viewer for the Smart Port routes and roles."""
     replacements = {
-        '// Fallback to default configuration using library default signaling port': """// Role pages must never steal the administrator's primary stream.
-                        if (document.documentElement.classList.contains('smartport-driver') ||
-                            new URLSearchParams(location.search).get('spectator') === '1') {
-                            streamConfigurations = {streams: []};
-                            connectButton.disabled = true;
-                            loadingInfo.textContent = '独立画面配置获取失败，请刷新页面重试';
-                            throw error;
-                        }
-                        // Fallback to default configuration using library default signaling port""",
+        """// Fallback to default configuration using library default signaling port
+                        streamConfigurations = {
+                            streams: [{
+                                name: "Default Stream",
+                                type: "primary",
+                                port: 49100,
+                                streamType: "webrtc",
+                                description: "Default WebRTC stream (fallback)"
+                            }]
+                        };
+                        populateStreamDropdown();
+                        return streamConfigurations;""": """// The primary port can be reserved for another role.
+                        streamConfigurations = {streams: []};
+                        populateStreamDropdown();
+                        loadingInfo.textContent = error.message || '画面配置获取失败，请刷新页面重试';
+                        throw error;""",
+        'throw new Error(`HTTP ${response.status}: ${response.statusText}`);': """const body = await response.json().catch(() => ({}));
+                            throw new Error(typeof body?.detail === 'string' ? body.detail : `画面配置获取失败（HTTP ${response.status}）`);""",
+        "streamConfigurations = await response.json();": """const config = await response.json();
+                        const classes = document.documentElement.classList;
+                        const rolePage = classes.contains('smartport-iecs') || classes.contains('smartport-sim') ||
+                            classes.contains('smartport-driver') || classes.contains('smartport-spectator');
+                        const iecsPrimary = classes.contains('smartport-iecs') && config.streams.length === 1 &&
+                            config.streams[0].type === 'primary';
+                        // Filter before populating controls so manual and automatic connections use the same assignment.
+                        const streams = config.streams.filter(stream => Number.isInteger(stream.port) &&
+                            stream.port > 0 && stream.port <= 65535 && (!rolePage || iecsPrimary || stream.type === 'spectator'));
+                        streamConfigurations = {streams};""",
         "fetch('/api/stream-config')": "fetch('/api/stream-config' + (new URLSearchParams(location.search).get('spectator') === '1' ? '?spectator=1' : ''))",
         "const selectedStream = getSelectedStream();\n                        const resolution = getCurrentResolution();": """const selectedStream = getSelectedStream();
                         const resolution = selectedStream?.width && selectedStream?.height && !selectedStream.allowDynamicResize
                             ? {width: selectedStream.width, height: selectedStream.height}
                             : getCurrentResolution();""",
-        "fps: 60,": "fps: selectedStream.targetFps || 60,",
+        "fps: 60,": """fps: selectedStream.targetFps || 60,
+                                localizeTextInput: !document.documentElement.classList.contains('smartport-spectator'),
+                                nativeTouchEvents: false,""",
         "</head>": VIEWER_HEAD + "\n</head>",
         "<title>Omniverse Kit WebRTC Streaming</title>": "<title>Smart Port · 港区视图</title>",
         "resolutionSelect.value = '1920x1080';": """const viewOnly = document.documentElement.classList.contains('smartport-video-only');
@@ -143,13 +164,8 @@ def build_viewer_page(stock_html: str) -> str:
                     });
                 }""",
         "console.log('Stream configurations loaded');": """console.log('Stream configurations loaded');
-                    const spectator = new URLSearchParams(location.search).get('spectator') === '1';
-                    if (spectator) {
-                        const index = streamConfigurations.streams.findIndex(s => s.type === 'spectator');
-                        if (index < 0) { loadingInfo.textContent = '观众流尚未就绪'; return; }
-                        streamSelect.value = String(index);
-                        resolutionSelect.disabled = true;
-                    }
+                    if (!streamConfigurations.streams.length) { loadingInfo.textContent = '当前账号的画面尚未就绪'; return; }
+                    if (document.documentElement.classList.contains('smartport-spectator')) resolutionSelect.disabled = true;
                     if (viewOnly && new URLSearchParams(location.search).get('autoconnect') !== '0') {
                         if (!document.documentElement.classList.contains('smartport-driver')) connect();
                         else if (window.smartportDriverReady && window.smartportDriverTransport !== 'jpeg') connect();

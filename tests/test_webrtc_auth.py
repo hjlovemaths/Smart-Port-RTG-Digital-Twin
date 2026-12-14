@@ -12,6 +12,46 @@ def initialize(server):server.accounts.initialize('admin','AdminTestPassword!','
 
 
 @pytest.mark.asyncio
+async def test_iecs_primary_uses_runtime_profile_and_reserves_stream_for_one_session(server, monkeypatch):
+    import webrtc_auth
+
+    profile = {'signalPort': 49210, 'targetFps': 72, 'width': 1728, 'height': 972}
+    settings = {webrtc_auth.LIVESTREAM_SETTINGS + '/primaryStream/' + key: value for key, value in profile.items()}
+    settings['/smartport/webrtc/iecsPrimary'] = True
+    read_stream = webrtc_auth.iecs_primary_stream
+    monkeypatch.setattr(webrtc_auth, 'iecs_primary_stream', lambda: read_stream(settings))
+    initialize(server)
+    for role in ('driver', 'iecs', 'sim'):
+        server.accounts.set_driver(role, 'TestRolePassword!', role)
+    options = dict(transport=httpx.ASGITransport(app=server), base_url='http://test:8011',
+                   headers={'origin': 'http://test:8011'})
+    async with httpx.AsyncClient(**options) as client, httpx.AsyncClient(**options) as second:
+        assert (await client.get('/api/stream-config')).status_code == 401
+        for role, password in [('admin','AdminTestPassword!'), ('viewer','ViewerTestPassword!'), ('sim','TestRolePassword!')]:
+            await client.post('/auth/login', data={'username': role, 'password': password})
+            for path in ('/api/stream-config', '/api/stream-config?spectator=1'):
+                response = await client.get(path)
+                assert response.status_code == 409
+                assert 'streams' not in response.json()
+        await client.post('/auth/login', data={'username': 'driver', 'password': 'TestRolePassword!'})
+        driver_stream = (await client.get('/api/stream-config')).json()['streams'][0]
+        assert driver_stream['port'] == 49050
+        assert driver_stream['type'] == 'spectator'
+        for user in (client, second):
+            await user.post('/auth/login', data={'username': 'iecs', 'password': 'TestRolePassword!'})
+        expected = {'type': 'primary', 'streamType': 'webrtc', 'port': 49210, 'targetFps': 72,
+                    'width': 1728, 'height': 972, 'name': 'IECS 主画面', 'allowDynamicResize': False}
+        for path in ('/api/stream-config', '/api/stream-config?spectator=1'):
+            assert (await client.get(path)).json()['streams'] == [expected]
+        assert (await client.post('/api/smartport-agent/navigate', json={})).status_code == 403
+        assert (await second.get('/api/stream-config')).status_code == 409
+        await client.post('/auth/release')
+        assert (await second.get('/api/stream-config')).json()['streams'] == [expected]
+        settings['/smartport/webrtc/iecsPrimary'] = False
+        assert (await client.get('/api/stream-config')).json()['streams'][0]['type'] == 'spectator'
+
+
+@pytest.mark.asyncio
 async def test_itk06_is_bound_to_rtg06_without_replacing_rtg01(server):
  initialize(server)
  server.accounts.set_driver('RTG01','RTGTestPassword!','rtg_driver')

@@ -15,11 +15,15 @@ def device_records(stage):
     root = stage.GetPrimAtPath(EQUIPMENT_ROOT)
     if root:
         for record in root.GetChildren():
+            # A map scan yields between Kit frames. Removing a fleet session can
+            # invalidate children that were present when this iteration started.
+            if not record:
+                continue
             relationship = record.GetRelationship("smartPort:geometry")
             if relationship:
                 for path in relationship.GetTargets():
                     prim = stage.GetPrimAtPath(path)
-                    if prim and prim.IsActive():
+                    if record and prim and prim.IsActive():
                         yield record, prim
 
 

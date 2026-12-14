@@ -19,10 +19,12 @@ from .live_camera import install_camera_routes
 def iecs_snapshot(stage, runtime):
     if stage is None:
         return None
+    from iecs_launch import survey_fleet_available
+    fleet = {"survey_fleet_available": True} if survey_fleet_available(stage) else {}
     if runtime:
-        return {"running": True, **runtime.cached}
+        return {"running": True, **runtime.cached, **fleet}
     from waigaoqiao_iecs_runtime import batch_controls, survey_layout
-    return {"running": False, "mode": "survey_handoff", **batch_controls(stage)} if survey_layout(stage) else {"running": False}
+    return {"running": False, "mode": "survey_handoff", **batch_controls(stage), **fleet} if survey_layout(stage) else {"running": False}
 
 
 IECS_AGENT_TOOLS = frozenset({
@@ -181,7 +183,9 @@ class AgentWebBridge:
         self._iecs_map_snapshots = {}
         self._iecs_map_scan = None
         self._equipment_labels = self._port_shadow = None
+        self._label_refresh = None
         self._port_shadow_due = 0.
+        self._sim2real_stream = None
 
     def install(self):
         if self.installed or time.monotonic() < self.next_attempt:
@@ -219,14 +223,19 @@ class AgentWebBridge:
         if scripts not in sys.path: sys.path.insert(0,scripts)
         import rtg_lidar_mounts
         import sts_lidar_mounts
+        import webrtc_account_catalog
+        import webrtc_account_store
         import webrtc_auth
+        from sim2real_stream_gateway import PREFIX as SIM2REAL_API, Sim2RealStream, install_routes as install_sim2real_routes
         importlib.reload(rtg_lidar_mounts)
         importlib.reload(sts_lidar_mounts)
+        importlib.reload(webrtc_account_catalog)
+        importlib.reload(webrtc_account_store)
         importlib.reload(webrtc_auth).install_auth(app)
         prefix = "/api/smartport-agent"
         app.router.routes[:] = [r for r in app.router.routes
-                                if not getattr(r, "path", "").startswith((prefix,'/api/iecs/','/api/sim/','/api/admin/shadows/',*webrtc_auth.DRIVER_API_ROLES))
-                                and getattr(r,'path','') not in ('/api/transfer-camera/state','/iecs','/sim','/shadows','/api/session/initial-view',*webrtc_auth.DRIVER_HOME_PATHS)
+                                if not getattr(r, "path", "").startswith((prefix,'/api/iecs/','/api/sim/','/api/admin/shadows/',SIM2REAL_API+'/',*webrtc_auth.DRIVER_API_ROLES))
+                                and getattr(r,'path','') not in ('/api/transfer-camera/state','/iecs','/sim','/shadows','/api/session/initial-view',webrtc_auth.SIM2REAL_PATH,*webrtc_auth.DRIVER_HOME_PATHS)
                                 and not getattr(r,'path','').startswith('/static/smartport-')]
         from webrtc_shadow_api import install_shadow_routes
 
@@ -326,7 +335,8 @@ class AgentWebBridge:
             batch = payload.get('action') in ('mixed', 'port_batch', 'port_full')
             return await execute('iecs_command', payload, timeout=60 if batch else 5)
         async def iecs_external_command(payload: dict):
-            return await execute('iecs_external_command',payload)
+            timeout = 60 if payload.get('action') in {'start_fleet', 'start_edge_fleet', 'start_edge_jobs'} else 5
+            return await execute('iecs_external_command', payload, timeout=timeout)
         async def iecs_navigate(payload: dict):
             try:validate_iecs_navigation(payload)
             except ValueError as exc:raise HTTPException(400,str(exc)) from exc
@@ -496,12 +506,23 @@ class AgentWebBridge:
         app.router.routes.insert(0,Route('/sts-driver',driver_page,methods=['GET']))
         app.router.routes.insert(0,Route('/iecs',driver_page,methods=['GET']))
         app.router.routes.insert(0,Route('/sim',driver_page,methods=['GET']))
+        web_assets = Path(scripts).parent / 'web'
+
+        async def sim2real_page(_request):
+            return FileResponse(web_assets / 'sim2real.html', media_type='text/html', headers={'Cache-Control':'no-store'})
+
+        app.router.routes.insert(0, Route(webrtc_auth.SIM2REAL_PATH, sim2real_page, methods=['GET', 'HEAD']))
+        if self._sim2real_stream is None:
+            self._sim2real_stream = Sim2RealStream()
+        install_sim2real_routes(app, self._sim2real_stream, execute)
         # Project assets precede the vendor static mount; no installed files
         # need changing to make the new driving page available.
-        for file in (Path(scripts).parent/'web').glob('smartport-*'):
-            if file.suffix not in ('.js','.css') and file.name != 'smartport-port-basemap.json':continue
+        for file in web_assets.glob('smartport-*'):
+            if file.suffix not in ('.js','.css') and file.name not in ('smartport-port-basemap.json', 'smartport-sim2real-rtg220.bin'):continue
             def asset_endpoint(file=file):
-                async def response(request):return FileResponse(file,headers={'Cache-Control':'no-store'})
+                async def response(request):
+                    media = 'application/octet-stream' if file.suffix == '.bin' else None
+                    return FileResponse(file,media_type=media,headers={'Cache-Control':'no-store'})
                 return response
             app.router.routes.insert(0,Route('/static/'+file.name,asset_endpoint(),methods=['GET','HEAD']))
         for name, endpoint in (("draft", draft), ("send", send), ("settings", settings), ("zoom", zoom), ("navigate", navigate), ("container-at", container_at), ("inspect-at", inspect_at), ("view", view), ("clear", clear), ("approval", approval),('cinema',cinema)):
@@ -579,26 +600,37 @@ class AgentWebBridge:
         from waigaoqiao_runtime import is_waigaoqiao_kit
 
         if self._equipment_labels and self._equipment_labels.stage != stage:
+            self._label_refresh = None
             self._equipment_labels.close()
             self._equipment_labels = self._port_shadow = None
-        if not is_waigaoqiao_kit(stage) or time.monotonic() < self._port_shadow_due:
-            return
-        self._port_shadow_due = time.monotonic() + 1.5
-        from port_equipment_labels import EquipmentLabels
-        from .port_scene_shadow import PortSceneShadow
-
-        if self._equipment_labels is None:
-            self._equipment_labels = EquipmentLabels(stage)
-            self._port_shadow = PortSceneShadow(stage, project_root)
+        if self._label_refresh is None:
+            if time.monotonic() < self._port_shadow_due or not is_waigaoqiao_kit(stage):
+                return
+            self._port_shadow_due = time.monotonic() + 1.5
+            if self._equipment_labels is None:
+                from port_equipment_labels import EquipmentLabels
+                from .port_scene_shadow import PortSceneShadow
+                self._equipment_labels = EquipmentLabels(stage)
+                self._port_shadow = PortSceneShadow(stage, project_root)
+            self._label_refresh = self._equipment_labels.refresh_steps()
+        deadline = time.perf_counter() + .00075
         try:
-            self._equipment_labels.refresh()
-        finally:
-            self._port_shadow.tick(runtime)
+            for _ in self._label_refresh:
+                if time.perf_counter() >= deadline:
+                    return
+        except Exception:
+            self._label_refresh = None
+            raise
+        self._label_refresh = None
+        self._port_shadow.tick(runtime)
 
     def close(self):
         self.closed = True
+        if self._sim2real_stream is not None:
+            self._sim2real_stream.close()
         if self._equipment_labels:
             self._equipment_labels.close()
+        self._label_refresh = None
         self._equipment_labels = self._port_shadow = None
 
     def tick(self, panel):
@@ -663,11 +695,20 @@ class AgentWebBridge:
                     continue
                 elif command["action"] == "device-view":
                     command["result"] = self._focus_map_device(panel, command["payload"])
+                elif command["action"] == "sim2real_stream_command":
+                    from sim2real_stream_gateway import StreamCommandError
+
+                    try:
+                        command["result"] = self._sim2real_stream.command(**command['payload'])
+                    except StreamCommandError as exc:
+                        command['result'] = {'error': str(exc), 'statusCode': exc.status}
                 else:
                     command["result"] = self.execute(panel, command["action"], command["payload"])
             except Exception as exc:
                 command["error"] = str(exc)
             command["done"].set()
+        if self._sim2real_stream is not None:
+            self._sim2real_stream.tick()
         from .scene_runtime import iecs_runtime
         runtime = iecs_runtime(stage) if stage is not None else None
         self._iecs_state = iecs_snapshot(stage, runtime)
@@ -777,7 +818,7 @@ class AgentWebBridge:
             raise ValueError("港区画面尚未就绪")
         pixel = (min(width - 1, int(x * width)), min(height - 1, int(y * height)))
 
-        def completed(prim_path, *_args):
+        def completed(prim_path, world_position=None, *_args):
             if command["cancelled"]:
                 return
             try:
@@ -799,7 +840,7 @@ class AgentWebBridge:
                         from rtg_container_info_popup import container_info_for_hit
                         rows = container_info_for_hit(stage, path)
                     if not rows and action != "container-at":
-                        device = device_for_hit(stage, path, viewport.time)
+                        device = device_for_hit(stage, path, viewport.time, world_position)
                 command["result"] = {"rows": rows}
                 if action != "container-at":
                     command["result"]["device"] = device
@@ -858,9 +899,11 @@ class AgentWebBridge:
                         focus = result
             runtime=iecs_runtime(stage)
             if action=='iecs_events':
-                return {'events':runtime.recent_history(payload['before']) if runtime else []}
+                history = getattr(runtime, 'recent_history', None)
+                return {'events':history(payload['before']) if history else []}
             if action=='iecs_messages':
-                traffic=runtime.external.transport.traffic if runtime and runtime.external else None
+                transport = getattr(getattr(runtime, 'external', None), 'transport', None)
+                traffic = getattr(transport, 'traffic', None)
                 if payload['message_id']:
                     return {'message':traffic.read(payload['message_id']) if traffic else None}
                 return {'messages':traffic.read(direction=payload['direction'],telemetry=payload['heartbeat']) if traffic else []}

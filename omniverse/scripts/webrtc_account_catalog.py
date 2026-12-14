@@ -11,5 +11,6 @@ ACCOUNT_PROFILES = {
         ('sts_driver', 'STS 司机', 'STS_01', 'STS01 岸桥'),
         ('iecs', 'IECS 调度员', None, None),
         ('sim', 'SIM 调试员', None, None),
+        ('sim2real', 'Sim2Real 仿真员', None, None),
     )
 }

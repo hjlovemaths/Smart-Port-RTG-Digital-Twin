@@ -10,9 +10,10 @@ if(document.documentElement.classList.contains('smartport-video-only') && !docum
     const rect=video.getBoundingClientRect();cue.style.left=`${rect.left+16}px`;cue.style.top=`${rect.top+16}px`;
   }
   async function poll(){
-    if(busy||stopped)return;busy=true;
+    if(busy||stopped||document.hidden)return;busy=true;
     try{
       const response=await fetch('/api/transfer-camera/state',{cache:'no-store'});
+      if(response.status===403){cue.hidden=true;clearInterval(timer);return;}
       if(!response.ok){cue.hidden=true;return;}
       current=await response.json();cue.hidden=!current.visible;if(cue.hidden)return;
       const paused=current.status==='paused';

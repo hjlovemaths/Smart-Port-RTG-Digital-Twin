@@ -1,5 +1,6 @@
 """Apply RTG_220 TwinState positions through 2C, 3C, 4C and their crossings."""
 
+import builtins
 from dataclasses import dataclass
 from hashlib import sha256
 import math
@@ -9,7 +10,9 @@ from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
 from rtg_live_control import _piecewise_map
 from rtg_task_state_machine import ROW_TROLLEY_M
-from waigaoqiao_iecs_yard import mount_yard_operating_model
+from waigaoqiao_iecs_yard import (
+    OPERATING_MODEL, _operating_asset, mount_yard_operating_model, operating_model_in_use,
+)
 from waigaoqiao_rtg220_lock_fit import fit_lock_heads, separate_lock_shanks
 from waigaoqiao_runtime import MAP_ROOT
 
@@ -93,8 +96,10 @@ class YardGuide:
 
 
 class RTG220LiveMotion:
-    def __init__(self, stage):
+    def __init__(self, stage, *, fit_spreader=True):
         self.stage = stage
+        self.fit_spreader = fit_spreader
+        self.parked_edit_layer = None
         self.layer = None
         self.last_pose = None
         self.last_yard = None
@@ -118,11 +123,14 @@ class RTG220LiveMotion:
                                else UsdGeom.XformCache().GetParentToWorldTransform(self.rig).GetInverse())
 
     def _mount(self):
-        if self.rig.GetChild('Operating'):
+        if operating_model_in_use(self.rig):
             raise ValueError('RTG_220 已被另一套场景动作占用')
+        parked = UsdGeom.XformCache().GetLocalToWorldTransform(self.rig)
         session = self.stage.GetSessionLayer()
-        self.layer = Sdf.Layer.CreateAnonymous('waisi_rtg220_live.usda')
-        session.subLayerPaths.insert(0, self.layer.identifier)
+        self.layer = self.parked_edit_layer
+        if self.layer is None:
+            self.layer = Sdf.Layer.CreateAnonymous('waisi_rtg220_live.usda')
+            session.subLayerPaths.insert(0, self.layer.identifier)
         try:
             with Usd.EditContext(self.stage, self.layer):
                 model = mount_yard_operating_model(self.stage, self.rig).GetPrim()
@@ -130,9 +138,12 @@ class RTG220LiveMotion:
                 self.datum = self.spreader.GetAttribute('smartPort:contactDatum').Get()
                 xform = UsdGeom.Xformable(self.rig)
                 self.gantry = xform.AddTransformOp(opSuffix='rtg220Live')
+                self.gantry.Set(parked * self.parent_inverse)
                 xform.SetXformOpOrder([self.gantry], self.reset_xform)
                 self.trolley = self._axis(model.GetChild('Trolley'))
                 self.hoist = self._axis(self.spreader)
+                self.trolley.Set(Gf.Vec3d(0.))
+                self.hoist.Set(Gf.Vec3d(0.))
                 self.ropes = UsdGeom.Mesh(model.GetChild('Ropes'))
                 self.rope_points = tuple(self.ropes.GetPointsAttr().Get())
                 heights = [p[2] for p in self.rope_points]
@@ -143,7 +154,10 @@ class RTG220LiveMotion:
                 self.yard = self.rig.CreateAttribute('smartPort:liveYard', Sdf.ValueTypeNames.String, custom=True)
                 self.bay = self.rig.CreateAttribute('smartPort:liveBay', Sdf.ValueTypeNames.Int, custom=True)
                 self.size = self.spreader.CreateAttribute('smartPort:spreaderSizeFt', Sdf.ValueTypeNames.Int, custom=True)
-            self.set_spreader_size(40)
+                self.size.Set(40)
+                self.last_tool_pose = self.datum[0], self.datum[2]
+            if self.fit_spreader:
+                self.set_spreader_size(40)
         except Exception:
             self.close()
             raise
@@ -263,7 +277,7 @@ class RTG220LiveMotion:
         with Usd.EditContext(self.stage, self.layer):
             self._set_gantry_target(matrix, interpolate_for)
             tool_pose = x, visual_hoist
-            if tool_pose != self.last_tool_pose:
+            if any(abs(value - previous) > 1e-8 for value, previous in zip(tool_pose, self.last_tool_pose)):
                 trolley_shift = Gf.Vec3d(x - self.datum[0], 0., 0.)
                 hoist_shift = Gf.Vec3d(x - self.datum[0], 0., visual_hoist - self.datum[2])
                 points = Vt.Vec3fArray([
@@ -312,7 +326,10 @@ class RTG220LiveMotion:
 
     def close(self):
         if self.layer is not None:
-            self.stage.GetSessionLayer().subLayerPaths.remove(self.layer.identifier)
+            if self.layer == self.parked_edit_layer:
+                self.layer.Clear()
+            else:
+                self.stage.GetSessionLayer().subLayerPaths.remove(self.layer.identifier)
             self.layer = None
         self.last_pose = None
         self.last_yard = None
@@ -322,3 +339,94 @@ class RTG220LiveMotion:
         self.size_ft = 40
         self.size_points = None
         self.long_spreader_digest = None
+
+
+class RTG220SimControl:
+    """Drive the visible 4C CAD rig from SIM axis commands in a reversible layer."""
+
+    owner = 'sim'
+    motion = None  # The separate RTG06 sample has no motion controller in this lease.
+
+    def __init__(self, stage):
+        self.stage = stage
+        self.live = RTG220LiveMotion(stage, fit_spreader=False)
+        self.guide = self.live.guides['4C']
+        rig_position = UsdGeom.XformCache().GetLocalToWorldTransform(self.live.rig).ExtractTranslation()
+        station = Gf.Dot(rig_position - self.guide.origin, self.guide.along)
+        asset = Sdf.Layer.FindOrOpen(str(_operating_asset(stage)))
+        datum_path = OPERATING_MODEL.AppendChild('Spreader').AppendProperty('smartPort:contactDatum')
+        datum = asset.GetAttributeAtPath(datum_path) if asset else None
+        ropes = asset.GetAttributeAtPath(OPERATING_MODEL.AppendChild('Ropes').AppendProperty('points')) if asset else None
+        if not datum or not ropes:
+            raise ValueError('RTG_220 操作模型缺少 CAD 吊具或钢丝绳标定')
+        x, _, hoist = datum.default
+        heights = [p[2] for p in ropes.default]
+        split = (min(heights) + max(heights)) / 2
+        ceiling = hoist + min(h for h in heights if h >= split) - max(h for h in heights if h < split)
+        stops = self.guide.trolley_stops
+        monotonic = tuple(dict((y, reading) for reading, y in reversed(stops)).items())
+        trolley = _piecewise_map(x, tuple(sorted(monotonic)))
+        if x < stops[0][1]:
+            trolley = stops[0][0] + x - stops[0][1]
+        elif x > stops[-1][1]:
+            trolley = stops[-1][0] + x - stops[-1][1]
+        clearance = .05
+        self.limits = (tuple(self.live.station_limits['4C']),
+                       (stops[0][0] - self.guide.half_gauge - stops[0][1] + clearance,
+                        stops[-1][0] + self.guide.half_gauge - stops[-1][1] - clearance),
+                       (0., ceiling - clearance))
+        self.position = tuple(min(hi, max(lo, value)) for value, (lo, hi) in
+                              zip((station, trolley, hoist), self.limits))
+        # Register the empty edit layer while reading the parked rig, before
+        # an operator command needs to produce its first moving frame.
+        self.live.parked_edit_layer = Sdf.Layer.CreateAnonymous('waisi_rtg220_sim.usda')
+        stage.GetSessionLayer().subLayerPaths.insert(0, self.live.parked_edit_layer.identifier)
+
+    def get_positions(self):
+        return self.position
+
+    def claim(self):
+        from waigaoqiao_rtg_control import KEY, active_control
+        from waigaoqiao_twin_driver import twin_status
+
+        other = active_control(self.stage)
+        if other is self:
+            return
+        twin = twin_status(self.stage)
+        if other or operating_model_in_use(self.live.rig) or (twin.get('running') and twin.get('mode') == 'follow'):
+            raise ValueError('RTG_220 已由其他仿真链路控制')
+        try:
+            self._apply(self.position)
+            setattr(builtins, KEY, self)
+        except Exception:
+            self.live.close()
+            raise
+
+    def _apply(self, values):
+        station, trolley, hoist = values
+        self.live.apply({'currentField': '4C', 'bigcarElecDistance': station + PLC_GANTRY_ZERO_M['4C'],
+                         'trolleyMeter': trolley, 'hoistMeter': hoist})
+        self.position = values
+
+    def set_gantry_safe(self, value):
+        self._apply((value, *self.position[1:]))
+
+    def set_trolley_safe(self, value):
+        self._apply((self.position[0], value, self.position[2]))
+
+    def set_hoist_safe(self, value):
+        self._apply((*self.position[:2], value))
+
+    def close(self):
+        from waigaoqiao_rtg_control import KEY, active_control
+
+        self.live.close()
+        if active_control(self.stage) is self:
+            delattr(builtins, KEY)
+
+    def dispose(self):
+        self.close()
+        layer = self.live.parked_edit_layer
+        if layer is not None:
+            self.stage.GetSessionLayer().subLayerPaths.remove(layer.identifier)
+            self.live.parked_edit_layer = None

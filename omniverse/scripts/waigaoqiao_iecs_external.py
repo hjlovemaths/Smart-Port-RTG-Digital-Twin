@@ -4,13 +4,14 @@ from hashlib import sha256
 from ipaddress import IPv4Address
 from math import dist, pi, remainder, tau
 import json
+import re
 import threading
 import time
 from urllib.parse import urlsplit
 
 from pxr import Usd, UsdGeom
 
-from iecs_external import ExternalDispatch
+from iecs_external import ExternalDispatch, _yard_id
 from port_shadow import PortShadowStore
 from waigaoqiao_iecs_batch import SurveyBatch, TRUCKS
 from waigaoqiao_iecs_routes import SurveyRoads
@@ -21,8 +22,6 @@ from waigaoqiao_iecs_yard import survey_yard_sites
 
 def validate_config(config):
     crane = external_scene_crane(config)
-    if config.rtg.upper() not in ('RTG', 'RTG06', 'RTG_06'):
-        raise ValueError('外高桥此接入使用 RTG06 的 1C46 标定交接位')
     if config.vehicle_type != 'ITK' or not 1 <= config.truck_number <= len(TRUCKS):
         raise ValueError('外高桥联调的集卡类型为 ITK，场景车位编号为 1–12')
     callback = urlsplit(config.callback)
@@ -40,9 +39,10 @@ def validate_config(config):
 
 
 class SurveyExternalBatch(SurveyBatch):
-    def __init__(self, runtime, crane, truck_number):
+    def __init__(self, runtime, crane, truck_number, rtg='RTG'):
         self.vehicle_id = TRUCKS[truck_number - 1]
         self.home_index = truck_number - 1
+        self.requested_rtg = 'RTG_06' if rtg.upper() == 'RTG06' else rtg.upper()
         self.waiting = None
         self.dispatch = None
         self.queued = False
@@ -55,38 +55,54 @@ class SurveyExternalBatch(SurveyBatch):
         xs, ys = zip(*lot.GetAttribute('parking:cornersENU').Get())
         self.parking_bounds = (min(xs), min(ys), max(xs), max(ys))
         self.cranes = [self.crane]
-        self.yard = next(site for site in survey_yard_sites(self.stage) if site.equipment == 'RTG_06')
-        self.yard_key = self.yard.equipment
-        self.yards = {self.yard_key: self.yard}
-        if not self.roads.can_connect(self._road_pose(self.yard.dock, self.yard.heading)):
-            self.yard = replace(self.yard, heading=remainder(self.yard.heading + pi, tau))
-            self.yards[self.yard_key] = self.yard
-        self._register_station(self.yard_key)
+        if self.home_index >= len(self.roads.homes):
+            raise ValueError(f'外高桥场景缺少 {self.vehicle_id} 的停车位')
+        path, home = self.roads.homes[self.home_index]
+        self.homes[self.vehicle_id] = tuple(home)
         quay = self.actors[self.crane] = SurveyQuay(self.stage, self.layer, self.fleet, crane=self.crane,
                                                   slot_count=1, use_ship_stock=True, hide_ship_stock=False)
         self.stops[self.crane] = self._road_pose(quay.dock_deck, quay.dock_heading)
         self.station_kind[self.crane] = 'quay'
-        path = quay.stock_paths[0]
-        self.ship_slot = self.stage.GetPrimAtPath(path).GetAttribute('ship:location').Get()
+        self.ship_slot = self.stage.GetPrimAtPath(quay.stock_paths[0]).GetAttribute('ship:location').Get()
         if not self.ship_slot:
             raise ValueError('外高桥联动缺少船图箱位号')
         self.slots[self.crane] = iter(((self.ship_slot, quay.slots[0]),))
+        self.yard = self.select_yard(tuple(home))
+        self.yard_key = self.yard.equipment
+        self.yards = {self.yard_key: self.yard}
+        self._register_station(self.yard_key)
         self.targets = {}
         for slot, point in self.yard.slots.items():
             block, bay, row = slot.split('/')
+            if not 1 <= int(row[1:]) <= 6:
+                continue
             wire_slot = f'{block}{bay}/R{int(row[1:])}/T1'
             self.targets[wire_slot] = dict(kind='yard', id=wire_slot, scene_slot=slot, station=self.yard_key,
                                            point=list(point), stop=list(self.yard.dock), equipment=self.yard_key,
                                            block=block, bay=int(bay), row=int(row[1:]), tier=1)
-        if self.home_index >= len(self.roads.homes) or not self.targets:
-            raise ValueError('外高桥联调缺少停车位或 RTG06 可用地面箱位')
-        path, home = self.roads.homes[self.home_index]
-        self.homes[self.vehicle_id] = tuple(home)
         with Usd.EditContext(self.stage, self.layer):
             _hide(self.stage, path)
         self._spawn(self.vehicle_id, home, 'parking')
-        self._trip({'flow': 'unload', 'source': {'station': self.crane}, 'target': {'station': self.yard_key}},
-                   tuple(home))
+
+    def select_yard(self, home):
+        quay = self.stops[self.crane]
+        self._leg(home, quay)
+        for site in survey_yard_sites(self.stage):
+            if self.requested_rtg not in ('RTG', site.equipment.upper()):
+                continue
+            if not any(1 <= int(slot.rsplit('/R', 1)[1]) <= 6 for slot in site.slots):
+                continue
+            for heading in (site.heading, remainder(site.heading + pi, tau)):
+                stop = self._road_pose(site.dock, heading)
+                if not self.roads.can_connect(stop):
+                    continue
+                try:
+                    self._leg(quay, stop)
+                    self._leg(stop, home)
+                except ValueError:
+                    continue
+                return replace(site, heading=heading)
+        raise ValueError(f'{self.requested_rtg} 在当前场景没有可见、可达且有空箱位的 40 尺交接场桥')
 
     @property
     def active(self):
@@ -151,8 +167,8 @@ class SurveyExternalDispatch(ExternalDispatch):
     size_ft = 40
     size_code = 2
 
-    def __init__(self, runtime, config, guard, store):
-        self.batch = runtime.batch
+    def __init__(self, runtime, config, guard, store, *, batch=None):
+        self.batch = batch if batch is not None else runtime.batch
         self.store = store
         super().__init__(runtime, config, guard)
         self.vehicle_id = self.batch.vehicle_id
@@ -171,11 +187,13 @@ class SurveyExternalDispatch(ExternalDispatch):
     def receipt(self, pid, payload):
         stable = {key: value for key, value in payload.items() if key not in ('curTime', 'resultHost', 'resultPort')}
         task = self.qc if payload['machType'] == 'QC' else self.rtg or {}
-        scope = [self.config.peer, self.config.qc, self.config.rtg, self.qc['taskId'], stable]
+        order = self.order
+        scope = [self.config.peer, self.config.qc, self.config.rtg, order['id'], order['container'],
+                 self.qc['taskId'], stable]
         digest = sha256(json.dumps(scope, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         self.store.apply_event({'source': 'iecs', 'event_id': digest,
                                 'dispatch': {'pid': pid, 'direction': 'received', 'machine': str(payload['machNo']),
-                                             'container_no': self.order['container'], 'task_id': task.get('taskId'),
+                                             'container_no': order['container'], 'task_id': task.get('taskId'),
                                              'ship_slot': self.qc['oisVlocation'],
                                              'yard_slot': self.rtg['soaTcntrPos'] if self.rtg else None}})
 
@@ -194,10 +212,13 @@ class SurveyExternalDispatch(ExternalDispatch):
 
     def set_yard_target(self, target_id):
         if target_id not in self.batch.targets:
-            raise ValueError('目标须为 RTG06 可达的 1C46 空闲 40 尺地面箱位')
+            raise ValueError(f'目标须为 {self.batch.yard_key} 可达的空闲 40 尺地面箱位')
         target = self.batch.targets[target_id]
         self.order['target'] = target
         self.batch.cargo[self.order['container']]['slots'][self.batch.yard_key] = target
+
+    def yard_id(self, value):
+        return _yard_id(value, block_pattern=re.escape(self.batch.yard.id))
 
     def at_yard_bay(self):
         actor = self.batch.actors.get(self.batch.yard_key)
@@ -231,11 +252,7 @@ class SurveyExternalRuntime(SurveyHandoff):
             db_path.parent.mkdir(parents=True, exist_ok=True)
         super().__init__(stage, subscribe=False, db_path=db_path)
         try:
-            self.batch = SurveyExternalBatch(self, crane, config.truck_number)
-            self.vehicles = self.batch.vehicles
-            self.containers = self.batch.cargo
-            self.external = SurveyExternalDispatch(self, config, guard, shadow_store or PortShadowStore(mode='digital_twin'))
-            self.scene_report = dict(ok=True, errors=[], scenario=f'{crane} → RTG06 · 1C46')
+            self.open_link(config, crane, guard, shadow_store or PortShadowStore(mode='digital_twin'))
             self.publish()
             if subscribe:
                 import omni.kit.app
@@ -245,6 +262,15 @@ class SurveyExternalRuntime(SurveyHandoff):
         except Exception:
             self.close()
             raise
+
+    def open_link(self, config, crane, guard, store):
+        self.batch = SurveyExternalBatch(self, crane, config.truck_number, config.rtg)
+        self.vehicles = self.batch.vehicles
+        self.containers = self.batch.cargo
+        if config.rtg.upper() == 'RTG':
+            config = replace(config, rtg=self.batch.yard_key)
+        self.external = SurveyExternalDispatch(self, config, guard, store)
+        self.scene_report = dict(ok=True, errors=[], scenario=f'{crane} → {self.batch.yard_key} · {self.batch.yard.id}')
 
     def snapshot(self):
         state = super().snapshot()

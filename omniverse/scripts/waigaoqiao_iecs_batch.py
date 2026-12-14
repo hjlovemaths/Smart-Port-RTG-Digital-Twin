@@ -2,12 +2,13 @@
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import replace
+from functools import cached_property
 from math import atan2, cos, dist, floor, hypot, pi, remainder, sin, sqrt, tau
 
 from pxr import Gf, Sdf, Usd
 
 from waigaoqiao_iecs_routes import SurveyRoads
-from waigaoqiao_iecs_traffic import advance_with_clearance, can_place, truck_envelope
+from waigaoqiao_iecs_traffic import BODY_REACH, DECK_TO_BODY, advance_with_clearance, can_place, truck_envelope
 from waigaoqiao_iecs_vehicles import SurveyFleet, SurveyQuay, _hide, place_floor, world_floor
 from waigaoqiao_iecs_yard import survey_yard_sites
 
@@ -17,6 +18,9 @@ TRUCK_SPEED = 8.0
 DOCK_SPEED = 2.0
 TURN_ACCEL_M_S2 = 1.2
 BRAKING_M_S2 = 1.5
+# Two overlapping trucks' deck origins can be no farther apart than this.
+STOP_CELL = 2 * (BODY_REACH + DECK_TO_BODY)
+LANE_CELL = 5.
 
 
 class RouteLeg:
@@ -24,32 +28,120 @@ class RouteLeg:
         self.samples = samples
         self.stop_conflicts = {}
         self.distances = [0.]
-        self.speeds = [TRUCK_SPEED]
         for first, second in zip(samples, samples[1:]):
             length = hypot(second[0] - first[0], second[1] - first[1])
             self.distances.append(self.distances[-1] + length)
+        self.length = self.distances[-1]
+        if self.length <= 0:
+            raise ValueError('外高桥联动路线缺少有效行驶轨迹')
+
+    @cached_property
+    def stop_cells(self):
+        cells = defaultdict(list)
+        for sample in self.samples:
+            cells[floor(sample[0] / STOP_CELL), floor(sample[1] / STOP_CELL)].append(sample)
+        return cells
+
+    @cached_property
+    def speeds(self):
+        # Traffic reservations also create alternative egress segments. Only
+        # the routes actually timed or driven need their braking profiles.
+        speeds = [TRUCK_SPEED]
+        for i, (first, second) in enumerate(zip(self.samples, self.samples[1:])):
+            length = self.distances[i + 1] - self.distances[i]
             yaw_change = abs(atan2(sin(second[3] - first[3]), cos(second[3] - first[3])))
             forward = ((second[0] - first[0]) * cos(first[3]) +
                        (second[1] - first[1]) * sin(first[3]))
             limit = min(DOCK_SPEED if forward < 0 else TRUCK_SPEED,
                         sqrt(TURN_ACCEL_M_S2 * length / max(yaw_change, 1e-8)))
-            self.speeds[-1] = min(self.speeds[-1], limit)
-            self.speeds.append(limit)
-        self.length = self.distances[-1]
-        if self.length <= 0:
-            raise ValueError('外高桥联动路线缺少有效行驶轨迹')
-        self.speeds[-1] = min(DOCK_SPEED, self.speeds[-1])
-        for i in range(len(samples) - 2, -1, -1):
+            speeds[-1] = min(speeds[-1], limit)
+            speeds.append(limit)
+        speeds[-1] = min(DOCK_SPEED, speeds[-1])
+        for i in range(len(speeds) - 2, -1, -1):
             length = self.distances[i + 1] - self.distances[i]
-            self.speeds[i] = min(self.speeds[i], sqrt(self.speeds[i + 1] ** 2 + 2 * BRAKING_M_S2 * length))
+            speeds[i] = min(speeds[i], sqrt(speeds[i + 1] ** 2 + 2 * BRAKING_M_S2 * length))
+        return speeds
 
     def speed(self, distance):
         return self.speeds[bisect_right(self.distances, distance) - 1]
 
+    @cached_property
+    def _travel_profile(self):
+        """Time the surveyed route from standstill to standstill in simulated seconds."""
+        speeds = self.speeds.copy()
+        speeds[0] = speeds[-1] = 0.
+        for index in range(1, len(speeds)):
+            distance = self.distances[index] - self.distances[index - 1]
+            speeds[index] = min(speeds[index], sqrt(speeds[index - 1] ** 2 + 2 * TURN_ACCEL_M_S2 * distance))
+        for index in range(len(speeds) - 2, -1, -1):
+            distance = self.distances[index + 1] - self.distances[index]
+            speeds[index] = min(speeds[index], sqrt(speeds[index + 1] ** 2 + 2 * BRAKING_M_S2 * distance))
+        times = [0.]
+        for start, end, first, second in zip(self.distances, self.distances[1:], speeds, speeds[1:]):
+            distance = end - start
+            seconds = (2 * distance / (first + second) if first + second
+                       else sqrt(2 * distance / TURN_ACCEL_M_S2) + sqrt(2 * distance / BRAKING_M_S2))
+            times.append(times[-1] + seconds)
+        return times, speeds
+
+    @property
+    def travel_time(self):
+        return self._travel_profile[0][-1]
+
+    def pose_at_progress(self, progress):
+        return self.pose(self.distance_at_progress(progress))
+
+    def distance_at_progress(self, progress):
+        if progress >= 1.:
+            return self.length
+        if progress <= 0.:
+            return 0.
+        times, speeds = self._travel_profile
+        elapsed = progress * times[-1]
+        index = bisect_right(times, elapsed) - 1
+        seconds = elapsed - times[index]
+        span = times[index + 1] - times[index]
+        first, second = speeds[index:index + 2]
+        if not first and not second:
+            # A single sample interval with both stops uses a triangular velocity profile.
+            ramp = span * sqrt(BRAKING_M_S2) / (sqrt(TURN_ACCEL_M_S2) + sqrt(BRAKING_M_S2))
+            if seconds <= ramp:
+                fraction = (seconds / ramp) ** 2 * ramp / span
+            else:
+                fraction = 1. - ((span - seconds) / (span - ramp)) ** 2 * (span - ramp) / span
+            distance = self.distances[index] + fraction * (self.distances[index + 1] - self.distances[index])
+        else:
+            distance = self.distances[index] + seconds * (first + .5 * (second - first) * seconds / span)
+        return distance
+
+    def progress_at_distance(self, distance):
+        if distance >= self.length:
+            return 1.
+        if distance <= 0.:
+            return 0.
+        index = bisect_right(self.distances, distance) - 1
+        length = self.distances[index + 1] - self.distances[index]
+        offset = distance - self.distances[index]
+        times, speeds = self._travel_profile
+        span = times[index + 1] - times[index]
+        first, second = speeds[index:index + 2]
+        if first or second:
+            velocity = sqrt(max(0., first**2 + (second**2 - first**2) * offset / length))
+            seconds = 2 * offset / (first + velocity) if offset else 0.
+        else:
+            ramp = span * sqrt(BRAKING_M_S2) / (sqrt(TURN_ACCEL_M_S2) + sqrt(BRAKING_M_S2))
+            fraction = offset / length
+            seconds = (sqrt(fraction / (ramp / span)) * ramp if fraction <= ramp / span
+                       else span - sqrt((1. - fraction) / (1. - ramp / span)) * (span - ramp))
+        return (times[index] + seconds) / times[-1]
+
     def blocks(self, stop):
         if stop not in self.stop_conflicts:
             truck = truck_envelope(stop)
-            self.stop_conflicts[stop] = any(not can_place(sample, (truck,)) for sample in self.samples)
+            ix, iy = floor(stop[0] / STOP_CELL), floor(stop[1] / STOP_CELL)
+            self.stop_conflicts[stop] = any(not can_place(sample, (truck,))
+                                            for i in range(ix - 1, ix + 2) for j in range(iy - 1, iy + 2)
+                                            for sample in self.stop_cells.get((i, j), ()))
         return self.stop_conflicts[stop]
 
     def pose(self, distance):
@@ -77,6 +169,7 @@ class SurveyBatch:
         self.clearing_stations = {}
         self.legs = {}
         self.lane_conflicts = {}
+        self.lane_cells = {}
         self.pending = []
         self.dispatch_count = defaultdict(int)
         self.completed = 0
@@ -260,30 +353,30 @@ class SurveyBatch:
             stops.append(self.stops[handling])
         return any(leg.blocks(stop) for _, _, leg in trip for stop in stops)
 
+    def _lane_cells(self, leg):
+        if leg not in self.lane_cells:
+            cells = defaultdict(list)
+            for x, y, _, h in leg.samples[::2]:
+                if not self._near_parking((x, y), margin=2.):
+                    cells[floor(x / LANE_CELL), floor(y / LANE_CELL)].append((x, y, cos(h), sin(h)))
+            self.lane_cells[leg] = cells
+        return self.lane_cells[leg]
+
     def _opposing_road(self, first, second):
         key = frozenset((first, second))
         if key not in self.lane_conflicts:
             # Closely opposed trajectories on shared survey centerlines need
             # separate releases, even if neither truck ever stops on that road.
-            cell = 5.
-            cells = defaultdict(list)
-            for x, y, _, h in second.samples[::2]:
-                if not self._near_parking((x, y), margin=2.):
-                    cells[floor(x / cell), floor(y / cell)].append((x, y, cos(h), sin(h)))
-            conflict = False
-            for x, y, _, h in first.samples[::2]:
-                if self._near_parking((x, y), margin=2.):
-                    continue
-                ax, ay = cos(h), sin(h)
-                ix, iy = floor(x / cell), floor(y / cell)
-                if any(ax * bx + ay * by < -.65 and hypot(x - u, y - v) < 4.5 and
-                       abs(ax * (y - v) - ay * (x - u)) < 2.65 and
-                       abs(bx * (y - v) - by * (x - u)) < 2.65
-                       for i in range(ix - 1, ix + 2) for j in range(iy - 1, iy + 2)
-                       for u, v, bx, by in cells.get((i, j), ())):
-                    conflict = True
-                    break
-            self.lane_conflicts[key] = conflict
+            first_cells, second_cells = self._lane_cells(first), self._lane_cells(second)
+            if len(first_cells) > len(second_cells):
+                first_cells, second_cells = second_cells, first_cells
+            self.lane_conflicts[key] = any(
+                ax * bx + ay * by < -.65 and hypot(x - u, y - v) < 4.5 and
+                abs(ax * (y - v) - ay * (x - u)) < 2.65 and abs(bx * (y - v) - by * (x - u)) < 2.65
+                for (ix, iy), samples in first_cells.items()
+                for i in range(ix - 1, ix + 2) for j in range(iy - 1, iy + 2)
+                for u, v, bx, by in second_cells.get((i, j), ()) for x, y, ax, ay in samples
+            )
         return self.lane_conflicts[key]
 
     def _assign_ready_orders(self):
@@ -307,11 +400,13 @@ class SurveyBatch:
                 if self.parking_owner:
                     order['step_name'] = '等待停车场通道释放'
                     continue
-                if not idle:
+                requested = order.get('requested_vehicle')
+                candidates = idle if requested is None else idle.intersection((requested,))
+                if not candidates:
                     order['step_name'] = '等待停车场集卡'
                     continue
-                key = min(idle, key=lambda item: (self.dispatch_count[item],
-                                                  dist(self.homes[item][:2], self.stops[source][:2]), item))
+                key = min(candidates, key=lambda item: (self.dispatch_count[item],
+                                                        dist(self.homes[item][:2], self.stops[source][:2]), item))
                 home = self.homes[key]
             trip = self._trip(order, home)
             handling = {vehicle: station for station, (vehicle, _, _) in self.handlers.items()}

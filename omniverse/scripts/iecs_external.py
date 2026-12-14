@@ -16,11 +16,11 @@ def _id(value, name):
     return str(value).strip()
 
 
-def _yard_id(value):
+def _yard_id(value, *, block_pattern='[1-4]C'):
     text = _id(value, '场箱位').upper()
-    match = re.fullmatch(r'([1-4]C)(\d{2,3})([1-6])(\d)', text)
+    match = re.fullmatch(rf'({block_pattern})(\d{{2,3}})([1-6])(\d)', text)
     if not match:
-        match = re.fullmatch(r'([1-4]C)/?(\d{2,3})/R([1-6])/T(\d)', text)
+        match = re.fullmatch(rf'({block_pattern})/?(\d{{2,3}})/R([1-6])/T(\d)', text)
     if not match:
         raise ValueError('场箱位格式应为 3C0111 或 3C/001/R1/T1')
     block, bay, row, tier = match.groups()
@@ -32,6 +32,7 @@ class ExternalDispatch:
     RTG_IN = {211, 219, 220, 222, 226, 229, 235, 243}
     size_ft = 20
     size_code = 1
+    yard_id = staticmethod(_yard_id)
 
     def __init__(self, runtime, config, guard=None):
         self.runtime = runtime
@@ -312,7 +313,7 @@ class ExternalDispatch:
                 raise ValueError('RTG 任务车号不匹配')
         if task.get('soaCntrSize') not in (None,'',self.size_ft,str(self.size_ft)) or task.get('soaTruckType','ITK') != self.vehicle_type:
             raise ValueError(f'RTG 任务须匹配 {self.size_ft} 尺箱和 {self.vehicle_type} 车辆类型')
-        target_id = _yard_id(task.get('soaTcntrPos'))
+        target_id = self.yard_id(task.get('soaTcntrPos'))
         if self.aiv:
             self.aiv.check_rtg(task, target_id)
         bay_map = task.get('soaTgtbayMap')
@@ -380,7 +381,7 @@ class ExternalDispatch:
                 raise ValueError('RTG 车辆任务 ID 不匹配')
             position = payload.get('vehicleYlocation')
             if position and position not in (self.bay_position(),self.order['target']['id'].split('/')[0]):
-                if _yard_id(position)!=self.order['target']['id']:
+                if self.yard_id(position)!=self.order['target']['id']:
                     raise ValueError('RTG 车辆对位贝位与任务不符')
         if self.order['step'] != (1 if qc else 3):
             raise ValueError('集卡尚未到达此设备的虚拟交接点')

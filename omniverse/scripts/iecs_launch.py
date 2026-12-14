@@ -7,6 +7,70 @@ from pathlib import Path
 PROJECT=Path(__file__).resolve().parents[2]
 
 
+def survey_fleet_available(stage):
+    if stage is None or not hasattr(stage, 'GetRootLayer'):
+        return False
+    layer = stage.GetRootLayer()
+    return bool(layer and Path(layer.realPath).name.casefold() == 'waisi.usda'
+                and stage.GetPrimAtPath('/World/PortMapData'))
+
+
+def _add_services_path():
+    service_dir = str(PROJECT / 'services')
+    if service_dir not in sys.path:
+        sys.path.insert(0, service_dir)
+
+
+def survey_fleet_cranes():
+    _add_services_path()
+    from iecs_edge_device import device_kind, load_fleet_config
+
+    _, _, _, bindings = load_fleet_config()
+    return tuple(scene_id for alias, scene_id in bindings.items() if device_kind(alias) == 'QC')
+
+
+def _launch_survey_fleet(stage, restart, *, subscribe, db_path, config, guard, shadow_store):
+    from waigaoqiao_iecs_fleet import SurveyFleetExternalRuntime
+
+    if config is None:
+        raise ValueError('五单接入需要本机 IECS 地址配置')
+    old = getattr(builtins, '_iecs_runtime', None)
+    if old and not old.closed:
+        if not restart:
+            if old.stage == stage and old.external and old.external.snapshot().get('fleet'):
+                return old
+            raise ValueError('请先关闭当前 IECS 接入')
+        if any(order['status'] != 'completed' for order in old.engine.orders.values()):
+            raise ValueError('请先完成或复位当前模拟任务')
+        old.close()
+    runtime = SurveyFleetExternalRuntime(stage, subscribe=subscribe, db_path=db_path, config=config,
+                                         guard=guard, shadow_store=shadow_store)
+    builtins._iecs_runtime = runtime
+    return runtime
+
+
+def _launch_survey_edge_fleet(stage, restart, options, *, jobs=False):
+    from waigaoqiao_iecs_edge_fleet import SurveyEdgeFleetRuntime
+    runtime_type = SurveyEdgeFleetRuntime
+    if jobs:
+        from waigaoqiao_iecs_edge_jobs import SurveyEdgeJobRuntime
+        runtime_type = SurveyEdgeJobRuntime
+
+    old = getattr(builtins, '_iecs_runtime', None)
+    if old and not old.closed:
+        if (old.stage == stage and isinstance(old, runtime_type)
+                and getattr(old, 'protocol_jobs', False) == jobs):
+            return old
+        if old.external or not restart or old.stage != stage:
+            raise ValueError('请先关闭当前 IECS 接入')
+        if any(order['status'] != 'completed' for order in old.engine.orders.values()):
+            raise ValueError('请先完成或复位当前模拟任务')
+        old.close()
+    runtime = runtime_type(stage, subscribe=options.get('subscribe', True), guard=options.get('external_guard'))
+    builtins._iecs_runtime = runtime
+    return runtime
+
+
 def launch(restart=False,stage=None,**runtime_options):
     if stage is None:
         import omni.usd
@@ -14,17 +78,29 @@ def launch(restart=False,stage=None,**runtime_options):
     if not stage:
         raise ValueError('Open smart_port.usda before launching IECS.')
     from waigaoqiao_iecs_runtime import survey_layout
+    fleet = runtime_options.pop('fleet', False)
+    edge_fleet = runtime_options.pop('edge_fleet', False)
+    edge_jobs = runtime_options.pop('edge_jobs', False)
+    if edge_fleet or edge_jobs:
+        if not (survey_layout(stage) and survey_fleet_available(stage)):
+            raise ValueError('76 台边缘联测需要打开本机 waisi.usda 场景')
+        if (fleet or (edge_fleet and edge_jobs) or runtime_options.get('edge')
+                or runtime_options.get('edge_config') or runtime_options.get('external_config')):
+            raise ValueError('76 台边缘联测使用独立的本机设备配置，请选择一种接入模式')
+        _add_services_path()
+        return _launch_survey_edge_fleet(stage, restart, runtime_options, jobs=edge_jobs)
+    if fleet and not (survey_layout(stage) and survey_fleet_available(stage)):
+        raise ValueError('五单接入需要打开已标定的本机 waisi.usda 场景')
     if survey_layout(stage):
         if any(runtime_options.get(key) for key in ('edge', 'edge_config')):
             raise ValueError('外高桥 Kit 支持 IECS 下发数字孪生任务，边缘设备控制需现场配置。')
         if stage.GetPrimAtPath('/World/PortMapData'):
             from waigaoqiao_iecs_runtime import launch_simulation
-            service_dir = str(PROJECT / 'services')
-            if service_dir not in sys.path:
-                sys.path.insert(0, service_dir)
-            return launch_simulation(stage, restart=restart, subscribe=runtime_options.get('subscribe',True),
-                                     db_path=runtime_options.get('db_path'), config=runtime_options.get('external_config'),
-                                     guard=runtime_options.get('external_guard'), shadow_store=runtime_options.get('shadow_store'))
+            _add_services_path()
+            start = _launch_survey_fleet if fleet else launch_simulation
+            return start(stage, restart=restart, subscribe=runtime_options.get('subscribe',True),
+                         db_path=runtime_options.get('db_path'), config=runtime_options.get('external_config'),
+                         guard=runtime_options.get('external_guard'), shadow_store=runtime_options.get('shadow_store'))
         raise ValueError('请打开 Waigaoqiao_Kit.usda 以运行 1C46 交接仿真。')
     world = stage.GetPrimAtPath('/World')
     layout = world.GetAttribute('smartPort:operatingLayout') if world else None

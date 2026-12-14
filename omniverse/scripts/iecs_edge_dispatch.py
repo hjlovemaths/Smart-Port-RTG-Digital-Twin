@@ -6,30 +6,18 @@ import os
 import queue
 import time
 from urllib.request import Request
-from uuid import uuid4
 
 from iecs_device_service import direct_opener
 from iecs_edge_device import device_kind
 from iecs_external_http import ExternalConfig, ExternalHTTP, TELEMETRY
+from iecs_unload_exchange import HEARTBEATS, PING, UnloadExchange, origin
 
 
 PILOT = {'QC': 'STS01', 'RTG': 'RTG05', 'AIV': 'AIV01'}
-HEARTBEATS = {'QC': 129, 'RTG': 215, 'AIV': 411}
-CALLBACKS = {'QC': {115, 117, 116, 173}, 'RTG': {212, 214, 213, 225, 234},
-             'AIV': {413, 417, 425, 428}}
 STOPS = {1: 'QC', 3: 'RTG'}
-CALLBACK_COMMAND = {
-    115: 114, 212: 211, 117: ('align', 'QC', 1), 214: ('align', 'RTG', 1),
-    173: ('align', 'QC', 2), 116: ('align', 'QC', 2), 234: ('align', 'RTG', 2),
-    213: 235, 225: 235,
-}
 
 
-def origin(port):
-    return f'http://127.0.0.1:{port}'
-
-
-class EdgeDispatch:
+class EdgeDispatch(UnloadExchange):
     def __init__(self, runtime, settings, guard=None):
         self.runtime = runtime
         self.guard = guard
@@ -47,23 +35,17 @@ class EdgeDispatch:
         height = bounds(runtime.stage, self.sources[self.source]).GetSize()[2]
         self.sample = {'ship_slot': self.source,
                        'yard_slot': next((slot['id'] for slot in runtime.free_yard_slots(height)), '')}
-        self.session = uuid4().hex
-        self.tasks = {kind: f'{kind}-{self.session[:8]}' for kind in PILOT}
-        self.tos = f'TOS-{self.session[:8]}'
         self.order_id = ''
-        self.box = 'TWIN' + self.session[:8].upper()
         self.fault = ''
-        self.inbound = {}
-        self.sent = set()
         self.seen_at = {}
         self.last_callback = None
         self.last_ping = dict.fromkeys(self.devices, float('-inf'))
         self.wait_started = None
-        self.completion_ack = False
-        self.transport = ExternalHTTP(
+        transport = ExternalHTTP(
             ExternalConfig(port=port, token=self.token), self.health,
             destination=lambda body: origin(self.devices[body['machNo']]), receive_landing=True,
         )
+        super().__init__(PILOT, self.source, None, None, transport=transport, log_message=self.record_message)
 
     @property
     def order(self):
@@ -120,25 +102,9 @@ class EdgeDispatch:
                 raise ValueError(f'{name} 仍有活动任务或故障，请检查设备窗口')
             self.seen_at[name] = time.time()
 
-    def send(self, kind, pid, key, **fields):
-        if key in self.sent:
-            return
-        body = {'pid': pid, 'machNo': PILOT[kind], 'machType': kind,
-                'curTime': str(time.time_ns() // 1_000_000), 'pilotSession': self.session,
-                'taskId': self.tasks[kind], 'tosTaskId': self.tos,
-                'resultHost': '127.0.0.1', 'resultPort': str(self.transport.port), **fields}
-        self.transport.send('/process', body)
-        self.sent.add(key)
-        self.runtime.engine.event('iecs_message', order=self.order_id, direction='发出', pid=pid,
-                                  message=f'IECS → {PILOT[kind]}')
-
-    def send_aiv_leg(self, target):
-        self.send('AIV', 412, ('leg', target), taskList=[{
-            'taskId': self.tasks['AIV'], 'tosTaskId': self.tos, 'taskType': '0',
-            'soaTaskType': 0 if target == PILOT['QC'] else 2, 'operationCode': 'DSCH',
-            'containerNo': self.box, 'containerSize': '20', 'targetDeviceNo': target,
-            'oisVlocation': self.source, 'oisYlocation': self.order['target']['id'],
-        }])
+    def record_message(self, direction, pid, message):
+        self.runtime.engine.event('iecs_message', order=self.order_id, direction=direction,
+                                  pid=pid, message=message)
 
     def dispatch(self):
         if self.order_id or self.fault:
@@ -161,65 +127,21 @@ class EdgeDispatch:
             raise
         self.runtime.engine.event('target_confirmed', order=self.order_id, target=self.order['target']['id'])
         self.runtime.engine.checkpoint()
-        task = {'tosTaskId': self.tos, 'soaCntrnoHb': self.box, 'soaWorkType': 'DSCH'}
-        self.send('QC', 114, 114, taskList=[dict(task, taskId=self.tasks['QC'], taskType=1,
-                  soaTaskType=1, soaWorkflow=1, vehicleType='AIV', oisVlocation=self.source)])
-        self.send('RTG', 211, 211, taskList=[dict(task, taskId=self.tasks['RTG'], taskType=0,
-                  soaTaskType=0, soaTruckType='AIV', soaCntrSize='20', soaTcntrPos=self.order['target']['id'])])
-        self.send_aiv_leg(PILOT['QC'])
+        self.target = self.order['target']['id']
+        self.begin()
 
     def accept(self, packet):
         kind, name, pid = packet.get('machType'), packet.get('machNo'), packet.get('pid')
         if not isinstance(name, str) or self.device_types.get(name) != kind or type(pid) is not int:
             raise ValueError('设备编号、类型或 PID 不匹配')
-        if kind not in CALLBACKS:
+        if kind not in HEARTBEATS:
             raise ValueError('未登记的设备类型')
         self.seen_at[name] = time.time()
         if pid == HEARTBEATS[kind]:
             return {'success': True}
-        if (not self.order or self.fault or name != PILOT[kind] or pid not in CALLBACKS[kind]
-                or packet.get('pilotSession') != self.session or packet.get('taskId') != self.tasks[kind]
-                or packet.get('tosTaskId') != self.tos):
+        if not self.order or self.fault:
             raise ValueError('设备回执不属于本轮任务')
-        response = {'success': True}
-        key = pid
-        if pid in CALLBACK_COMMAND and CALLBACK_COMMAND[pid] not in self.sent:
-            raise ValueError('没有匹配的设备指令')
-        if pid == 413:
-            target = packet.get('targetDeviceNo')
-            if ('leg', target) not in self.sent or str(packet.get('receiptStage')) != '1':
-                raise ValueError('AIV 派单回执不匹配')
-            key = (413, target)
-            self.send('AIV', 414, ('receipt', target), receiptType=0, updateStatus=1, reportTime=packet['curTime'])
-        elif pid == 425:
-            target, index = packet.get('targetDeviceNo'), packet.get('cmdIdx')
-            if (target not in (PILOT['QC'], PILOT['RTG']) or ('receipt', target) not in self.sent
-                    or (index, packet.get('cmdStatus')) not in ((1, 1), (2, 3))
-                    or (index == 2 and ('guide', target) not in self.sent)):
-                raise ValueError('AIV 到位回报与交接阶段不符')
-            key = (425, target, index)
-            self.send('AIV', 427, key, vehicleNo=name, cmdIdx=index, reportTime=packet['curTime'])
-        elif pid == 428:
-            target = packet.get('targetDeviceNo')
-            if target not in (PILOT['QC'], PILOT['RTG']) or ('guide', target) not in self.sent:
-                raise ValueError('尚未发送 AIV 精停引导')
-            key = (428, target)
-        elif pid in (173, 116, 213, 225):
-            box = packet.get('cntrNo', packet.get('soiCntrno'))
-            if box != self.box or (pid == 213 and packet.get('realOisYlocation') != self.order['target']['id']):
-                raise ValueError('设备回报箱号或场位不符')
-            if pid == 173:
-                response['cntrReleaseFlag'] = '1'
-        elif pid == 417:
-            if ('leg', 'PARK') not in self.sent or str(packet.get('taskStatus')) != '8':
-                raise ValueError('AIV 完工阶段不匹配')
-            self.send('AIV', 414, 'finish_ack', receiptType=1, updateStatus=1,
-                      taskStatus='8', reportTime=packet['curTime'])
-        if key not in self.inbound:
-            self.inbound[key] = packet
-            self.runtime.engine.event('iecs_message', order=self.order_id, direction='收到', pid=pid,
-                                      message=f'{name} → IECS')
-        return response
+        return super().accept(packet)
 
     def poll(self):
         for _ in range(16):
@@ -229,8 +151,7 @@ class EdgeDispatch:
                 break
             if not error:
                 self.last_callback = time.time()
-                if packet['pid'] == 414 and packet.get('receiptType') == 1:
-                    self.completion_ack = True
+                self.on_result(packet)
             elif packet['pid'] not in TELEMETRY:
                 self.fail(f'{packet["machNo"]} PID {packet["pid"]}：{error}')
         for _ in range(16):
@@ -257,20 +178,6 @@ class EdgeDispatch:
                     4: '等待 AIV 卸车结果'}[step]
         return ''
 
-    def align(self, kind):
-        target = PILOT[kind]
-        rough = self.inbound.get((425, target, 1))
-        if not rough:
-            return
-        vehicle = {'vehicleNo': PILOT['AIV']}
-        self.send(kind, 120 if kind == 'QC' else 219, ('arrival', kind), reportStatus=0, **vehicle)
-        self.send(kind, 123 if kind == 'QC' else 220, ('align', kind, 1), cmdIdx=1, cmdStatus=1, **vehicle)
-        if (117 if kind == 'QC' else 214) in self.inbound:
-            self.send('AIV', 419, ('guide', target), targetDeviceNo=target, sotTruckCmdIdx=2, sotTruckCmd=1,
-                      sotTruckDist=0, bootType=1, sotReqTm=rough['sotReqTm'])
-        if (425, target, 2) in self.inbound and (428, target) in self.inbound:
-            self.send(kind, 123 if kind == 'QC' else 220, ('align', kind, 2), cmdIdx=2, cmdStatus=3, **vehicle)
-
     def heartbeat(self):
         if not self.transport.outgoing.empty():
             return
@@ -280,7 +187,7 @@ class EdgeDispatch:
             return
         self.last_ping[name] = now
         kind = self.device_types[name]
-        self.transport.send('/process', {'pid': {'QC': 156, 'RTG': 243, 'AIV': 410}[kind],
+        self.transport.send('/process', {'pid': PING[kind],
                                          'machNo': name, 'machType': kind,
                                          'curTime': str(time.time_ns() // 1_000_000), 'msgType': '1'})
 
@@ -295,15 +202,13 @@ class EdgeDispatch:
         if step == 2 and 116 in self.inbound:
             self.send_aiv_leg(PILOT['RTG'])
         if step == 3 and 234 in self.inbound:
-            self.send('RTG', 235, 235, rtgState=2, usableRtgTargetBay=order['target']['id'],
-                      vehicleNo=PILOT['AIV'])
+            self.confirm_yard_bay()
         if step >= 4 and 225 in self.inbound:
             cargo = self.runtime.engine.containers[self.box]
             if cargo['location'] != order['target']['id'] or math.dist(cargo['position'], order['target']['point']) > .02:
                 self.fail('数字场景落箱与 RTG 回报不符')
                 return
-            self.send('RTG', 226, 226, vehicleNo=PILOT['AIV'], cntrNo=self.box)
-            self.send_aiv_leg('PARK')
+            self.release_vehicle()
         waiting = self.step_gate(order)
         if step == 5 and not self.completion_ack:
             waiting = '等待 AIV 完工回执'

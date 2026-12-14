@@ -27,7 +27,7 @@ CRANE = {"type": "string", "description": "STS_01 through STS_07; specify the re
 MANUAL_CRANE = {"type": "string", "description": "STS_01 through STS_16. CAD cranes have gantry, trolley and hoist axes."}
 REPORT_CRANE = {"type": "string", "pattern": "^(?:ALL|H[0-9]{3})$"}
 IECS_ORDER_SELECTORS = {
-    "order_id": {"type": "string", "pattern": "^[Ii][Ee][Cc][Ss]-[0-9]{5,}$", "description": "IECS order ID, for example IECS-00004"},
+    "order_id": {"type": "string", "maxLength": 96, "description": "Exact ID from the IECS workbench, for example IECS-00004 or IECS76-031"},
     "order_index": {**number(1, integer=True), "description": "One-based row in the IECS workbench order list"},
 }
 

@@ -3,6 +3,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
@@ -15,6 +16,13 @@ import iecs_test_peer
 TWIN = 'http://127.0.0.1:48731'
 BUSY = {'success': False, 'message': 'Twin is busy. Retry the same message.'}
 TASK = {'pid': 114, 'machType': 'QC', 'machNo': 'STS01', 'curTime': '1234'}
+VISUAL_TWIN = {
+    'ready': True, 'role': 'device', 'environment': 'digital_twin', 'vehicle_type': 'ITK',
+    'status': 'waiting', 'listen': TWIN, 'peer': 'http://127.0.0.1:48732',
+    'qc': 'STS01', 'rtg': 'RTG_1D', 'vehicle': 'ITK01',
+    'scene_qc': 'STS_01', 'scene_rtg': 'RTG_1D', 'scene_vehicle': 'WQ-ITT-01',
+    'sample': {'ship_slot': '180886', 'yard_slot': '1D048/R1/T1'},
+}
 
 
 def http_error(status, body):
@@ -164,3 +172,151 @@ def test_resume_rejects_any_other_task_before_sending_packets(monkeypatch, unexp
     monkeypatch.setattr(iecs_test_peer, 'request_twin', request)
     with pytest.raises(RuntimeError):
         iecs_test_peer.unload(ResumePeer(), TWIN, pilot=True, log=lambda _: None)
+
+
+@pytest.mark.parametrize(('override', 'message'), [
+    ({'ready': False}, '开启接入'),
+    ({'role': 'iecs'}, '三维卸船接入'),
+    ({'status': 'completed'}, '上一票已完成'),
+    ({'status': 'running'}, '已有工单'),
+    ({'peer': 'http://127.0.0.1:48736'}, '回调地址'),
+    ({'listen': 'http://127.0.0.1:48736'}, '设备入口'),
+    ({'sample': {'ship_slot': '180886', 'yard_slot': ''}}, '空闲场箱位'),
+])
+def test_local_visual_checks_empty_twin_without_dispatching(monkeypatch, override, message):
+    def request(opener, address, path, headers, payload, *, timeout):
+        assert (address, path, payload) == (TWIN, '/health', None)
+        return VISUAL_TWIN | override
+
+    monkeypatch.setattr(iecs_test_peer, 'request_twin', request)
+    with pytest.raises(RuntimeError, match=message):
+        iecs_test_peer.unload(ResumePeer(), 'http://localhost:48731/', local_visual=True)
+
+
+def test_local_visual_does_not_contact_remote_endpoint(monkeypatch):
+    def request(*args, **kwargs):
+        pytest.fail('Visual mode attempted a network request')
+
+    monkeypatch.setattr(iecs_test_peer, 'request_twin', request)
+    with pytest.raises(RuntimeError, match='本机 HTTP'):
+        iecs_test_peer.unload(ResumePeer(), 'http://example.invalid:48731', local_visual=True)
+
+
+def visual_fleet():
+    return [
+        dict(VISUAL_TWIN, listen=f'http://127.0.0.1:{port}', qc=f'STS{index:02d}',
+             rtg=f'RTG_{index}A', vehicle=f'ITK{index:02d}', scene_qc=f'STS_{index:02d}',
+             scene_rtg=f'RTG_{index}A', scene_vehicle=f'WQ-ITT-{index:02d}',
+             sample={'ship_slot': f'{index:02d}0886', 'yard_slot': f'{index}A048/R1/T1'})
+        for index, port in enumerate((48731, 54001, 54002, 54003, 54004), 1)
+    ]
+
+
+def test_visual_fleet_checks_every_endpoint_and_uses_distinct_task_ids(monkeypatch):
+    fleet = visual_fleet()
+    endpoints = {state['listen']: state for state in fleet}
+    checked = []
+    dispatched = []
+    readers = {}
+    now = [1.]
+    monkeypatch.setattr(iecs_test_peer, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+
+    def request(opener, address, path, headers, payload, *, timeout):
+        assert (path, payload) == ('/health', None)
+        checked.append(address)
+        return dict(endpoints[address], fleet=fleet) if address == TWIN else endpoints[address]
+
+    def dispatch(peer, address, token, timeout, *, local_visual, task_suffix, box, read_state, **kwargs):
+        assert set(checked) == set(endpoints)
+        assert local_visual
+        dispatched.append((address, task_suffix, box))
+        readers[address] = read_state
+        return {'address': address}
+
+    monkeypatch.setattr(iecs_test_peer, 'request_twin', request)
+    monkeypatch.setattr(iecs_test_peer, 'unload', dispatch)
+    results = iecs_test_peer.unload_visual_fleet(ResumePeer(), TWIN, log=lambda _: None)
+    assert results == [{'address': state['listen']} for state in fleet]
+    assert all(len({record[column] for record in dispatched}) == 5 for column in range(3))
+    preflight_count = len(checked)
+    for _ in range(2):
+        assert [readers[row['listen']]() for row in fleet] == fleet
+        now[0] += iecs_test_peer.STATE_POLL_INTERVAL + .01
+    assert checked[preflight_count:] == [TWIN, TWIN]
+
+
+def test_visual_fleet_rejects_any_bad_endpoint_before_dispatching(monkeypatch):
+    fleet = visual_fleet()
+    endpoints = {state['listen']: state for state in fleet}
+    late = fleet[-1]['listen']
+    checked = []
+
+    def request(opener, address, path, headers, payload, *, timeout):
+        assert (path, payload) == ('/health', None)
+        checked.append(address)
+        if address == TWIN:
+            return dict(endpoints[address], fleet=fleet)
+        return dict(endpoints[address], status='running') if address == late else endpoints[address]
+
+    def dispatch(*args, **kwargs):
+        pytest.fail('Fleet dispatch began before all endpoint preflights passed')
+
+    monkeypatch.setattr(iecs_test_peer, 'request_twin', request)
+    monkeypatch.setattr(iecs_test_peer, 'unload', dispatch)
+    with pytest.raises(RuntimeError, match='已有工单'):
+        iecs_test_peer.unload_visual_fleet(ResumePeer(), TWIN)
+    assert checked[-1] == late
+
+
+def test_visual_callbacks_use_wire_machine_and_message_cursor(monkeypatch):
+    class SharedPeer(ResumePeer):
+        def message_count(self):
+            return 24
+
+        def wait_callback(self, pid, timeout, **fields):
+            assert pid == 115
+            assert fields == {'after': 24, 'abort': None, 'machType': 'QC',
+                              'machNo': 'STS01', 'taskId': 'QC-GROUP2'}
+            raise VehicleReported
+
+    def request(opener, address, path, headers, payload, **kwargs):
+        if path == '/health':
+            return VISUAL_TWIN
+        assert payload['taskList'][0]['taskId'] == 'QC-GROUP2'
+        return {'success': True}
+
+    monkeypatch.setattr(iecs_test_peer, 'request_twin', request)
+    with pytest.raises(VehicleReported):
+        iecs_test_peer.unload(SharedPeer(), TWIN, local_visual=True, task_suffix='GROUP2',
+                              log=lambda _: None)
+
+
+def test_callback_wait_checks_new_arrivals_once():
+    class CountedMessage(dict):
+        def get(self, key, default=None):
+            if key == 'pid':
+                self['checks'] = self.get('checks', 0) + 1
+            return super().get(key, default)
+
+    previous = CountedMessage(pid=115)
+    telemetry = CountedMessage(pid=215)
+    other = CountedMessage(pid=115, machNo='STS01')
+    match = CountedMessage(pid=115, machNo='STS02')
+    packets = [previous, telemetry]
+
+    class DeliverCallbacks:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def wait_for(self, predicate, timeout):
+            for incoming in (other, match):
+                assert predicate() is None
+                packets.append(incoming)
+            return predicate()
+
+    peer = SimpleNamespace(messages=packets, updated=DeliverCallbacks())
+    assert iecs_test_peer.TestPeer.wait_callback(peer, 115, 1, after=1, machNo='STS02') is match
+    assert [packet.get('checks', 0) for packet in packets] == [0, 1, 1, 1]

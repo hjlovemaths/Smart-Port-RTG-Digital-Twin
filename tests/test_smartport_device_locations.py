@@ -11,6 +11,40 @@ sys.path.insert(0, str(ROOT / "omniverse/extensions/smartport.agent_panel"))
 from smartport.agent_panel.device_locations import device_for_hit, device_map_state, map_coordinates
 
 
+def test_map_scan_can_outlive_a_temporary_fleet_record():
+    Usd = pytest.importorskip('pxr.Usd')
+    from waigaoqiao_runtime import EQUIPMENT_ROOT, device_records
+
+    stage = Usd.Stage.CreateInMemory()
+    for name in ('STS01', 'AIV01', 'RTG01'):
+        prim = stage.DefinePrim('/World/Models/' + name, 'Xform')
+        record = stage.DefinePrim(f'{EQUIPMENT_ROOT}/{name}', 'Xform')
+        record.CreateRelationship('smartPort:geometry').SetTargets([prim.GetPath()])
+    scan = device_records(stage)
+    assert next(scan)[0].GetName() == 'STS01'
+    stage.RemovePrim(f'{EQUIPMENT_ROOT}/AIV01')
+    assert [record.GetName() for record, _ in scan] == ['RTG01']
+
+
+def test_point_instance_click_selects_the_rtg_at_the_hit():
+    Usd = pytest.importorskip('pxr.Usd')
+    from pxr import UsdGeom
+    from smartport.agent_panel.device_locations import _fleet_hit_path
+
+    stage = Usd.Stage.CreateInMemory()
+    rigs = [UsdGeom.Xform.Define(stage, '/World/Rigs/' + name) for name in ('East', 'West')]
+    for rig, x in zip(rigs, (34., -34.)):
+        rig.AddTranslateOp().Set((x, 4., 0.))
+        UsdGeom.Xform.Define(stage, rig.GetPath().AppendChild('Operating')).AddTranslateOp().Set((0., 2., 0.))
+    batch = UsdGeom.PointInstancer.Define(stage, '/World/WaigaoqiaoEdgeFleet/YardRTGs')
+    batch.GetPrim().CreateRelationship('iecs:pickTargets').SetTargets([r.GetPath() for r in rigs])
+    hit = str(batch.GetPath().AppendPath('Prototypes/Trolley'))
+    now = Usd.TimeCode.Default()
+    for rig, x in zip(rigs, (23., -30.)):
+        assert _fleet_hit_path(stage, hit, now, (x, 5., 18.)) == str(rig.GetPath())
+    assert _fleet_hit_path(stage, hit, now, None) == hit
+
+
 def test_demo_map_coordinates_align_the_quay_north_and_control_center_southeast():
     assert map_coordinates(0, 0) == {"longitude": 0, "latitude": 0}
     assert map_coordinates(0, 100)["longitude"] == pytest.approx(0.0008983153)

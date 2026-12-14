@@ -14,6 +14,7 @@
     metersPerUnit = 1
     upAxis = "Z"
     subLayers = [
+        @waisi_quay_berths.usda@,
         @waisi_rtg220_row_spacing.usdc@,
         @../../outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda@
     ]
@@ -29,9 +30,27 @@ over "World"
     {
         over "RTG_2C" (active = false) {}
         over "RTG_3C" (active = false) {}
-        over "RTG_4C" (displayName = "RTG_220")
+        over "RTG_4C" (
+            displayName = "RTG_220"
+            instanceable = false
+        )
         {
             custom string smartPort:deviceId = "RTG_220"
+            over "Structure"
+            {
+                token visibility = "invisible"
+            }
+            over "Tires"
+            {
+                token visibility = "invisible"
+            }
+
+            def Xform "Operating" (
+                prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_YardRTG_Operating.usdc@</SurveyYardOperatingRTGModel>
+            )
+            {
+                custom bool smartPort:preparedOperatingModel = true
+            }
         }
     }
     over "PortMapData"

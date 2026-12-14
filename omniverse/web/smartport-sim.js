@@ -21,7 +21,8 @@ if (location.pathname === '/sim') {
       <button type="button" data-action="resume_sts" hidden>恢复驾驶</button>
     </p>
     <p class="sim-notice" role="status"></p>
-    <section data-rtg-links hidden aria-labelledby="sim-plc-title">
+    <section data-rtg-links hidden aria-labelledby="sim-twin-title">
+      <div data-plc-controls>
       <h2 id="sim-plc-title">ZMQ PLC 调试</h2>
       <p class="sim-detail">在此连接 Kit 和 ZMQ 服务。显示场景就绪后，从第三方软件发送控制合和运动指令。</p>
       <div class="sim-toolbar">
@@ -34,14 +35,15 @@ if (location.pathname === '/sim') {
         <button type="button" data-action="plc_physics_off">关闭抓放箱联锁</button>
       </div>
       <p class="sim-detail" data-plc-status></p>
-      <h2>TwinState 演示与监看</h2>
+      </div>
+      <h2 id="sim-twin-title">TwinState 演示与监看</h2>
       <div class="sim-toolbar">
         <button type="button" data-action="twin_simulate">运行本地自动演示</button>
         <button type="button" data-action="twin_monitor">只监看转发</button>
         <button type="button" data-action="twin_start">跟随报文</button>
         <button type="button" data-action="twin_stop">停止 Twin</button>
       </div>
-      <p class="sim-detail">自动演示由 Kit 生成姿态并驱动 RTG06。跟随报文使用接收到的 TwinState 姿态驱动。</p>
+      <p class="sim-detail" data-twin-description>跟随报文使用接收到的 TwinState 姿态驱动设备。</p>
       <p class="sim-detail" data-twin-status></p>
     </section>
     <section aria-labelledby="sim-guide-title" hidden>
@@ -140,7 +142,7 @@ if (location.pathname === '/sim') {
     sts_rear_port: '后端左角俯扫', sts_rear_starboard: '后端右角俯扫',
     sts_rear_center: '后端近垂直扫', sts_rear_edge: '后端外缘斜扫',
   };
-  const mountGroups = {trolley: '小车', column: '立柱', beam: '横梁', spreader: '吊具'};
+  const mountGroups = {gantry: '大车', trolley: '小车', column: '立柱', beam: '横梁', spreader: '吊具'};
   const mountFrames = {trolley: '小车', column: '大车', beam: '大车', spreader: '伸缩端'};
   const mountReturns = new Map();
   const rows = [...panel.querySelectorAll('[data-axis]')];
@@ -163,9 +165,14 @@ if (location.pathname === '/sim') {
     focus.textContent = `聚焦 ${title}`;
     deviceButtons[0].textContent = equipment === 'rtg' ? title : deviceButtons[0].textContent;
     focus.disabled = !state || sending;
-    links.hidden = equipment !== 'rtg' || !state?.plc;
+    links.hidden = equipment !== 'rtg' || !state?.twin;
     if (!links.hidden) {
-      const {plc, twin, link_job: job} = state;
+      const {plc: plcStateData, twin, link_job: job} = state;
+      const plc = plcStateData || {};
+      links.querySelector('[data-plc-controls]').hidden = !plcStateData;
+      links.querySelector('[data-twin-description]').textContent = plcStateData
+        ? '自动演示由 Kit 生成姿态。跟随报文使用收到的 TwinState 姿态驱动设备。'
+        : 'RTG_220 可用三轴按钮本地调试，或跟随实时 TwinState 报文。';
       const pending = sending || job?.status === 'running';
       const plcOwnsMotion = plc.armed || plc.contact_enabled;
       const plcRetainsRig = plcOwnsMotion || plc.lease_active;
@@ -190,7 +197,7 @@ if (location.pathname === '/sim') {
       if (twin.running) {
         twinDetails.push(twin.mode === 'simulate' ? `Kit 已生成 ${twin.received} 帧姿态` : `已收 ${twin.received} 帧`);
         if (twin.stale) twinDetails.push('等待新姿态');
-        else if (twin.applied) twinDetails.push('正在驱动 RTG06');
+        else if (twin.applied) twinDetails.push(`正在驱动 ${title}`);
         if (twin.error) twinDetails.push(twin.error);
       } else if (plcRetainsRig) {
         twinDetails.push('ZMQ 占用 RTG06，断开 ZMQ 后可切换 Twin 驱动');
@@ -198,9 +205,10 @@ if (location.pathname === '/sim') {
       links.querySelector('[data-twin-status]').textContent = twinDetails.join(' · ');
       for (const button of links.querySelectorAll('button')) {
         const action = button.dataset.action;
+        if (action === 'twin_simulate') button.hidden = !plcStateData;
         if (action === 'twin_stop') button.disabled = pending || !twin.running;
         else if (action === 'twin_monitor') button.disabled = pending || twin.running;
-        else if (action.startsWith('twin_')) button.disabled = pending || twin.running || plcRetainsRig;
+        else if (action.startsWith('twin_')) button.disabled = pending || twin.running || plcRetainsRig || state.manual_lease;
         else if (action === 'plc_reconnect') button.disabled = pending || !plc.running || plcOwnsMotion;
         else if (action === 'plc_disconnect') button.disabled = pending || !plc.running;
         else if (action === 'plc_physics_on') button.disabled = pending || !plc.scene_ready || plc.contact_enabled || twinOwnsMotion;
@@ -225,7 +233,7 @@ if (location.pathname === '/sim') {
       button.disabled = blocked || !guides || guides.iecs_owned || guides.target_deg !== 0 || (selected && guides.size_ready);
     }
     pointcloudSection.hidden = false;
-    scan.disabled = blocked || !capture || capture.busy;
+    scan.disabled = blocked || !capture || capture.busy || Boolean(capture.unavailable);
     scanRange.disabled = scan.disabled;
     scanView.textContent = equipment === 'rtg' ? '查看箱区' : '查看船箱区';
     scanView.disabled = !state || sending;
@@ -234,14 +242,14 @@ if (location.pathname === '/sim') {
     resumeSts.disabled = blocked || Boolean(guides?.iecs_owned);
     if (capture) {
       const statuses = {idle: '等待采集', running: '正在采集并导出点云…', completed: '采集完成', failed: '采集失败', cancelled: '采集已取消'};
-      const text = statuses[capture.status] + (capture.error ? ' · ' + capture.error : '');
+      const text = capture.unavailable || (statuses[capture.status] + (capture.error ? ' · ' + capture.error : ''));
       if (scanStatus.textContent !== text) scanStatus.textContent = text;
       if (!mounts.children.length) {
         const groups = Object.entries(mountGroups).flatMap(([group, label]) => {
           const count = capture.mounts.filter(mount => mount.group === group).length;
           return count ? [`${label} ${count} 路`] : [];
         });
-        mountSummary.textContent = `共 ${capture.mounts.length} 路 · ${groups.join(' · ')}`;
+        mountSummary.textContent = [`共 ${capture.mounts.length} 路`, ...groups].join(' · ');
         for (const mount of capture.mounts) {
           const item = document.createElement('li');
           item.textContent = mount.offset_m

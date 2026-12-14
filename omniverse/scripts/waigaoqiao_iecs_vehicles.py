@@ -7,11 +7,12 @@ import re
 from pxr import Gf, Sdf, Tf, Usd, UsdGeom
 from smartport.agent_panel import imported_sts
 
-from build_parked_yard_trucks import add_roof_digits
+from build_parked_yard_trucks import MODEL as TRUCK_MODEL, add_roof_digits
 from build_waigaoqiao_ground import east_north, quay_coordinates
 from rtg_driver_cargo import world
 from ship_transfer_plan import solve
 from sts_control import STSController
+from usd_motion_properties import attribute_spec
 from waigaoqiao_iecs_routes import QUAY_MARKINGS
 from waigaoqiao_kit_population import HEIGHT
 from waigaoqiao_rtg06_motion import BOX, survey_axes
@@ -39,7 +40,11 @@ def _prim(stage, value):
     return stage.GetPrimAtPath(value) if isinstance(value, (str, Sdf.Path)) else value
 
 
-def _set_world(stage, layer, prim, pose):
+def _world_pose_spec(stage, layer, prim):
+    path = prim.GetPath().AppendProperty("xformOp:transform:iecsBatch")
+    spec = layer.GetAttributeAtPath(path)
+    if spec is not None:
+        return spec
     with Usd.EditContext(stage, layer):
         attr = prim.GetAttribute("xformOp:transform:iecsBatch")
         if not attr:
@@ -47,7 +52,11 @@ def _set_world(stage, layer, prim, pose):
             op = xf.AddTransformOp(UsdGeom.XformOp.PrecisionDouble, "iecsBatch")
             xf.SetXformOpOrder([op], resetXformStack=True)
             attr = op.GetAttr()
-        attr.Set(pose)
+        return attribute_spec(layer, attr.GetPath(), attr.GetTypeName())
+
+
+def _set_world(stage, layer, prim, pose):
+    _world_pose_spec(stage, layer, prim).default = pose
 
 
 def _hide(stage, path):
@@ -122,31 +131,87 @@ class SurveyFleet:
         self.yard_heading = math.radians(truck.GetAttribute("vehicle:driverHeadingDeg").Get() + 180)
         self.deck_height = self.yard_deck[2] - record.GetAttribute("smartPort:siteAnchor").Get()[2]
         self.vehicles = {}
+        self.managed_body = None
+        self._batch_stage = None
         if hide_original:
             with Usd.EditContext(stage, layer):
                 _hide(stage, TRUCK)
                 _hide(stage, "/World/ParkedTruckNumbers/Truck01")
 
-    def spawn(self, vehicle_id, deck_floor_xyz, heading_rad):
+    def begin_batch(self):
+        """Build initial vehicles privately; publish them after the last mount."""
+        if self._batch_stage is not None or self.vehicles:
+            raise ValueError("集卡批量构建必须在首辆车创建前开始")
+        self._live_stage, self._live_layer = self.stage, self.layer
+        self._batch_stage = Usd.Stage.CreateInMemory('iecs_trucks_build.usda')
+        # The public layer contains only vehicle opinions. This private source
+        # placeholder keeps internal truck references valid until it is mounted
+        # over the real stage, without publishing an opinion on the parked car.
+        UsdGeom.Xform.Define(self._batch_stage, TRUCK)
+        self.layer = Sdf.Layer.CreateAnonymous('iecs_trucks.usda')
+        self._batch_stage.GetRootLayer().subLayerPaths.insert(0, self.layer.identifier)
+        self.stage = self._batch_stage
+        return self.stage, self.layer
+
+    def publish_batch(self):
+        """Attach the complete layer once and rebind public vehicle handles."""
+        if self._batch_stage is None:
+            raise ValueError("集卡批量构建尚未开始")
+        stage, parent, layer = self._live_stage, self._live_layer, self.layer
+        parent.subLayerPaths.insert(0, layer.identifier)
+        self.stage = stage
+        for truck in self.vehicles.values():
+            truck['prim'] = stage.GetPrimAtPath(truck['prim'].GetPath())
+        self._batch_stage = None
+        return stage, layer
+
+    def spawn(self, vehicle_id, deck_floor_xyz, heading_rad, *, instance_body=False, registry_profile=None):
         if vehicle_id in self.vehicles:
             raise ValueError(f"集卡编号重复：{vehicle_id}")
         name = Tf.MakeValidIdentifier(vehicle_id)
         path = self.root + "/Trucks/" + name
         if (existing := self.stage.GetPrimAtPath(path)) and existing.IsDefined():
             raise ValueError(f"集卡场景编号重复：{vehicle_id}")
+        if self._batch_stage is not None:
+            existing = self._live_stage.GetPrimAtPath(path)
+            if existing and existing.IsDefined():
+                raise ValueError(f"集卡场景编号重复：{vehicle_id}")
         with Usd.EditContext(self.stage, self.layer):
             prim = UsdGeom.Xform.Define(self.stage, path).GetPrim()
-            prim.GetReferences().AddInternalReference(TRUCK)
-            prim.SetInstanceable(False)
-            prim.SetDisplayName(vehicle_id)
+            scene_id = registry_profile["scene_id"] if registry_profile else vehicle_id
+            if instance_body:
+                body = UsdGeom.Xform.Define(self.stage, path + "/Body")
+                if registry_profile:
+                    # Reference the clean asset, not Truck_01 with its session
+                    # decals. The manager authors the only roof label.
+                    if self.managed_body is None:
+                        template = UsdGeom.Xform.Define(self.stage, self.root + "/ManagedTruckBody")
+                        template.GetPrim().GetReferences().AddReference(TRUCK_MODEL.as_posix(), "/root")
+                        template.CreateVisibilityAttr(UsdGeom.Tokens.invisible)
+                        self.managed_body = template.GetPath()
+                        self.stage.OverridePrim(self.managed_body.AppendChild("env_light")).SetActive(False)
+                    body.GetPrim().GetReferences().AddInternalReference(self.managed_body)
+                else:
+                    body.GetPrim().GetReferences().AddInternalReference(TRUCK)
+                body.SetXformOpOrder([])
+                body.CreateVisibilityAttr().Set(UsdGeom.Tokens.inherited)
+                body.GetPrim().SetInstanceable(True)
+                prim.CreateAttribute("smartPort:deviceId", Sdf.ValueTypeNames.String, custom=True).Set(scene_id)
+            else:
+                prim.GetReferences().AddInternalReference(TRUCK)
+                prim.SetInstanceable(False)
+            if registry_profile:
+                prim.CreateAttribute("vehicle:type", Sdf.ValueTypeNames.String, custom=True).Set(registry_profile["vehicle_type"])
+            else:
+                prim.SetDisplayName(vehicle_id)
             UsdGeom.Imageable(prim).CreateVisibilityAttr().Set(UsdGeom.Tokens.inherited)
             number = re.search(r"\d+$", vehicle_id)
-            if number:
+            if number and not registry_profile:
                 add_roof_digits(self.stage, path + "/IECSTruckNumber", number.group())
             map_record = UsdGeom.Xform.Define(self.stage, "/World/PortMapData/Equipment/" + name).GetPrim()
-            map_record.CreateAttribute("smartPort:deviceId", Sdf.ValueTypeNames.String, custom=True).Set(vehicle_id)
+            map_record.CreateAttribute("smartPort:deviceId", Sdf.ValueTypeNames.String, custom=True).Set(scene_id)
             map_record.CreateRelationship("smartPort:geometry", custom=True).SetTargets([prim.GetPath()])
-        self.vehicles[vehicle_id] = {"prim": prim, "cargo": None}
+        self.vehicles[vehicle_id] = {"prim": prim, "cargo": None, "pose_spec": _world_pose_spec(self.stage, self.layer, prim)}
         self.move(vehicle_id, deck_floor_xyz, heading_rad)
         return prim
 
@@ -157,10 +222,11 @@ class SurveyFleet:
             return
         pose = (self.original_pose * _translate(-self.yard_deck)
                 * _rotate(heading_rad - self.yard_heading) * _translate(floor))
-        _set_world(self.stage, self.layer, truck["prim"], pose)
-        if truck["cargo"]:
-            cargo, relative = truck["cargo"]
-            _set_world(self.stage, self.layer, cargo, relative * pose)
+        with Sdf.ChangeBlock():
+            truck["pose_spec"].default = pose
+            if truck["cargo"]:
+                _, relative, cargo_spec = truck["cargo"]
+                cargo_spec.default = relative * pose
         truck.update(floor=floor, heading=heading_rad, pose=pose)
 
     def path(self, vehicle_id):
@@ -203,7 +269,8 @@ class SurveyFleet:
             raise ValueError("该集装箱已由另一辆集卡承载")
         if (world_floor(cargo) - truck["floor"]).GetLength() > CONTACT_TOLERANCE:
             raise ValueError(f"箱底尚未落稳在 {vehicle_id} 承载面")
-        truck["cargo"] = (cargo, world(cargo) * truck["pose"].GetInverse())
+        relative = world(cargo) * truck["pose"].GetInverse()
+        truck["cargo"] = (cargo, relative, _world_pose_spec(self.stage, self.layer, cargo))
 
     def detach(self, vehicle_id):
         truck = self.vehicles[vehicle_id]
@@ -418,12 +485,25 @@ class SurveyQuay:
         controller = self.controller
         while dt > 1e-9 and self._steps:
             step = min(dt, .1)
+            axes_moving = controller.state != controller.targets
+            if dt > .1 and isinstance(controller, imported_sts.Controller) and not self._waiting_to_place:
+                # CAD axes travel linearly to clamped targets. Combine samples
+                # up to the next handoff, preserving its original 0.1 s boundary.
+                if self._waiting_for_lock:
+                    remaining = (abs(controller.guide_target - controller.guide_angle)
+                                 * imported_sts.GUIDE_TRAVEL_S / imported_sts.GUIDE_UP_DEG)
+                else:
+                    remaining = max(abs(controller.targets[k] - controller.state[k]) / speed
+                                    for k, speed in imported_sts.SPEEDS_M_PER_S.items())
+                step = min(dt, max(1, math.ceil(remaining * 10 - 1e-9)) * .1)
             dt -= step
             controller.tick(step)
-            if self.attached is not None:
+            if axes_moving and self.attached is not None:
                 _set_world(self.stage, self.layer, self.cargo, self.attached * world(self.stage.GetPrimAtPath(self.hoist_path)))
             if self._waiting_to_place:
                 self._command_step()
+                if self._waiting_to_place:
+                    return False
                 continue
             if self._waiting_for_lock:
                 if not controller.guides_moving:

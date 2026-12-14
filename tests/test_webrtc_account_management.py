@@ -62,6 +62,30 @@ def assert_saved(response, username):
     assert response.headers["location"] == f"/auth/accounts?saved=1&username={username}"
 
 
+def test_sim2real_pending_account_is_activated_on_install_and_reload(server, monkeypatch):
+    from starlette.applications import Starlette
+    import webrtc_auth
+
+    class LocalAccounts(Accounts):
+        def __init__(self, **options):
+            super().__init__(server.accounts.path, **options)
+
+    monkeypatch.setattr(webrtc_auth, "Accounts", LocalAccounts)
+    application = Starlette()
+    pending = server.accounts.path.with_name("pending-sim2real-account.json")
+    record = {
+        "role": "sim2real", "device_id": None, "enabled": True,
+        **webrtc_auth.new_credentials(DRIVER_PASSWORD),
+    }
+    for _ in range(2):
+        pending.write_text(json.dumps({"username": "sim2real", "record": record}), encoding="utf-8")
+        webrtc_auth.install_auth(application)
+        assert not pending.exists()
+        accounts = application.middleware_stack.accounts
+        assert accounts.store.get("sim2real") == record
+        assert accounts.session(accounts.login("sim2real", DRIVER_PASSWORD, "test"))["role"] == "sim2real"
+
+
 @pytest.mark.asyncio
 async def test_admin_creates_multiple_operators_without_broadening_device_access(server):
     async with client(server) as admin, client(server) as viewer, client(server) as operator:
@@ -94,6 +118,63 @@ async def test_admin_creates_multiple_operators_without_broadening_device_access
         await login(operator, "RTG01", DRIVER_PASSWORD, "/rtg-driver")
         assert (await operator.get("/api/rtg-driver/state")).status_code == 200
         assert (await operator.get("/api/rtg06-driver/state")).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_sim2real_account_uses_only_its_workbench_and_assets(server, monkeypatch):
+    import sim2real_physx_web
+
+    native_endpoint = "/api/sim2real/physx"
+    monkeypatch.setattr(sim2real_physx_web, "available", lambda _: True)
+    solved = {"engine": "PhysX", "frames": [{"time": 0}, {"time": 1, "complete": True}]}
+    monkeypatch.setattr(sim2real_physx_web, "solve", lambda _, settings: solved)
+    async with client(server) as admin, client(server) as viewer, client(server) as sim2real:
+        destination = "/sim2real"
+        assets = (
+            "/static/smartport-sim2real.css", "/static/smartport-sim2real.js",
+            "/static/smartport-sim2real-physics.js", "/static/smartport-sim2real-view.js",
+            "/static/smartport-sim2real-rtg220.bin",
+        )
+        assert (await sim2real.get(destination)).headers["location"] == "/login"
+        assert (await sim2real.get(native_endpoint)).status_code == 401
+        assert (await sim2real.get("/api/sim2real/stream")).status_code == 401
+        await login(viewer, "viewer", VIEWER_PASSWORD, "/?spectator=1")
+        assert (await viewer.get(destination)).headers["location"] == "/?spectator=1"
+        assert (await viewer.get(assets[0])).status_code == 403
+        assert (await viewer.post(native_endpoint, json={})).status_code == 403
+        assert (await viewer.get("/api/sim2real/frame")).status_code == 403
+        assert (await viewer.post("/api/sim2real/command", json={"action": "open"})).status_code == 403
+
+        await login(admin, "admin", ADMIN_PASSWORD, "/")
+        assert '<option value="sim2real">Sim2Real 仿真员</option>' in (await admin.get("/auth/accounts")).text
+        assert_saved(await save_account(admin, "create", "sim2real", "sim2real",
+                                        password=DRIVER_PASSWORD), "sim2real")
+        assert DRIVER_PASSWORD.encode() not in server.accounts.path.read_bytes()
+        assert (await admin.get(destination)).status_code == 200
+
+        await login(sim2real, "sim2real", DRIVER_PASSWORD, destination)
+        assert (await sim2real.get("/auth/me")).json()["role"] == "sim2real"
+        assert (await sim2real.get(destination)).status_code == 200
+        assert (await sim2real.get("/api/sim2real/state")).status_code == 200
+        assert (await sim2real.get("/api/sim2real/command")).status_code == 405
+        assert (await sim2real.get("/")).headers["location"] == destination
+        assert (await sim2real.get("/sim?spectator=1")).headers["location"] == destination
+        for asset in assets:
+            assert (await sim2real.get(asset)).status_code == 200
+        assert (await sim2real.post(destination)).status_code == 405
+        assert (await sim2real.get(native_endpoint)).json() == {"available": True}
+        assert (await sim2real.post(native_endpoint, json={})).status_code == 400
+        settings = {name: bounds[0] for name, bounds in sim2real_physx_web.DEFAULTS.items()}
+        assert (await sim2real.post(native_endpoint, json={**settings, "massKg": True})).status_code == 400
+        assert (await sim2real.post(native_endpoint, content=b" " * 4097)).status_code == 413
+        assert (await sim2real.post(native_endpoint, json=settings)).json() == solved
+        for unrelated in ("/api/stream-config", "/api/sim/state", "/api/iecs/state", "/api/rtg-driver/state",
+                          "/api/smartport-agent/state", "/auth/accounts", "/static/smartport-sim.js"):
+            assert (await sim2real.get(unrelated)).status_code == 403
+        assert (await sim2real.post("/api/smartport-agent/navigate", json={})).status_code == 403
+
+        assert_saved(await save_account(admin, "update", "sim2real", "sim2real", enabled=False), "sim2real")
+        assert (await sim2real.get(destination)).headers["location"] == "/login"
 
 
 @pytest.mark.asyncio

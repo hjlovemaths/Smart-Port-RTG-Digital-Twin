@@ -345,7 +345,7 @@ def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, An
             raise ValueError(f"{key} must be one of: {', '.join(map(str, prop['enum']))}")
         if key == "bay_id":
             value = normalize_survey_bay_id(value) if name == "set_viewport_view" else normalize_bay_id(value)
-        if key == "order_id":
+        if key == "order_id" and re.fullmatch(r"IECS-[0-9]{5,}", value, re.IGNORECASE):
             value = value.upper()
         if key == "rtg_id":
             number = int(value[3:].lstrip("_"))

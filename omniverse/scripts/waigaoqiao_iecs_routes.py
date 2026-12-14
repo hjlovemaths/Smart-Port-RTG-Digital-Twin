@@ -1,15 +1,23 @@
 """Directed survey lanes and calibrated Waigaoqiao truck approaches."""
 from collections import defaultdict
+from copy import copy
 from dataclasses import dataclass
 from heapq import heappop, heappush
 import math
+import sys
 
 from pxr import Gf, UsdGeom
 from build_waigaoqiao_ground import MAP_ROOT, ORIGIN, QUAY_ANGLE, ROAD_Z, east_north, quay_coordinates
-from build_waigaoqiao_parking import HEADING as PARKING_HEADING, PARKING_PATH, world_point as parking_world
+from build_waigaoqiao_parking import (
+    HEADING as PARKING_HEADING, PARKING_PATH, ROWS, STALL_ANGLE, STALL_COUNT, STALL_PITCH, STALL_START,
+    world_point as parking_world,
+)
 from waigaoqiao_arrows import line_distances, line_point
 from waigaoqiao_driving import CELL, SurveyPavement
 from waigaoqiao_iecs import LocalENU, shapefile_features
+from waigaoqiao_iecs_traffic import BODY_HALF_LENGTH, BODY_HALF_WIDTH, can_place, truck_envelope
+from waigaoqiao_road_clearance import RouteObstruction, SurveyRoadClearance
+from waigaoqiao_iecs_route_cache import RouteCache, fingerprint
 
 
 STATIONS = ('quay', 'yard_wait', 'yard', 'quay_wait')
@@ -30,13 +38,28 @@ QUAY_JOIN_M = 22.
 BERTH_APPROACH_M = 60.
 PARKING_ENTRY = '1030000663541483031'
 PARKING_EXIT = '1030000819151454211'
+# Second southbound vector on the same road, 3.75 m from the curb lane.
+PARKING_EXIT_INNER = '1030000822621453211'
 # Opposing travel lanes on the surveyed Gangjian Road perimeter approach.
 GATE_IN = '1030000993581756122'
 GATE_OUT = '1030000990361755302'
+# Southeast Jingliu Road approach. The inbound survey section
+# 1000000889111592032 has twelve lanes; outbound traffic uses its own link.
+TWELVE_LANE_ENTRY = '1030000908481583032'
+SOUTHEAST_EXIT = PARKING_EXIT_INNER
 EAST_APRON_TURN = '1030001102220768208'
 PARKING_AISLE = 23.5
 PARKING_DECK_OFFSET = 1.43435
 LANE_INDEX_CELL = 60.
+QUAY_STAGING_LANES = {
+    # Crossover between the independent service branches, north of 纬一路.
+    # Use the middle lane here: at this station the two outside lanes have foundations.
+    'QSTAGE-01': '1030000610740852300',
+    # Separate internal road east of 经四路引桥.
+    'QSTAGE-02': '1030000497830739031',
+    # West-side AIV service road, outside 径一路引桥 and its intersection.
+    'QSTAGE-03': '1030000624303381028',
+}
 
 
 def _heading(start, end):
@@ -50,6 +73,7 @@ class SurveyLane:
     points: tuple
     length: float
     turn: str
+    road: str = ''
 
 
 def _load_lanes():
@@ -69,7 +93,7 @@ def _load_lanes():
             continue
         key = record['lvid']
         lane = SurveyLane(record['slnid'], record['elnid'], tuple(points),
-                          line_distances(points)[-1], record['direction'])
+                          line_distances(points)[-1], record['direction'], record['rvid'])
         lanes[key] = lane
         network[lane.start].append(key)
     return lanes, network
@@ -281,10 +305,11 @@ def _parking_local(point):
 class SurveyRoads:
     """Route forward through directed surveyed lanes in deck-center coordinates."""
 
-    def __init__(self, stage, *, sample_m=1.):
+    def __init__(self, stage, *, sample_m=1., avoid_fixtures=False, sources=None):
         if not math.isfinite(sample_m) or sample_m <= 0:
             raise ValueError('集卡路线采样间距必须大于零')
         self.sample_m = sample_m
+        self.stay_on_lane = False
         self.lanes, node_network = _load_lanes()
         # The apron turnaround is shared by the surveyed opposing lane pairs.
         turn = self.lanes[EAST_APRON_TURN]
@@ -317,14 +342,43 @@ class SurveyRoads:
                     pavement_cells.add((math.floor(x / CELL), math.floor(y / CELL)))
         targets = {(CELL * (x + dx + .5), CELL * (y + dy + .5)) for x, y in pavement_cells
                    for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
-        self.pavement = SurveyPavement(stage, targets=targets)
+        if sources is None and avoid_fixtures:
+            sources = (list(SurveyPavement.surfaces(stage)), list(SurveyRoadClearance.sources(stage)),
+                       self._parking_homes(stage), self._quay_bounds(stage))
+        surfaces, fixtures, homes, quay_bounds = sources if sources is not None else (
+            None, None, None, self._quay_bounds(stage))
+        self.pavement = SurveyPavement(stage, targets=targets, surfaces=surfaces)
+        self.clearance = SurveyRoadClearance(stage, self.pavement, sources=fixtures) if avoid_fixtures else None
+        dependencies = ('waigaoqiao_iecs_routes', 'waigaoqiao_driving', 'waigaoqiao_road_clearance',
+                        'waigaoqiao_iecs_traffic', 'build_waigaoqiao_ground', 'build_waigaoqiao_parking',
+                        'waigaoqiao_arrows', 'waigaoqiao_operations', 'waigaoqiao_iecs',
+                        'waigaoqiao_iecs_route_cache')
+        paths = [getattr(sys.modules.get(name), '__file__', '') for name in dependencies]
+        scene_hash = fingerprint(sources, self.lanes, paths, (sample_m, avoid_fixtures)) if sources else None
+        self.route_cache = RouteCache(scene_hash)
         self._routes = {}
         self._links = {}
         # The innermost 1C turn takes the 40-foot tractor's rear wheels off the pavement.
         self._lane_allowed = {YARD_TIGHT_ENTRY: False}
+        if quay_bounds:
+            left, right, land, water = quay_bounds
+            # The survey also contains reverse-use records for these same
+            # lanes. The quay operator uses all six as one westbound road.
+            for key, lane in self.lanes.items():
+                if lane.turn != '1':
+                    continue
+                for a, b in zip(lane.points, lane.points[1:]):
+                    if (b[0] - a[0] > abs(b[1] - a[1]) and a[0] < right and b[0] > left
+                            and min(a[1], b[1]) <= water and max(a[1], b[1]) >= land):
+                        self._lane_allowed[key] = False
+                        break
+        self._fixture_cost = {}
         self._homes = {}
+        self._parking_lanes = {}
         self._gate_links = {}
-        self.homes = self._parking_homes(stage)
+        self._quay_docks = {}
+        self.homes = self._parking_homes(stage) if homes is None else homes
+        self._homes.update((pose, _parking_local(pose[:2])) for _, pose in self.homes)
         self.gate_in = self._gate_stop(GATE_IN, .23)
         self.gate_out = self._gate_stop(GATE_OUT, .77)
 
@@ -352,7 +406,51 @@ class SurveyRoads:
         self._gate_links[pose] = RoadLink(key, distance, (point,))
         return pose
 
-    def _parking_homes(self, stage):
+    def protocol_gate_stops(self):
+        return self._gate_stop(TWELVE_LANE_ENTRY, .12), self._gate_stop(SOUTHEAST_EXIT, .77)
+
+    def protocol_quay_staging_stops(self):
+        """Bind one truck-sized holding position on each surveyed internal branch."""
+        stops, occupied = {}, []
+        for key, lane in QUAY_STAGING_LANES.items():
+            try:
+                pose = self._gate_stop(lane, .5)
+            except (KeyError, ValueError):
+                continue
+            x, y, c, s = truck_envelope(pose)
+            corners = [(x + a*c - b*s, y + a*s + b*c)
+                       for a in (-BODY_HALF_LENGTH, BODY_HALF_LENGTH)
+                       for b in (-BODY_HALF_WIDTH, BODY_HALF_WIDTH)]
+            if (any(self.pavement.height(*corner) is None for corner in corners)
+                    or self.clearance and self.clearance.first_obstacle(pose[0], pose[1], pose[3])
+                    or not can_place(pose, occupied)):
+                continue
+            stops[key] = pose
+            occupied.append((x, y, c, s))
+        return stops
+
+    @classmethod
+    def capture_inputs(cls, stage):
+        # Hold value arrays and matrices only. Background route preparation
+        # neither traverses nor modifies the live stage.
+        surfaces = list(SurveyPavement.surfaces(stage))
+        fixtures = []
+        for item in SurveyRoadClearance.sources(stage):
+            fixtures.append(item)
+            yield
+        return surfaces, fixtures, cls._parking_homes(stage), cls._quay_bounds(stage)
+
+    @staticmethod
+    def _quay_bounds(stage):
+        markings = stage.GetPrimAtPath(QUAY_MARKINGS)
+        if not markings:
+            return ()
+        span = markings.GetAttribute('smartPort:longitudinalSpan').Get()
+        edges = markings.GetAttribute('smartPort:laneEdges').Get()
+        return span[0], span[1], edges[0], edges[-1]
+
+    @staticmethod
+    def _parking_homes(stage):
         fleet = stage.GetPrimAtPath(f'{PARKING_PATH}/TruckFleet')
         if not fleet:
             return ()
@@ -367,49 +465,94 @@ class SurveyRoads:
             forward = transform.TransformDir(Gf.Vec3d(0., -1., 0.)).GetNormalized()
             heading = math.atan2(forward[1], forward[0])
             pose = (x - PARKING_DECK_OFFSET * forward[0], y - PARKING_DECK_OFFSET * forward[1], ground, heading)
-            self._homes[pose] = _parking_local(pose[:2])
             homes.append((str(prim.GetPath()), pose))
+        return tuple(homes)
+
+    def workbench_parking_homes(self, count):
+        """Use the two painted truck rows around the lot's eastbound aisle."""
+        if not self.homes:
+            raise ValueError('外高桥停车场缺少已标定车位')
+        homes = list(self.homes[:count])
+        for row in (row for row in ROWS if row.group == 'Truck'):
+            if len(homes) == count:
+                break
+            heading = -STALL_ANGLE if row.faces_south else math.pi - STALL_ANGLE
+            y = (row.bottom + row.top) / 2
+            available = [index for index in range(STALL_COUNT) if index not in row.occupied]
+            needed = min(count - len(homes), len(available))
+            # The north-facing departures swing farther past their neighbours.
+            # Space the new vehicles across the entire empty row.
+            for index in (available[i * len(available) // needed] for i in range(needed)):
+                # The striped stall centers locate the vehicle body. Route
+                # waypoints locate the trailer deck center behind it.
+                center = STALL_START + (index + .5) * STALL_PITCH
+                deck = (center - PARKING_DECK_OFFSET * math.cos(heading),
+                        y - PARKING_DECK_OFFSET * math.sin(heading))
+                x, y_world = parking_world(*deck)
+                ground = self.pavement.height(x, y_world)
+                if ground is None:
+                    raise ValueError('停车场标线车位缺少铺装路面')
+                pose = (x, y_world, ground, math.remainder(heading + PARKING_HEADING, math.tau))
+                self._homes[pose] = deck
+                homes.append((None, pose))
+        if len(homes) != count:
+            raise ValueError(f'外高桥停车场只有 {len(homes)} 个可用集卡车位')
+        # The two painted rows leave a 17 m eastbound circulation strip.
+        # Pair neighboring departures with different tracks through the lot.
+        for index, (_, pose) in enumerate(homes):
+            self._parking_lanes[pose] = (PARKING_EXIT_INNER, 2.1) if index % 2 else (PARKING_EXIT, -2.1)
         return tuple(homes)
 
     def _parking_maneuver(self, home):
         x, y = self._homes[home]
+        aisle = PARKING_AISLE + self._parking_lanes.get(home, (PARKING_EXIT, 0.))[1]
         heading = math.remainder(home[3] - PARKING_HEADING, math.tau)
         if _angle_delta(heading, -math.pi / 2) > math.radians(5.):
             # Join the eastbound aisle after clearing the angled bay in its own direction.
             radius = 8.
-            top = PARKING_AISLE + radius * (1. - math.cos(heading))
-            advance = (y - top) / -math.sin(heading)
+            turn = -math.copysign(1., heading)
+            top = aisle + turn * radius * (1. - math.cos(heading))
+            advance = (top - y) / math.sin(heading)
             left = x + advance * math.cos(heading)
             count = max(2, math.ceil(radius * abs(heading) / .75))
             points = [(x, y)]
             for index in range(count + 1):
                 angle = heading * (1. - index / count)
-                points.append((left + radius * (math.sin(angle) - math.sin(heading)),
-                               top + radius * (math.cos(heading) - math.cos(angle))))
-            points.append((points[-1][0] + 5., PARKING_AISLE))
+                points.append((left + turn * radius * (math.sin(angle) - math.sin(heading)),
+                               top + turn * radius * (math.cos(heading) - math.cos(angle))))
+            points.append((points[-1][0] + 5., aisle))
             return tuple(map(_parking_to_quay, points))
         # Pull the full trailer clear of the parked trucks before swinging into the aisle.
         radius = 2.5
-        start = (x, PARKING_AISLE + radius)
-        end = (x + radius, PARKING_AISLE)
+        start = (x, aisle + radius)
+        end = (x + radius, aisle)
         points = [(x, y), *_curve(start, -math.pi / 2, end, 0.), (end[0] + 5., end[1])]
         return tuple(map(_parking_to_quay, points))
 
     def _parking_link(self, pose, leaving):
-        key = PARKING_EXIT if leaving else PARKING_ENTRY
+        exit_lane, offset = self._parking_lanes.get(pose, (PARKING_EXIT, 0.))
+        key = exit_lane if leaving else PARKING_ENTRY
         lane = self.lanes[key]
-        y = -39.8 if leaving else 12.5
+        # The inner lane crosses the 10 m driveway farther from the curb.
+        south_shift = 1.4 if exit_lane == PARKING_EXIT_INNER else 0.
+        y = -39.8 - south_shift if leaving else 12.5
         first, last = (_parking_local(east_north(p)) for p in (lane.points[0], lane.points[-1]))
         distance = lane.length * (y - first[1]) / (last[1] - first[1])
         road, road_heading = self._lane_position(key, distance)
         lot_heading = PARKING_HEADING - QUAY_ANGLE
         maneuver = self._parking_maneuver(pose)
         if leaving:
-            points = (*maneuver, *_curve(_parking_to_quay((60.5, PARKING_AISLE)), lot_heading,
-                                         _parking_to_quay((71., 11.5)), lot_heading - math.pi / 2),
-                      *_curve(_parking_to_quay((71., -14.)), lot_heading - math.pi / 2, road, road_heading))
+            # Skip the pull-forward point used before reversing into a bay.
+            # The easternmost bays finish turning beyond the nominal bend.
+            turn_x = max(60.5, _parking_local(east_north(maneuver[-2]))[0])
+            south = lot_heading - math.pi / 2
+            throat_x = 71. + offset
+            points = (*maneuver[:-1],
+                      *_curve(_parking_to_quay((turn_x, PARKING_AISLE + offset)), lot_heading,
+                              _parking_to_quay((throat_x, 11.5)), south),
+                      *_curve(_parking_to_quay((throat_x, -14. - south_shift)), south, road, road_heading))
         else:
-            entrance = _parking_to_quay((-62.5, PARKING_AISLE))
+            entrance = _parking_to_quay((-62.5, PARKING_AISLE + offset))
             points = (*_curve(road, road_heading, entrance, lot_heading), maneuver[-1])
         return RoadLink(key, distance, points)
 
@@ -430,12 +573,33 @@ class SurveyRoads:
             self._links[cache_key] = options
         return self._links[cache_key]
 
+    def external_yard_route(self, start, end, yard_lanes, work_roads, entering):
+        # A surveyed work road may include parallel equipment/service lanes.
+        # Enter the assigned yard on its truck lane and use public roads in transit.
+        local = copy(self)
+        local._lane_allowed = self._lane_allowed.copy()
+        local.stay_on_lane = True
+        for key, lane in self.lanes.items():
+            if lane.road in work_roads and key not in yard_lanes:
+                local._lane_allowed[key] = False
+        dock = end if entering else start
+        options = tuple(link for link in self._road_options(dock, not entering) if link.lane in yard_lanes)
+        if not options:
+            raise ValueError('外集卡交接点未连接到箱区登记的集卡车道')
+        local._links = {(dock, not entering): options}
+        return local._build_route(start, end)
+
+    def register_quay_dock(self, pose, carriageway):
+        """A quay handoff joins surveyed lanes inside its own carriageway."""
+        self._quay_docks[pose] = carriageway
+
     def _nearby_links(self, pose, leaving):
         stop = quay_coordinates(pose[:2])
         yaw = pose[3] - QUAY_ANGLE
         forward = math.cos(yaw), math.sin(yaw)
         direction = 1. if leaving else -1.
         apron = stop[1] > 735.
+        carriageway = self._quay_docks.get(pose)
         aim = 55. if apron else 34.
         project_ahead = tuple(p + direction * aim * axis for p, axis in zip(stop, forward))
         cx, cy = (math.floor(p / LANE_INDEX_CELL) for p in project_ahead)
@@ -453,7 +617,11 @@ class SurveyRoads:
                 continue
             if _angle_delta(lane_yaw, yaw) > math.radians(19):
                 continue
-            if apron and (not 755. <= point[1] < 765. or lateral < 1.6):
+            if carriageway:
+                lo, hi = carriageway
+                if not lo <= point[1] <= hi:
+                    continue
+            elif apron and (not 755. <= point[1] < 765. or lateral < 1.6):
                 continue
             cost = 9. * lateral + abs(advance - aim) + math.dist(stop, point)
             distance = self.distances[key][index] + fraction * math.dist(a, b)
@@ -466,7 +634,7 @@ class SurveyRoads:
                 curve = _curve(stop, yaw, point, lane_yaw)
             else:
                 curve = _curve(point, lane_yaw, stop, yaw)
-            if self._is_paved(curve):
+            if self._is_paved(curve) and (not carriageway or all(lo <= point[1] <= hi for point in curve)):
                 picked.add(key)
                 yield RoadLink(key, distance, curve, cost)
             if len(picked) == 8:
@@ -480,7 +648,13 @@ class SurveyRoads:
                 for i in range(count + 1))
         return self._lane_allowed[key]
 
-    def _search(self, starts, ends):
+    def _lane_fixture_cost(self, key):
+        if key not in self._fixture_cost:
+            self._fixture_cost[key] = sum(32. for x, y, yaw in _track(self.lanes[key].points, 2.)
+                if self.clearance.first_obstacle(x, y, yaw))
+        return self._fixture_cost[key]
+
+    def _search(self, starts, ends, avoid=()):
         ending = defaultdict(list)
         for end in ends:
             ending[end.lane].append(end)
@@ -507,12 +681,12 @@ class SurveyRoads:
             first = 0. if chain else start.distance
             for end in ending[key]:
                 if end.distance >= first:
-                    final_cost = cost + end.distance - first + end.cost
+                    final_cost = cost + end.distance - first + end.cost + self._fixture_cost.get(key, 0.)
                     if result is None or final_cost < result[0]:
                         result = final_cost, start, end, (*chain, key)
             for successor, penalty in self.next[key]:
-                if successor not in visited:
-                    next_cost = cost + self.lanes[key].length - first + penalty
+                if successor not in visited and (key, successor) not in avoid:
+                    next_cost = cost + self.lanes[key].length - first + penalty + self._fixture_cost.get(key, 0.)
                     heappush(pending, (next_cost + estimate(self.lanes[successor].points[0]), next_cost,
                                        successor, start_index, (*chain, key)))
         if result is None:
@@ -537,22 +711,67 @@ class SurveyRoads:
         if start == end:
             return (start,)
         if (start, end) not in self._routes:
-            self._routes[start, end] = self._build_route(start, end)
+            def endpoint(pose):
+                link = self._gate_links.get(pose)
+                return (self._homes.get(pose), self._parking_lanes.get(pose), self._quay_docks.get(pose),
+                        (link.lane, link.distance, link.points, link.cost) if link else None)
+            descriptor = (start, end, endpoint(start), endpoint(end), self.stay_on_lane)
+            samples = self.route_cache.get(descriptor, start, end)
+            if samples is None:
+                samples = self._build_route(start, end)
+                self.route_cache.put(descriptor, samples)
+            self._routes[start, end] = samples
         return self._routes[start, end]
 
-    def _build_route(self, start, end):
-        starts, ends = self._road_options(start, True), self._road_options(end, False)
+    def flush_cached_routes(self):
+        self.route_cache.flush()
+
+    def _build_route(self, start, end, *, starts=None):
+        starts = self._road_options(start, True) if starts is None else starts
+        ends = self._road_options(end, False)
+        avoid = set()
+        for attempt in range(20):
+            entry, exit, keys = self._route_chain(starts, ends, avoid)
+            sections = []
+            for i, key in enumerate(keys):
+                first = entry.distance if i == 0 else 0.
+                last = exit.distance if i == len(keys) - 1 else self.lanes[key].length
+                section = self._section(key, first, last)
+                sections.append(section)
+            try:
+                return self._sample_route(start, end, [*entry.points,
+                    *(point for section in sections for point in section), *exit.points])
+            except RouteObstruction as error:
+                point = quay_coordinates(error.position)
+                def closest(line):
+                    return min((math.dist(point, tuple(u + (v - u) * _project(point, a, b)
+                        for u, v in zip(a, b))) for a, b in zip(line, line[1:]) if a != b), default=math.inf)
+                index = min(range(-1, len(keys) + 1),
+                            key=lambda i: closest(entry.points if i == -1 else exit.points if i == len(keys)
+                                                  else sections[i]))
+                if index == -1 or (index == 0 and len(starts) > 1):
+                    starts = tuple(link for link in starts if link != entry)
+                elif index == len(keys) or (index == len(keys)-1 and len(ends) > 1):
+                    ends = tuple(link for link in ends if link != exit)
+                elif index > 0:
+                    avoid.add((keys[index-1], keys[index]))
+                elif len(keys) > 1:
+                    avoid.add((keys[0], keys[1]))
+                else:
+                    raise
+                if not starts or not ends or attempt == 19:
+                    raise
+
+    def _route_chain(self, starts, ends, avoid):
         while True:
-            entry, exit, keys = self._search(starts, ends)
+            entry, exit, keys = self._search(starts, ends, avoid)
             unsupported = [key for key in keys if not self._lane_is_paved(key)]
-            if not unsupported:
-                break
-        points = list(entry.points)
-        for i, key in enumerate(keys):
-            first = entry.distance if i == 0 else 0.
-            last = exit.distance if i == len(keys) - 1 else self.lanes[key].length
-            points.extend(self._section(key, first, last))
-        points.extend(exit.points)
+            updated = [key for key in keys if self.clearance and key not in self._fixture_cost
+                       and self._lane_fixture_cost(key)]
+            if not unsupported and not updated:
+                return entry, exit, keys
+
+    def _sample_route(self, start, end, points):
         if end in self._homes:
             yaw = PARKING_HEADING
         else:
@@ -561,6 +780,15 @@ class SurveyRoads:
         if end in self._homes:
             reversing = _track(self._parking_maneuver(end)[::-1], self.sample_m)
             track.extend((x, y, math.remainder(heading + math.pi, math.tau)) for x, y, heading in reversing[1:])
+        if self.clearance:
+            if self.stay_on_lane:
+                # A blocked external-truck route must use a different surveyed
+                # link. A lateral offset onto a lamp or equipment strip is invalid.
+                for first, last in zip(track, track[1:]):
+                    if self.clearance.clear_sweep(first, last):
+                        raise RouteObstruction(*first[:2])
+            else:
+                track = self.clearance.avoid(track, self.pavement)
         samples = []
         for x, y, heading in track:
             ground = self.pavement.height(x, y)

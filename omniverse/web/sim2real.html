@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>抓箱仿真 · Sim2Real</title>
+  <link rel="stylesheet" href="/static/smartport-sim2real.css">
+  <script src="/static/smartport-sim2real.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">智慧港口</span>
+      <span class="product-name">Sim2Real</span>
+    </div>
+    <form class="session" action="/auth/logout" method="post">
+      <a id="port-home" href="/" hidden>返回港区</a>
+      <span id="session-user"></span>
+      <button type="submit" class="button button-small">退出登录</button>
+    </form>
+  </header>
+
+  <main>
+    <header class="page-header">
+      <div>
+        <h1>抓箱仿真</h1>
+        <p>在 Omniverse 原生场景中控制 RTG220，观察固定贝位抓放箱和停车后的摆动。</p>
+      </div>
+      <div id="run-state" class="run-state" data-status="connecting" role="status">正在连接</div>
+    </header>
+
+    <div class="workspace">
+      <section class="panel scene-panel" aria-labelledby="scene-heading">
+        <div class="panel-header scene-header">
+          <div>
+            <h2 id="scene-heading">RTG220 作业视图</h2>
+            <p class="locations"><span>外四码头 4C 箱区</span><span>Omniverse 视口</span></p>
+          </div>
+          <div class="camera-controls" role="group" aria-label="作业视角">
+            <button class="button button-small" type="button" data-camera="overview" aria-pressed="false" disabled>全景</button>
+            <button class="button button-small" type="button" data-camera="sway" aria-pressed="false" disabled>观摆视角</button>
+          </div>
+        </div>
+        <div class="scene-stage">
+          <img id="viewport-frame" alt="Omniverse 的 RTG220 实时作业画面" decoding="async" hidden>
+          <div id="stream-placeholder" class="stream-placeholder">
+            <strong id="stream-title">正在连接原生视口</strong>
+            <p id="stream-message" role="status"></p>
+          </div>
+          <div id="scene-readout" class="scene-readout" aria-hidden="true" hidden>
+            <strong id="scene-phase">待开始</strong><span id="scene-time">—</span>
+          </div>
+          <div id="scene-sway" class="scene-sway" aria-hidden="true" hidden>
+            <span>偏移 <strong id="scene-offset">—</strong></span><span>摆角 <strong id="scene-angle">—</strong></span>
+          </div>
+          <p id="stream-spec" class="stream-spec" hidden></p>
+        </div>
+        <ol class="cycle" aria-label="抓放箱流程">
+          <li data-stages="pickLower grip">取箱锁定</li>
+          <li data-stages="pickRaise">起升</li>
+          <li data-stages="transfer">转运</li>
+          <li data-stages="settle">停稳观察</li>
+          <li data-stages="dropLower release clear">落箱解锁</li>
+        </ol>
+      </section>
+
+      <aside class="panel parameters" aria-labelledby="parameters-heading">
+        <div class="panel-header parameter-header">
+          <h2 id="parameters-heading">仿真控制</h2>
+          <span id="control-status">正在连接</span>
+        </div>
+        <div class="connection-controls" id="connection-controls" hidden>
+          <button class="button" id="open-button" type="button">连接仿真视口</button>
+        </div>
+        <form id="parameters-form">
+          <div class="parameter-groups" id="parameter-groups"></div>
+          <p id="parameter-error" class="error" role="alert" hidden></p>
+          <div class="run-controls">
+            <button class="button primary" id="run-button" type="submit" disabled>求解并播放</button>
+            <div class="playback-controls" role="group" aria-label="时间轴控制">
+              <button class="button" data-action="play" type="button" disabled>播放</button>
+              <button class="button" data-action="pause" type="button" disabled>暂停</button>
+              <button class="button" data-action="reset" type="button" disabled>复位</button>
+            </div>
+          </div>
+        </form>
+        <noscript><p class="error">启用 JavaScript 后可运行抓箱仿真。</p></noscript>
+      </aside>
+
+      <section class="panel telemetry" aria-labelledby="telemetry-heading">
+        <div class="panel-header telemetry-header">
+          <div>
+            <h2 id="telemetry-heading">摆动与运行数据</h2>
+            <p>水平偏移为吊点至吊具的水平距离。</p>
+          </div>
+          <span class="chart-key" aria-hidden="true">最近 20 秒</span>
+        </div>
+        <dl class="metrics">
+          <div><dt>水平偏移</dt><dd><output id="sway-offset">—</output><span>m</span></dd></div>
+          <div><dt>摆角</dt><dd><output id="sway-angle">—</output><span>°</span></dd></div>
+          <div><dt>最大偏移</dt><dd><output id="peak-sway">—</output><span>m</span></dd></div>
+          <div><dt>当前绳长</dt><dd><output id="rope-length">—</output><span>m</span></dd></div>
+        </dl>
+        <div class="plot" id="sway-chart" hidden>
+          <div class="chart-axis"><span id="chart-max">—</span><span>0 m</span></div>
+          <svg viewBox="0 0 1000 96" preserveAspectRatio="none" role="img" aria-label="最近 20 秒的吊具水平偏移曲线">
+            <path class="chart-grid" d="M0 1H1000M0 48H1000M0 95H1000M1 0V96M250 0V96M500 0V96M750 0V96M999 0V96" />
+            <polyline class="chart-trace" id="chart-trace" />
+          </svg>
+        </div>
+        <dl class="speed-readout">
+          <div><dt>大车</dt><dd><output id="gantry-speed">—</output> m/s</dd></div>
+          <div><dt>小车</dt><dd><output id="trolley-speed">—</output> m/s</dd></div>
+          <div><dt>吊具</dt><dd><output id="hoist-speed">—</output> m/s</dd></div>
+          <div><dt>吊具锁定</dt><dd><output id="grip-status">—</output></dd></div>
+        </dl>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

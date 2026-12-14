@@ -214,7 +214,13 @@ class AccountStore:
         return record
 
     def activate_pending_sts_account(self):
-        pending = (self.legacy_path or self.path).with_name('pending-sts-account.json')
+        self._activate_pending_account('sts', 'sts_driver', 'STS', '已有 STS 司机账号，未覆盖')
+
+    def activate_pending_sim2real_account(self):
+        self._activate_pending_account('sim2real', 'sim2real', 'Sim2Real')
+
+    def _activate_pending_account(self, file_role, role, label, other_account_error=None):
+        pending = (self.legacy_path or self.path).with_name(f'pending-{file_role}-account.json')
         try:
             source = pending.read_text(encoding='utf-8')
             data = json.loads(source, object_pairs_hook=_unique_json_keys)
@@ -222,22 +228,22 @@ class AccountStore:
                 raise ValueError('待启用账号格式无效')
             username = data['username']
             record = _validate_record(data['record'])
-            if not _valid_username(username) or record['role'] != 'sts_driver' or not record['enabled']:
+            if not _valid_username(username) or record['role'] != role or not record['enabled']:
                 raise ValueError('待启用账号格式无效')
         except FileNotFoundError:
             return
         except ValueError as error:
-            raise ValueError('待启用的 STS 账号记录无效') from error
+            raise ValueError(f'待启用的 {label} 账号记录无效') from error
 
         if not self.configured():
             raise ValueError('请先初始化管理员账号')
         with self._write() as db:
             current = self._find(db, username)
             if current is not None and current != record:
-                raise ValueError('STS 账号名已存在，未覆盖已有账号')
-            if db.execute("SELECT 1 FROM webrtc_accounts WHERE role = 'sts_driver' AND username != ?",
-                          (username,)).fetchone():
-                raise ValueError('已有 STS 司机账号，未覆盖')
+                raise ValueError(f'{label} 账号名已存在，未覆盖已有账号')
+            if other_account_error and db.execute('SELECT 1 FROM webrtc_accounts WHERE role = ? AND username != ?',
+                                                  (role, username)).fetchone():
+                raise ValueError(other_account_error)
             if current is None:
                 db.execute(INSERT_ACCOUNT, dict(username=username, **record))
 

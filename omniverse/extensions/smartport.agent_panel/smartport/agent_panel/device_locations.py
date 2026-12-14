@@ -213,6 +213,8 @@ def _survey_device(stage, record, prim, transforms, to_geo):
 
         key = _attr(record, 'smartPort:deviceId', name)
         device['vehicle_type'] = vehicle_type(key, prim)
+        if load := prim.GetChild('ProtocolLoad'):
+            device['container_on_vehicle'] = _attr(load, 'iecs:container') or ''
     if kind == "rtg":
         if area := (_attr(prim, "smartPort:liveYard") or _attr(record, "smartPort:siteArea")):
             device["yard"] = area
@@ -447,13 +449,39 @@ def rtg_device(stage, rtg_id, time):
     return device_for_hit(stage, path, time) if path else None
 
 
-def device_for_hit(stage, path, time):
+def _fleet_hit_path(stage, path, time, world_position):
+    from pxr import Gf, Sdf, UsdGeom
+
+    if world_position is None or not path.startswith('/World/WaigaoqiaoEdgeFleet/'):
+        return path
+    # Kit returns the render prim and the hit in world space for a point instance.
+    # Each surveyed yard rig has a separate operating area and a short test stroke.
+    for parent in reversed(Sdf.Path(path).GetPrefixes()):
+        prim = stage.GetPrimAtPath(parent)
+        targets = prim.GetRelationship('iecs:pickTargets') if prim else None
+        if targets:
+            rigs = [stage.GetPrimAtPath(p) for p in targets.GetTargets()]
+            cache = UsdGeom.XformCache(time)
+            point = Gf.Vec2d(*world_position[:2])
+
+            def distance(rig):
+                anchor = rig.GetChild('Operating') or rig
+                position = cache.GetLocalToWorldTransform(anchor).ExtractTranslation()
+                return (Gf.Vec2d(*position[:2]) - point).GetLength()
+
+            rig = min((rig for rig in rigs if rig), key=distance, default=None)
+            return str(rig.GetPath()) if rig else path
+    return path
+
+
+def device_for_hit(stage, path, time, world_position=None):
     from pxr import UsdGeom
     from waigaoqiao_runtime import device_records, is_waigaoqiao_kit
 
     if is_waigaoqiao_kit(stage):
         from port_equipment_labels import FLEET_LABELS
 
+        path = _fleet_hit_path(stage, path, time, world_position)
         if path.startswith(FLEET_LABELS + "/"):
             mount = stage.GetPrimAtPath("/".join(path.split("/", 4)[:4]))
             geometry = mount.GetRelationship("smartPort:geometry") if mount else None

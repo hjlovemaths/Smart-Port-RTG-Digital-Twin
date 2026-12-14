@@ -19,6 +19,19 @@ def test_launcher_has_unique_stream_ports():
  assert '--/exts/omni.kit.livestream.app/primaryStream/allowDynamicResize=false' in cmd
  assert '--/exts/omni.kit.livestream.app/spectatorStream/0/signalPort=49020' in cmd
 
+
+def test_iecs_primary_reserves_one_high_rate_stream():
+    args = (Path('kit'), 1920, 1080, 120, 8011, 49100, 47998)
+    command = load('launch_kit_webrtc').build_command(*args, render_profile='performance', iecs_primary=True)
+    assert '--/smartport/webrtc/iecsPrimary=true' in command
+    assert '--/app/window/blockAllInput=true' in command
+    assert not any('/spectatorStream/' in setting for setting in command)
+    assert '--/exts/omni.kit.livestream.app/primaryStream/targetFps=120' in command
+    assert '--/app/viewport/defaults/tickRate=120' in command
+    assert '--/app/runLoops/main/rateLimitFrequency=120' in command
+    scene = load('launch_kit_webrtc').build_command(*args, iecs_primary=True)
+    assert '--/app/runLoops/main/rateLimitFrequency=120' in scene
+
 def test_balanced_launcher_matches_kit_render_and_update_rate_limits():
     build_command = load('launch_kit_webrtc').build_command
     kit = Path('D:/Software/kit-app-template')

@@ -53,12 +53,13 @@ def state(runtime, equipment="rtg"):
         "guide_flaps": runtime.sts_guide_state(STS_DEVICES[equipment])
         if equipment in STS_DEVICES and imported_sts.cad_crane(runtime.stage, STS_DEVICES[equipment]) else None,
         "pointcloud": {
-            "mounts": sim_pointcloud.mount_settings(equipment),
+            "mounts": sim_pointcloud.mount_settings(equipment, runtime.stage),
+            "unavailable": sim_pointcloud.capture_unavailable(runtime.stage, equipment),
             "busy": bool(active_capture and active_capture["status"] == "running"),
             "status": capture["status"] if capture else "idle",
             "error": capture.get("error") if capture else None,
             "result": capture["result"] if capture and capture["status"] == "completed"
-            else sim_pointcloud.latest_result(runtime.project_root, equipment),
+            else sim_pointcloud.latest_result(runtime.project_root, sim_pointcloud.capture_key(runtime.stage, equipment)),
         },
     }
     if equipment == 'rtg':
@@ -69,11 +70,16 @@ def state(runtime, equipment="rtg"):
             from waigaoqiao_twin_driver import twin_status
 
             from waigaoqiao_rtg_control import active_control
+            from waigaoqiao_rtg220_live import DEVICE, uses_rtg220
 
             control = active_control(runtime.stage)
-            result.update(device_name='RTG06', plc=get_rtg_plc_status(), twin=twin_status(runtime.stage),
+            is_rtg220 = uses_rtg220(runtime.stage)
+            twin = twin_status(runtime.stage)
+            result.update(device_name=DEVICE if is_rtg220 else 'RTG06',
+                          plc=None if is_rtg220 else get_rtg_plc_status(), twin=twin,
                           manual_lease=bool(getattr(runtime, 'survey_manual', None)),
-                          busy=result['busy'] or bool(control and control.owner != 'sim'))
+                          busy=result['busy'] or bool(control and control.owner != 'sim')
+                          or bool(is_rtg220 and twin.get('running') and twin.get('mode') == 'follow'))
             job = runtime.operations.get(getattr(runtime, 'survey_link_job', None))
             if job:
                 result['link_job'] = {key: job[key] for key in ('status', 'error') if key in job}
@@ -125,16 +131,21 @@ def _scan_view(runtime, equipment):
             if equipment == "sts01" else
             {"target": "sts", "crane_id": STS_DEVICES[equipment], "view": "angled"}
             if equipment in STS_DEVICES else {"target": "trolley", "view": "under_trolley"})
+    if equipment == "rtg" and (rig := sim_pointcloud.survey_rtg_path(runtime.stage)):
+        view["device_path"] = rig
     runtime.set_view(dict(view, follow=True))
 
 
 def _start_capture(runtime, equipment, range_m):
     if type(range_m) is not int or range_m not in sim_pointcloud.RANGES_M:
         raise ValueError("采集范围请选择 20、40 或 60 米。")
-    if _status(runtime, equipment)[2]:
+    if state(runtime, equipment)["busy"]:
         raise ValueError(f"请等待 {DEVICES[equipment]} 停稳后再采集点云。")
     sts = equipment in STS_DEVICES
-    runtime._guard_manual("sts" if sts else "rtg", STS_DEVICES.get(equipment))
+    if message := sim_pointcloud.capture_unavailable(runtime.stage, equipment):
+        raise ValueError(message)
+    runtime._guard_manual("sts" if sts else "rtg", STS_DEVICES.get(equipment),
+                          survey_owner=None if sts else "sim")
     job = runtime.job("sim_pointcloud", sim_pointcloud.capture(runtime.stage, runtime.project_root, range_m, equipment))
     identifier = job["operation_id"]
     runtime.sim_capture_id = identifier
@@ -156,9 +167,13 @@ def start_ship_scan(runtime, crane=CRANE_ID):
 
 def start_sts_motion(runtime, positions, axis, target, equipment="sts01"):
     report = runtime.move_sts({"crane_id": STS_DEVICES[equipment], axis: target})
+    speed = imported_sts.SPEEDS_M_PER_S[axis[:-2]] * imported_sts.SIM_AXIS_SPEED_FACTOR
+    # Smoothstep peaks at 1.5 times the average speed. Give short jogs
+    # multiple presented frames without reducing the speed of longer moves.
+    duration = max(.45, 1.5 * abs(target - positions[axis]) / speed)
     identifier = runtime.operation(
         "sim_sts_motion", axis=axis, start=positions, target={**positions, axis: target},
-        progress=0.0, controller_targets=report["targets"],
+        progress=0.0, controller_targets=report["targets"], duration_s=duration, elapsed_s=0.0,
     )
     setattr(runtime, _motion_slot(equipment), identifier)
     return runtime.operations[identifier]
@@ -173,23 +188,30 @@ def command(runtime, payload):
     action = payload.get("action")
     if equipment == 'rtg' and isinstance(action, str) and action.startswith(('plc_', 'twin_')):
         from waigaoqiao_iecs_runtime import survey_layout
+        from waigaoqiao_rtg220_live import uses_rtg220
         from .project_interfaces import load, survey_twin
 
         if not survey_layout(runtime.stage):
             raise ValueError('此调试入口用于外高桥 RTG06')
         prefix, command_name = action.split('_', 1)
+        if uses_rtg220(runtime.stage) and prefix == 'plc':
+            raise ValueError('当前 SIM 控制对象是 RTG_220。ZMQ 调试服务只连接 RTG06。')
         if prefix == 'plc' and command_name in {'start', 'connect', 'reconnect', 'stop', 'disconnect', 'physics_on', 'physics_off'}:
             from .plc_interface import control_plc_zmq
 
             result = control_plc_zmq(runtime, {'action': command_name}, load)
             runtime.survey_link_job = result.get('operation_id')
         elif prefix == 'twin' and command_name in {'start', 'simulate', 'monitor', 'stop'}:
+            if command_name in {'start', 'simulate'} and getattr(runtime, 'survey_manual', None):
+                raise ValueError('请先停止并释放当前 SIM 手动控制，再启动 Twin 驱动。')
             survey_twin(runtime, command_name)
         else:
             raise ValueError('无效的外高桥调试指令')
         return state(runtime, equipment)
     if action == "focus":
         view = {"target": "sts", "crane_id": label} if sts else {"target": "rtg"}
+        if not sts and (rig := sim_pointcloud.survey_rtg_path(runtime.stage)):
+            view["device_path"] = rig
         runtime.set_view(dict(view, view="angled", follow=True))
         return state(runtime, equipment)
     if action == "stop":
@@ -210,8 +232,8 @@ def command(runtime, payload):
     cad = imported_sts.cad_crane(runtime.stage, STS_DEVICES[equipment]) if sts else None
     if cad and action == "view_spreader_guides":
         runtime.set_view({"target": "spreader", "device_path": cad.GetPath().AppendPath("HongKongSpreader/spreader").pathString,
-                          "view": "angled", "azimuth_deg": 175, "elevation_deg": 15,
-                          "distance_m": 9, "field_of_view_deg": 55, "follow": True})
+                          "view": "angled", "azimuth_deg": 175, "elevation_deg": 30,
+                          "field_of_view_deg": 55, "follow": True})
         return state(runtime, equipment)
     if cad and action in {"lock_spreader", "unlock_spreader"}:
         runtime.set_sts_spreader_lock(action == "lock_spreader", STS_DEVICES[equipment])

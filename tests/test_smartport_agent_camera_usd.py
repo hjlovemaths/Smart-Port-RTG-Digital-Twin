@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import sys
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "omniverse/scripts"))
 sys.path.insert(0, str(ROOT / "omniverse/extensions/smartport.agent_panel"))
+sys.path[:0] = [str(ROOT / name) for name in ("services", "blender")]
 
 
 class AgentCameraUsdTests(unittest.TestCase):
@@ -119,6 +121,73 @@ class AgentCameraUsdTests(unittest.TestCase):
             engine.orders[order["id"]] = dict(order, status="queued", vehicle=None)
             self.runtime.tick(self.stage, 0.016)
             self.assertIsNone(self.runtime.follow)
+
+    def test_protocol_order_follows_its_truck_and_working_crane_across_snapshots(self):
+        from waigaoqiao_iecs_edge_jobs import SurveyEdgeJobRuntime
+
+        order = {
+            "id": "edge-demo-027", "status": "queued", "vehicle": "AIV27", "target_device": "RTG04",
+            "target": "1E3341", "flow": "transfer", "container": "IECS0000027", "source_device": "RTG03",
+            "steps": [{"device": "RTG04", "status": "queued", "operation": "place"}],
+        }
+        gate_job = {
+            "id": "edge-gate-028", "status": "queued", "external_vehicle": "EXT-028", "target_device": "RTG04",
+            "target": "1E3342", "flow": "gate_in", "container": "IECS0000028", "source_device": "GATE",
+            "steps": [{"device": "RTG04", "status": "queued", "operation": "place"}],
+        }
+        batch = {"run_id": "first-run", "orders": [order, gate_job]}
+        protocol = SurveyEdgeJobRuntime.__new__(SurveyEdgeJobRuntime)
+        protocol.stage = self.stage
+        protocol.external = SimpleNamespace(snapshot=lambda: {
+            "job_batch": deepcopy(batch), "registry_devices": {"AIV27": {"registry_number": "车管-027"}},
+        })
+        positions = ((105, 100, 2), (150, 100, 8), (154, 101, 2))
+        with self.Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
+            truck, crane, cargo = [self.UsdGeom.Cube.Define(self.stage, "/World/Protocol" + name)
+                for name in ("Truck", "Crane", "Cargo")]
+            for shape, position in zip((truck, crane, cargo), positions):
+                shape.AddTranslateOp().Set(self.Gf.Vec3d(*position))
+        protocol.scene = SimpleNamespace(
+            trucks=SimpleNamespace(vehicles={"AIV27": {"prim": truck.GetPrim()}}),
+            external_trucks={}, paths={"RTG04": str(crane.GetPath())},
+            stops={"AIV27": (105, 100, 0, 0), "RTG04": (150, 100, 0, 0),
+                   "gate_in": (-55, 60, 0, 0), "gate_out": (-60, 65, 0, 0)},
+            yard_handoffs=SimpleNamespace(boxes={"IECS0000027": (cargo, None)}),
+        )
+
+        with patch.object(self.scene, "iecs_runtime", return_value=protocol):
+            result = self.runtime.execute(self.stage, "control_iecs", {"action": "focus", "order_id": order["id"]})
+            self.assertEqual(result["focus_label"], "车管-027 · 待派车")
+            self.assertEqual(result["look_at_m"], list(positions[0]))
+            self.assertTrue(result["vehicle_visible"])
+            with self.Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
+                truck.GetOrderedXformOps()[0].Set(self.Gf.Vec3d(123, 107, 2))
+            self.runtime.tick(self.stage, 0.016)
+            camera = self.stage.GetPrimAtPath(self.scene.CAMERA_PATH)
+            self.assertEqual(camera.GetAttribute("smartport:navigationCenter").Get(), self.Gf.Vec3d(123, 107, 2))
+            order.update(status="running", phase="RTG04 放箱")
+            order["steps"][0]["status"] = "accepted"
+            self.runtime.tick(self.stage, 0.016)
+            self.assertEqual(camera.GetAttribute("smartport:navigationTarget").Get(), str(crane.GetPath()))
+            self.assertIsNotNone(self.runtime.follow)
+            order["status"] = "completed"
+            self.runtime.tick(self.stage, 0.016)
+            self.assertEqual(camera.GetAttribute("smartport:navigationTarget").Get(), str(cargo.GetPath()))
+            self.assertIsNone(self.runtime.follow)
+
+            result = self.runtime.execute(self.stage, "set_viewport_view", {"target": "iecs_order", "order_index": 2})
+            self.assertEqual(result["focus_label"], "外集卡入口车道")
+            self.assertEqual(result["look_at_m"], [-55, 60, 1.5])
+            self.assertFalse(result["vehicle_visible"])
+            batch["run_id"] = "restarted-run"
+            self.runtime.tick(self.stage, 0.016)
+            self.assertIsNone(self.runtime.follow)
+            gate_job.update(status="completed", flow="gate_out", target_device="GATE")
+            result = self.runtime.execute(self.stage, "set_viewport_view",
+                                          {"target": "iecs_order", "order_id": gate_job["id"]})
+            self.assertEqual(result["focus_label"], "外集卡已出场 · 出口车道")
+            self.assertEqual(result["look_at_m"], [-60, 65, 1.5])
+            self.assertFalse(result["following"])
 
     def assert_vertical(self):
         matrix = self.matrix()

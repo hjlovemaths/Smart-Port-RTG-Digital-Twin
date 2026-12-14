@@ -9,6 +9,32 @@ sys.path.insert(0, str(ROOT / 'omniverse/scripts'))
 
 
 class WaigaoqiaoIecsRoutesTests(unittest.TestCase):
+    def test_conflicts_across_spatial_cell_boundaries(self):
+        try:
+            import pxr.Usd
+        except ImportError:
+            self.skipTest('Requires the Kit USD runtime')
+        from waigaoqiao_iecs_batch import RouteLeg, SurveyBatch
+        from waigaoqiao_iecs_traffic import can_place, truck_envelope
+
+        outbound = RouteLeg([(-14., -.1, 0., 0.), (1., .1, 0., 0.)])
+        for x in (-32., -20., -.1, 0., 1., 17., 19.):
+            for heading in (0., math.pi / 2, math.pi):
+                stop = (x, -.1, 0., heading)
+                truck = truck_envelope(stop)
+                self.assertEqual(outbound.blocks(stop),
+                                 any(not can_place(sample, (truck,)) for sample in outbound.samples))
+
+        batch = SurveyBatch.__new__(SurveyBatch)
+        batch.lane_cells, batch.lane_conflicts = {}, {}
+        batch.parking_bounds = (100., 100., 110., 110.)
+        # Cross the Y cell boundary on opposed trajectories, then miss with
+        # precisely the same headings outside the existing lateral tolerance.
+        for y, conflict in ((.1, True), (2.6, False)):
+            returning = RouteLeg([(-13., y, 0., math.pi), (-14., y, 0., math.pi)])
+            self.assertEqual(batch._opposing_road(outbound, returning), conflict)
+            self.assertEqual(batch._opposing_road(returning, outbound), conflict)
+
     def test_dispatch_connects_parking_gate_and_east_quay(self):
         try:
             from pxr import Gf, Usd, UsdGeom

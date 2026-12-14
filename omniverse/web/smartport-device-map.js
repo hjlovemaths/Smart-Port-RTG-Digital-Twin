@@ -132,6 +132,9 @@ export function createSceneInspector(api, zoomScene) {
 
   function showDevice(device) {
     const rows = coordinates(device.position);
+    if (typeof device.container_on_vehicle === 'string') {
+      rows.push({label:'载箱', value:device.container_on_vehicle || '空载'});
+    }
     if(device.kind !== 'truck' && device.operating_mode !== 'static') {
       for(const [axis,label] of [['gantry','大车位置'],['trolley','小车位置'],['hoist','吊具位置']]) {
         const value = device.axes[axis];

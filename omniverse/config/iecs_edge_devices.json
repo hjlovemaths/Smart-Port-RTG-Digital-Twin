@@ -2,7 +2,37 @@
   "iecsPort": 48736,
   "devices": {
     "STS01": 48743,
+    "STS02": 48746,
+    "STS03": 48747,
+    "STS04": 48748,
+    "STS05": 48749,
+    "RTG01": 48750,
+    "RTG02": 48751,
+    "RTG03": 48752,
+    "RTG04": 48753,
     "RTG05": 48744,
-    "AIV01": 48745
+    "AIV01": 48745,
+    "AIV02": 48754,
+    "AIV03": 48755,
+    "AIV04": 48756,
+    "AIV05": 48757
+  },
+  "scene": "waisi.usda",
+  "sceneDevices": {
+    "STS01": "STS_01",
+    "STS02": "STS_02",
+    "STS03": "STS_03",
+    "STS04": "STS_04",
+    "STS05": "STS_05",
+    "RTG01": "RTG_1D",
+    "RTG02": "RTG_1B",
+    "RTG03": "RTG_1A",
+    "RTG04": "RTG_1E",
+    "RTG05": "RTG_1F",
+    "AIV01": "WQ-ITT-01",
+    "AIV02": "WQ-ITT-02",
+    "AIV03": "WQ-ITT-03",
+    "AIV04": "WQ-ITT-04",
+    "AIV05": "WQ-ITT-05"
   }
 }

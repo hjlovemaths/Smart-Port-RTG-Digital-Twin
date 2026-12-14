@@ -122,6 +122,8 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         self._overlay = ViewportChatOverlay(self)
         self._web_bridge = AgentWebBridge()
         self._native_camera_popup = None
+        self._sim2real_panel = None
+        self._sim2real_overlay_visible = None
         self._native_camera_stage_sub = None
         if self._settings.get("/app/window/enabled") is not False:
             context = omni.usd.get_context()
@@ -140,6 +142,7 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         self._menu_items = [
             MenuItemDescription(name=_WINDOW_NAME, onclick_fn=self._toggle_window),
             MenuItemDescription(name="RTG Work Views", onclick_fn=self._show_work_views),
+            MenuItemDescription(name="RTG220 抓放仿真", onclick_fn=self._show_sim2real_panel),
         ]
         omni.kit.menu.utils.add_menu_items(self._menu_items, "Window")
         asyncio.ensure_future(self._show_panel_after_startup())
@@ -155,13 +158,17 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
     def _on_native_camera_stage(self, event=None) -> None:
         if event is not None and event.type == int(omni.usd.StageEventType.CLOSING):
             self._stop_native_camera_popup()
+            self._stop_sim2real_panel()
             return
         if event is not None and event.type != int(omni.usd.StageEventType.OPENED):
             return
-        if getattr(builtins, "_rtg_camera_popup_service", None) is not None:
-            return
         stage = omni.usd.get_context().get_stage()
         if stage is None:
+            return
+        metadata = stage.GetPrimAtPath('/World/Sim2Real')
+        if metadata and metadata.HasAttribute('sim2real:layout'):
+            self._show_sim2real_panel()
+        if getattr(builtins, "_rtg_camera_popup_service", None) is not None:
             return
         try:
             from rtg_camera_popup import RTG06_CAMERA_MARKERS, RTG06_PATH, start_rtg_camera_popup
@@ -180,10 +187,35 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
 
             stop_rtg_camera_popup()
 
+    def _show_sim2real_panel(self) -> None:
+        stage = omni.usd.get_context().get_stage()
+        metadata = stage.GetPrimAtPath('/World/Sim2Real') if stage else None
+        if not metadata or not metadata.HasAttribute('sim2real:layout'):
+            return
+        try:
+            if self._sim2real_panel is None:
+                from sim2real_native_panel import Sim2RealPanel
+
+                self._sim2real_panel = Sim2RealPanel(stage)
+                self._sim2real_overlay_visible = self._overlay.visible
+                self._overlay.set_visible(False)
+            self._sim2real_panel.show()
+        except Exception as exc:
+            carb.log_error(f"[{_EXTENSION_ID}] Sim2Real native panel: {exc}")
+
+    def _stop_sim2real_panel(self) -> None:
+        if self._sim2real_panel is not None:
+            self._sim2real_panel.close()
+            self._sim2real_panel = None
+        if self._sim2real_overlay_visible is not None:
+            self._overlay.set_visible(self._sim2real_overlay_visible)
+            self._sim2real_overlay_visible = None
+
     def on_shutdown(self) -> None:
         self._shutting_down = True
         self._native_camera_stage_sub = None
         self._stop_native_camera_popup()
+        self._stop_sim2real_panel()
         key_model = getattr(self, "_key_model", None)
         if key_model is not None:
             builtins._smart_port_agent_session_key = key_model.get_value_as_string()

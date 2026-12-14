@@ -4,18 +4,27 @@ from pathlib import Path
 from urllib.parse import parse_qs,urlencode,urlsplit
 from starlette.requests import Request
 from starlette.responses import HTMLResponse,JSONResponse,RedirectResponse
-from spectator_stream import DRIVER_SIGNAL_PORTS, ROLE_SIGNAL_PORTS, SPECTATOR_SIGNAL_PORTS, spectator_stream_profile
+from spectator_stream import DRIVER_SIGNAL_PORTS, LIVESTREAM_SETTINGS, ROLE_SIGNAL_PORTS, SPECTATOR_SIGNAL_PORTS, spectator_stream_profile
 from webrtc_account_catalog import ACCOUNT_PROFILES
 from webrtc_account_page import account_management_page
 from webrtc_account_store import AccountStore
 from webrtc_device_page import API as DEVICE_API, PAGE as DEVICE_PAGE, handle_devices
 from webrtc_device_store import DeviceStore
+from sim2real_stream_gateway import METHODS as SIM2REAL_STREAM_METHODS
 
 STORE=Path(__file__).resolve().parents[2]/'.cache/webrtc-auth/accounts.sqlite3'
 COOKIE='smartport_session'
 TTL=8*3600
+SIM2REAL_PATH='/sim2real'
+SIM2REAL_PHYSX_PATH='/api/sim2real/physx'
+SIM2REAL_ASSETS=frozenset('/static/' + name for name in (
+    'smartport-sim2real.css', 'smartport-sim2real.js',
+    'smartport-sim2real-physics.js', 'smartport-sim2real-view.js',
+    'smartport-sim2real-rtg220.bin',
+))
 HOME={'admin':'/','viewer':'/?spectator=1','driver':'/driver','rtg_driver':'/rtg-driver',
-      'rtg06_driver':'/rtg06-driver','sts_driver':'/sts-driver','iecs':'/iecs?spectator=1','sim':'/sim?spectator=1'}
+      'rtg06_driver':'/rtg06-driver','sts_driver':'/sts-driver','iecs':'/iecs?spectator=1','sim':'/sim?spectator=1',
+      'sim2real':SIM2REAL_PATH}
 ACCOUNT_ROLES={'/auth/driver-account':'driver','/auth/rtg-driver-account':'rtg_driver',
                '/auth/rtg06-driver-account':'rtg06_driver','/auth/sts-driver-account':'sts_driver',
                '/auth/iecs-account':'iecs','/auth/sim-account':'sim'}
@@ -24,6 +33,24 @@ DRIVER_API_ROLES={'/api/truck-driver/':'driver','/api/rtg-driver/':'rtg_driver',
 DRIVER_HOME_PATHS={HOME[role] for role in DRIVER_SIGNAL_PORTS}
 SHADOW_API='/api/admin/shadows'
 TWIN_SHADOW_SYNC=f'{SHADOW_API}/digital-twin/sync'
+
+
+def iecs_primary_stream(settings=None):
+    if settings is None:
+        try:
+            import carb.settings
+        except ImportError:
+            return None
+        settings = carb.settings.get_settings()
+    if not settings.get('/smartport/webrtc/iecsPrimary'):
+        return None
+    prefix = LIVESTREAM_SETTINGS + '/primaryStream/'
+    stream = {key: settings.get(prefix + setting) for key, setting in (
+        ('port', 'signalPort'), ('width', 'width'), ('height', 'height'), ('targetFps', 'targetFps')
+    )}
+    if any(type(value) is not int or value <= 0 for value in stream.values()):
+        raise ValueError('IECS 主画面配置尚未就绪，请稍后重试')
+    return dict(name='IECS 主画面', type='primary', streamType='webrtc', allowDynamicResize=False, **stream)
 
 
 def authorized_machine_sync(request, path):
@@ -133,12 +160,15 @@ class Accounts:
             self.revoke(username)
 
     def spectator_port(self,session):
-        now=time.time()
         available=tuple(self.available_ports()) if self.available_ports else ROLE_SIGNAL_PORTS
         # A driver stream is a different render product, not a copy of admin.
         device_port=DRIVER_SIGNAL_PORTS.get(session.get('role'))
         allowed=(device_port,) if device_port else SPECTATOR_SIGNAL_PORTS
         available=tuple(p for p in available if p in allowed)
+        return self.lease_stream(session,available)
+
+    def lease_stream(self,session,available):
+        now=time.time()
         active={v.get('spectator_port') for v in self.sessions.values() if v is not session and v.get('lease_until',0)>now and v['expires']>now}
         port=session.get('spectator_port')
         if port not in available or port in active:
@@ -243,6 +273,30 @@ class ViewerAuth:
             if session.get('spectator_port'):session['lease_until']=time.time()+90
             return JSONResponse({'username':session['username'],'role':session['role'],'device_id':session.get('device_id'),
                                  'initial_view_pending':session.get('initial_view_pending',False)})
+        if path == SIM2REAL_PATH or path in SIM2REAL_ASSETS:
+            if session['role'] not in ('admin', 'sim2real'):
+                if path == SIM2REAL_PATH:
+                    return RedirectResponse(home, 303)
+                return JSONResponse({'detail':'需要 Sim2Real 仿真权限'}, 403)
+            if r.method not in ('GET', 'HEAD'):
+                return JSONResponse({}, 405, headers={'Allow':'GET, HEAD'})
+            return None
+        if path == SIM2REAL_PHYSX_PATH:
+            if session['role'] not in ('admin', 'sim2real'):
+                return JSONResponse({'detail':'需要 Sim2Real 仿真权限'}, 403)
+            from sim2real_physx_web import handle
+            return await handle(r)
+        if path in SIM2REAL_STREAM_METHODS:
+            if session['role'] not in ('admin', 'sim2real'):
+                return JSONResponse({'detail':'需要 Sim2Real 仿真权限'}, 403)
+            method = SIM2REAL_STREAM_METHODS[path]
+            if r.method != method:
+                return JSONResponse({}, 405, headers={'Allow':method})
+            return None
+        if session['role'] == 'sim2real':
+            if path in ('/', '/index.html', '/iecs', '/sim'):
+                return RedirectResponse(home, 303)
+            return JSONResponse({'detail':'Sim2Real 账号仅可访问仿真工作台'}, 403)
         if path.startswith(('/api/iecs/','/api/sim/')):
             role='iecs' if path.startswith('/api/iecs/') else 'sim'
             if session['role'] not in (role,'admin'):return JSONResponse({'detail':f'需要 {role.upper()} 工作台权限'},403)
@@ -270,6 +324,19 @@ class ViewerAuth:
             if path==home and r.method=='GET':return None
             if not ((path=='/api/stream-config' and r.method=='GET') or (path.startswith('/static/') and r.method in ('GET','HEAD'))):
                 return JSONResponse({'detail':'驾驶员仅可操作对应设备，无管理员操作权限'},403)
+        if path == '/api/stream-config' and session['role'] not in DRIVER_SIGNAL_PORTS:
+            try:
+                primary = iecs_primary_stream()
+            except ValueError as error:
+                return JSONResponse({'detail': str(error)}, 503)
+            if primary:
+                if session['role'] != 'iecs':
+                    return JSONResponse({'detail': '当前服务的主画面专供 IECS 账号使用'}, 409)
+                try:
+                    self.accounts.lease_stream(session, (primary['port'],))
+                except ValueError as error:
+                    return JSONResponse({'detail': str(error)}, 409)
+                return JSONResponse({'streams': [primary]})
         if path=='/api/stream-config' and (session['role'] in DRIVER_SIGNAL_PORTS or session['role'] in ('viewer','iecs','sim') or r.query_params.get('spectator')=='1'):
             # Config is fetched before /driver acquires its viewport. Connect
             # is deferred by the browser until that dedicated server is ready.
@@ -352,6 +419,11 @@ def activate_pending_sts_account(accounts):
     with accounts.lock:
         accounts.store.activate_pending_sts_account()
 
+def _activate_pending_accounts(store):
+    store.activate_pending_sts_account()
+    store.activate_pending_sim2real_account()
+
+
 def install_auth(app):
     if getattr(app.state,'smartport_auth_installed',False):
         middleware = app.middleware_stack
@@ -362,7 +434,7 @@ def install_auth(app):
             middleware.__class__ = ViewerAuth
             with accounts.lock:
                 accounts.open_store()
-                accounts.store.activate_pending_sts_account()
+                _activate_pending_accounts(accounts.store)
                 records = accounts.read() or {}
                 for session in accounts.sessions.values():
                     record = records.get(session['username'])
@@ -385,4 +457,5 @@ def install_auth(app):
     app.middleware_stack=ViewerAuth(app.middleware_stack or app.build_middleware_stack(),accounts)
     app.state.smartport_auth_installed=True
     accounts.configured()
-    activate_pending_sts_account(accounts)
+    with accounts.lock:
+        _activate_pending_accounts(accounts.store)

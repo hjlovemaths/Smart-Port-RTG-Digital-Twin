@@ -5,6 +5,7 @@ CRANE_ROOT = "/World/ImportedCranes"
 CRANE_PATH = CRANE_ROOT + "/" + CRANE_ID
 CRANES = tuple(f"STS_{number:02d}" for number in range(1, 17))
 SPEEDS_M_PER_S = {"gantry": 1.2, "trolley": 2.0, "hoist": 1.0}
+SIM_AXIS_SPEED_FACTOR = 2.0
 GUIDE_UP_DEG = 90.0
 GUIDE_TRAVEL_S = 0.65
 SLIDE_SPEED_MM_S = 1200.
@@ -241,7 +242,7 @@ class Controller:
     def cargo_pose(self, point):
         return pose(self.stage, self.root, point, self.state)
 
-    def tick(self, dt):
+    def tick(self, dt, *, axis_sample=None):
         from pxr import Gf, Sdf
 
         spreader_motion = self.guides_moving or self.spreader_moving
@@ -254,8 +255,11 @@ class Controller:
                 current, target = self.state[axis], self.targets[axis]
                 if current == target:
                     continue
-                step = speed * dt
-                value = min(current + step, target) if target > current else max(current - step, target)
+                if axis_sample and axis == axis_sample[0]:
+                    value = axis_sample[1]
+                else:
+                    step = speed * dt
+                    value = min(current + step, target) if target > current else max(current - step, target)
                 self.state[axis] = value
                 if axis == "hoist":
                     self._apply_spreader_pose()
