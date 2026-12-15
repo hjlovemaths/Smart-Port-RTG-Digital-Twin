@@ -9,20 +9,23 @@ import time
 
 from pxr import Gf, Sdf, Tf, Usd, UsdGeom
 
+from build_waigaoqiao_ground import quay_coordinates
 from ship_yard_container_models import PAINTS
+from port_container_markings import number_box
 from waigaoqiao_kit_population import MODELS
 from iecs_edge_order_plan import batch_orders, registered_names
 from iecs_yard_devices import YardDeviceFleet
 from waigaoqiao_iecs_batch import RouteLeg
+from iecs_edge_identity import display_wait
 from waigaoqiao_iecs_device_binding import EdgeEquipmentBinding
 from waigaoqiao_iecs_edge_handoff import YardJobHandoffs, bay_truck_stop
 from waigaoqiao_iecs_edge_rtgs import JOB_GANTRY_REACH_M
 from waigaoqiao_iecs_edge_fleet import EdgeMotionScene, GROUPS, SurveyEdgeFleetRuntime
 from waigaoqiao_iecs_edge_quay_jobs import EdgeQuayJobs
 from waigaoqiao_iecs_edge_traffic import EdgeRoadTraffic, RoadCommand
-from waigaoqiao_iecs_quay_detour import blocked_quay_detour
+from waigaoqiao_iecs_quay_detour import blocked_quay_detour, mark_quay_exit, plan_quay_bypass, quay_blocked
 from waigaoqiao_iecs_quay_work_lanes import EdgeQuayLanes
-from waigaoqiao_iecs_routes import QUAY_STAGING_LANES, SurveyRoads
+from waigaoqiao_iecs_routes import PARKING_RETURN_LANES, QUAY_STAGING_LANES, SurveyRoads
 from waigaoqiao_iecs_truck_beacons import TruckBeacons
 from build_waigaoqiao_parking import HEADING as PARKING_HEADING, ORIGIN as PARKING_ORIGIN, PARKING_BOUNDS, PARKING_PATH
 from usd_motion_properties import attribute_spec
@@ -33,6 +36,29 @@ STOPPED_ORDERS = frozenset(('failed', 'cancelled'))
 PARKING_COS = math.cos(PARKING_HEADING)
 PARKING_SIN = math.sin(PARKING_HEADING)
 PARKING_X, PARKING_Y = PARKING_ORIGIN
+
+
+def _first_departures(orders, stage_assignments, limit=24):
+    """Predict the dispatcher's initial wave for caching only, without reserving resources."""
+    busy = set()
+    for order in orders:
+        vehicle = order.get('vehicle') or order['external_vehicle']
+        required = {vehicle}
+        for step in order['steps']:
+            if step['operation'] in ('pick', 'place'):
+                required.add(step['device'])
+                required.add(step['source'] if step['operation'] == 'pick' else step['target'])
+        stand = None
+        if required & busy:
+            stand = stage_assignments.get(order['steps'][0].get('command_id'))
+            if not stand or vehicle in busy or stand in busy:
+                continue
+            required = {vehicle, stand}
+        busy.update(required)
+        yield order, stand
+        limit -= 1
+        if not limit:
+            break
 
 
 def _in_truck_parking(pose):
@@ -148,6 +174,8 @@ class EdgeRoadLayout:
         possible_stops = {}
         vehicle_jobs = {}
         self.next_routes = {}
+        self.return_options = {}
+        self.return_timings = {}
         self.staged_timings = {}
         self.stage_assignments = {}
         staging = sorted(stop for stop in self.stops if stop.startswith('QSTAGE-'))
@@ -181,7 +209,36 @@ class EdgeRoadLayout:
                             reservations._cells(leg, parking=True)
                         if target == key:
                             return_routes.add(leg)
+                            if (step['operation'] == 'return' and
+                                    self.roads.uses_return_lane(leg.samples, PARKING_RETURN_LANES['direct'])):
+                                options = {'direct': leg}
+                                for name, lane in PARKING_RETURN_LANES.items():
+                                    if name == 'direct':
+                                        continue
+                                    yield
+                                    try:
+                                        samples = self.roads.route(self.stops[source], self.stops[target],
+                                                                   return_lane=lane)
+                                        alternate = RouteLeg(samples)
+                                    except ValueError:
+                                        continue
+                                    # A different corridor or a long loop is not a passing lane.
+                                    if (alternate.travel_time > leg.travel_time + 5.
+                                            or not self.roads.uses_return_lane(samples, lane)):
+                                        continue
+                                    alternate.return_lane = lane
+                                    options[name] = alternate
+                                    reservations._cells(alternate)
+                                    reservations._cells(alternate, parking=True)
+                                    return_routes.add(alternate)
+                                command = step['command_id']
+                                self.return_options[command] = options
+                                self.return_timings[command] = {name: road.travel_time for name, road in options.items()}
                         elif step['operation'] == 'transport':
+                            # A laden truck waiting for a distant RTG crossing
+                            # can otherwise trap every empty truck behind it.
+                            if leg.samples[0] in self.roads._quay_docks:
+                                mark_quay_exit(leg)
                             work_lane_exits.add(leg)
                     yield
                 timings[step['command_id']] = duration
@@ -231,22 +288,35 @@ class EdgeRoadLayout:
         if reservations.outbound_legs != previous_exits:
             reservations.return_legs.clear()
         for route in return_routes:
+            if route.samples[0] in self.roads._quay_docks:
+                mark_quay_exit(route)
             if parts := reservations.return_approach(route):
+                # Admission checks the approach and the reversing entry
+                # separately. Their sample indices differ from the full leg.
+                for part in parts:
+                    reservations._cells(part)
+                    reservations._cells(part, parking=True)
                 route = parts[0]
             work_lane_exits.add(route)
             yield
+        # Build these once on the route worker, outside the first live claim
+        # against a long haul, a gate movement or a returning truck.
+        for leg, parking in reservations.lane_cells:
+            if not parking:
+                reservations.index_stops(leg)
+                yield
         for route in work_lane_exits:
             reservations.work_lane_egresses(route)
             yield
-        # Bound the warm-up cost. Other initial departures can compute their
-        # intersections on demand while dispatching the batch.
+        # Jobs waiting on a crane can be skipped in favour of later jobs.
+        # Warm the initial wave, including trips to an available staging bay.
         departures = []
-        for order in batch['orders'][:12]:
+        for order, stand in _first_departures(batch['orders'], self.stage_assignments):
             key = order.get('vehicle')
             if key:
                 start = self.truck_commands[key][2] if key in self.truck_commands else key
                 approach = next(step for step in order['steps'] if step['operation'] == 'approach')
-                target = self.order_station(order['id'], approach['target_device'])
+                target = stand or self.order_station(order['id'], approach['target_device'])
                 road = self.legs.get((start, target))
                 leaves_parking = start == key
             else:
@@ -256,9 +326,14 @@ class EdgeRoadLayout:
                 departures.append((road, leaves_parking))
         for (first, leave_a), (second, leave_b) in combinations(departures, 2):
             both_leaving = leave_a and leave_b
-            reservations._clashes(first, second, local_crossings=both_leaving)
+            # The other initial movements are gate entries. Like claim(),
+            # use local arbitration between a gate entry and a departure.
+            reservations._clashes(first, second, local_crossings=leave_a or leave_b)
             if both_leaving:
                 reservations._clashes(first, second, parking=True, local_crossings=True)
+                reservations.exit_turn_limit(first, second, 0.)
+                reservations.exit_turn_limit(second, first, 0.)
+                reservations.turn_zones(first, second)
             yield
         if flush := getattr(self.roads, 'flush_cached_routes', None):
             flush()
@@ -295,10 +370,17 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
         self.stops, self.legs, self.scene_faults = {}, {}, {}
         self.truck_commands = {}
         self.truck_detours, self.detour_retry = {}, {}
+        self.pending_detours = {}
+        self.quay_returns = {}
+        self.return_options, self.return_timings = {}, {}
         self.batch = None
         self.steps = {}
         self.loads = {}
+        self.offloaded_orders = set()
+        self.cleared_trucks = set()
         self.boxes = {}
+        self.truck_box_sources = {}
+        self.truck_numbers = {}
         self.cargo_sources = {}
         self.external_routes = {}
         self.external_trucks = {}
@@ -387,7 +469,7 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
             yield from self.registry.prepare(self, aliases)
             yield
         self.prepare_phase = '正在绑定停车场集卡模型'
-        self.traffic = EdgeRoadTraffic(_in_truck_parking, reserve_legs=True)
+        self.traffic = EdgeRoadTraffic(_in_truck_parking, reserve_legs=True, planner=self.road_executor)
         self.truck_beacons.retarget(*self.trucks.begin_batch())
         if self.registry:
             self.registry.hide_originals(self.registry.profiles, self.trucks.layer)
@@ -415,13 +497,14 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
         self.steps = {(order['id'], step['device'], step['operation']): step
                       for order in (batch or {}).get('orders', ()) for step in order.get('steps', ())}
         loads = {order['vehicle']: order['container'] for order in (batch or {}).get('orders', ())
-                 if order.get('vehicle') and order.get('location') == order['vehicle']}
+                 if order.get('vehicle') and order.get('location') == order['vehicle']
+                 and order['id'] not in self.offloaded_orders}
         for key in self.loads.keys() | loads.keys():
             if self.loads.get(key) != loads.get(key):
                 self.show_load(key, loads.get(key))
         self.loads = loads
 
-    def bind_cargo_model(self, cargo, container):
+    def bind_cargo_model(self, cargo, container, *, truck=False):
         # Gate imports arrive on an external truck carrying a standard ISO20.
         mesh_path = self.cargo_sources.get(container, MODELS + '/C20_' + PAINTS[0])
         if not self.stage.GetPrimAtPath(mesh_path):
@@ -439,18 +522,25 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                     parent = seat.GetPath()
                 geom = self.stage.OverridePrim(parent.AppendChild('Geometry'))
                 geom.GetReferences().SetReferences([Sdf.Reference('', mesh_path)])
-        cargo.GetPrim().GetReferences().SetReferences([Sdf.Reference('', template)])
-        cargo.GetPrim().SetInstanceable(True)
+        paint = (self.stage.GetPrimAtPath(mesh_path).GetParent().GetAttribute('ship:geometryPath').Get()
+                 if mesh_path.endswith('/Geometry') else mesh_path)
+        # Crane transfers own a moving frame. On the truck the shared box
+        # instance and its stencil are siblings mounted on the same seat.
+        parent = cargo.GetPath().GetParentPath() if truck else cargo.GetPath()
+        model = cargo.GetPrim() if truck else UsdGeom.Xform.Define(self.stage, parent.AppendChild('Body')).GetPrim()
+        model.GetReferences().SetReferences([Sdf.Reference('', template)])
+        model.SetInstanceable(True)
+        return number_box(self.stage, parent, container, 20, paint or '')
 
-    def show_load(self, key, container):
-        # A session-only cargo model inherits the moving truck's measured deck
-        # transform. The dispatcher's acknowledged custody owns its visibility.
-        if not container and key not in self.boxes:
-            return
+    def _prepare_truck_box(self, key, container):
+        # An empty seat can carry a hidden prototype without claiming custody.
+        # A custom manifest can reuse the same vehicle with a different model.
         with Usd.EditContext(self.stage, self.layer):
             if key not in self.boxes:
                 truck = self.trucks.vehicles[key]
                 cargo = UsdGeom.Xform.Define(self.stage, truck['prim'].GetPath().AppendChild('ProtocolLoad'))
+                cargo.CreateVisibilityAttr().Set(UsdGeom.Tokens.invisible)
+                cargo.GetPrim().CreateAttribute('iecs:container', Sdf.ValueTypeNames.String).Set('')
                 yaw = truck['heading']
                 seat = self.trucks.short_slot_forward('front')
                 floor = truck['floor'] + Gf.Vec3d(math.cos(yaw)*seat, math.sin(yaw)*seat, 0.)
@@ -459,11 +549,30 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                 cargo.AddTransformOp().Set(matrix)
                 self.boxes[key] = cargo
             cargo = self.boxes[key]
-            if container and cargo.GetPrim().GetAttribute('iecs:container').Get() != container:
-                self.bind_cargo_model(cargo, container)
+            source = (self.cargo_sources.get(container), container)
+            if self.truck_box_sources.get(key) != source:
+                label = self.bind_cargo_model(cargo, container, truck=True)
+                if key not in self.truck_numbers:
+                    label.AddTransformOp().Set(cargo.GetLocalTransformation())
+                    self.truck_numbers[key] = label.CreateVisibilityAttr(UsdGeom.Tokens.invisible)
+                self.truck_box_sources[key] = source
+
+    def show_load(self, key, container):
+        if container:
+            self._prepare_truck_box(key, container)
+        elif key not in self.boxes:
+            return
+        cargo = self.boxes[key]
+        visibility = UsdGeom.Tokens.inherited if container else UsdGeom.Tokens.invisible
+        identity = cargo.GetPrim().GetAttribute('iecs:container')
+        visible = cargo.GetVisibilityAttr()
+        if identity.Get() == (container or '') and visible.Get() == visibility:
+            return
+        with Usd.EditContext(self.stage, self.layer), Sdf.ChangeBlock():
             cargo.GetPrim().SetDisplayName(container or '空载')
-            cargo.GetPrim().CreateAttribute('iecs:container', Sdf.ValueTypeNames.String).Set(container or '')
-            cargo.CreateVisibilityAttr().Set(UsdGeom.Tokens.inherited if container else UsdGeom.Tokens.invisible)
+            identity.Set(container or '')
+            visible.Set(visibility)
+            self.truck_numbers[key].Set(visibility)
 
     def truck_route(self, row):
         key = row['id']
@@ -489,6 +598,8 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
         elif prior and row['operation'] in ('stage', 'approach') and source == key:
             source = prior[2]
         leg = self.prepare_leg(source, target)
+        if row.get('return_lane'):
+            leg = self.return_options[row['commandId']][row['return_lane']]
         leg = self.truck_detours.get(command, leg)
         self.truck_commands[key] = command, source, target
         return source, target, leg
@@ -527,6 +638,9 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                     for name, source in (('direct', direct), ('staged', origin)):
                         if source != target and (name == 'direct' or source != direct):
                             routes[name] = wire_path(plan.prepare_leg(source, target))
+                    for name, leg in plan.return_options.get(command, {}).items():
+                        if name != 'direct':
+                            routes[name] = wire_path(leg)
                     plan.navigation[command] = routes
                     origin = target
                     yield
@@ -561,7 +675,17 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                 cancelled.set()
                 future.cancel()
 
+        self.offloaded_orders.clear()
+        self.cleared_trucks.clear()
+        self.quay_approvals.clear()
+        self.detour_retry.clear()
+        for work in self.pending_detours.values():
+            work.cancel()
+        self.pending_detours.clear()
+        self.quay_returns.clear()
+        self.truck_detours.clear()
         self.navigation = plan.navigation
+        self.return_options, self.return_timings = plan.return_options, plan.return_timings
         self.roads = plan.roads
         self.stops.update(plan.stops)
         self.legs.update(plan.legs)
@@ -571,6 +695,23 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
         self.staged_timings, self.stage_assignments = plan.staged_timings, plan.stage_assignments
         self.prepare_phase = '正在校准岸桥船上箱位和吊具行程'
         yield from self.quay_handoffs.prepare(batch, timings)
+        # Ship and yard stock identities are now known. Share the layout
+        # generator's frame budget so pickups need no scene graph rebuilds.
+        self.prepare_phase = '正在准备交接箱模型'
+        prepared = set()
+        for order in batch['orders']:
+            self.yard_handoffs.prepare_box(order)
+            key = order.get('vehicle')
+            if not key and (key := order.get('external_vehicle')) and key not in self.external_trucks:
+                entry = self.external_routes[order['id']]['entry']
+                x, y, ground, yaw = entry.samples[0]
+                self._spawn_external(key, (x, y, ground + self.trucks.deck_height), yaw, hidden=True)
+                yield
+            if key and key not in prepared:
+                if key not in self.boxes or self.boxes[key].GetVisibilityAttr().Get() == UsdGeom.Tokens.invisible:
+                    self._prepare_truck_box(key, order['container'])
+                prepared.add(key)
+            yield
 
     def bind_external_trucks(self, batch):
         if self.registry:
@@ -608,14 +749,51 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                     departures[key] = route
         return departures
 
+    def _quay_bypass(self, key, command, progress, destination, carriageway, poses, now):
+        token, route = command.token, command.route
+        distance = progress.distance
+        if work := self.pending_detours.get(token):
+            if not work.done():
+                return None
+            del self.pending_detours[token]
+            candidate = work.result()
+            # The truck can continue advancing while the worker searches.
+            # Discard a passed junction, a moved queue or a newly blocked lane.
+            if (candidate and candidate.original is route and distance <= candidate.join
+                    and quay_blocked(route, distance, carriageway, poses, key, 97.)
+                    and not quay_blocked(candidate, distance, carriageway, poses, key, 85. + candidate.join - distance)):
+                return candidate
+        retry_at, previous = self.detour_retry.get(token, (0., None))
+        if not carriageway or now < retry_at:
+            return None
+        x, y = route.pose(distance)[:2]
+        nearby = tuple((other, p) for other, p in poses.items()
+                       if other != key and math.hypot(p[0]-x, p[1]-y) < 125.)
+        situation = route, distance, nearby
+        self.detour_retry[token] = now + 2., situation
+        if situation == previous:
+            return None
+        if self.road_executor is None:
+            return blocked_quay_detour(self.roads, route, distance, destination, carriageway, poses, key)
+        if not quay_blocked(route, distance, carriageway, poses, key, 97.):
+            return None
+        # Leave the render loop free. Plan a little ahead for a moving truck,
+        # but start exactly at the current pose for a stationary one.
+        join = min(route.length, distance + 12.) if key in self.traffic.moving else distance
+        self.pending_detours[token] = self.road_executor.submit(
+            plan_quay_bypass, self.roads, route, join, destination, carriageway, poses.copy(), key)
+        return None
+
     def advance_traffic(self, state):
         self.travel_approvals, self.gate_approvals, self.traffic_wait = {}, {}, {}
         commands = {}
         starts_at_handoff = {}
-        orders = (state.get('job_batch') or {}).get('orders', ())
+        batch = state.get('job_batch') or {}
+        orders = batch.get('orders', ())
         stopped = {order['id'] for order in orders if order['status'] in STOPPED_ORDERS or order['status'] == 'completed'}
         for row in state['devices']:
             if (row['role'] != 'AIV' or not row.get('online') or row['status'] == 'fault'
+                    or (batch.get('run_id') and row.get('runId') != batch['run_id'])
                     or row.get('orderId') in stopped
                     or 'requested_progress' not in row or not row.get('commandId')):
                 continue
@@ -630,9 +808,7 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
             commands[key] = RoadCommand(('AIV', row['commandId']), leg,
                                         row['requested_progress'], row['duration_s'], parking,
                                         handoff=target != key, next_route=self.next_routes.get(row['commandId']),
-                                        egress=(source != key and row['operation'] in ('transport', 'return')
-                                                and (row.get('runId'), row['commandId'])
-                                                not in getattr(self, 'truck_detours', {})))
+                                        egress=source != key and row['operation'] in ('transport', 'return'))
             if source != key and leg:
                 prior = self.traffic.progress.get(key)
                 if not prior or prior.token != commands[key].token or prior.fraction < 1.:
@@ -669,21 +845,29 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                 continue
             source, target = self.truck_commands[key][1:]
             carriageway = self.roads._quay_docks.get(self.stops[source])
-            if not carriageway or now < self.detour_retry.get(command.token, 0.):
-                continue
-            self.detour_retry[command.token] = now + 2.
-            detour = blocked_quay_detour(self.roads, command.route, progress.distance,
-                                         self.stops[target], carriageway, poses, key)
+            detour = self._quay_bypass(key, command, progress, self.stops[target], carriageway, poses, now)
             if detour:
                 self.truck_detours[(row['runId'], row['commandId'])] = detour
                 commands[key] = RoadCommand(command.token, detour, command.requested, command.duration,
-                                            command.parking, command.handoff, command.next_route, False)
+                                            command.parking, command.handoff, command.next_route, command.egress)
                 # Reclaim the changed path before moving along it.
                 progress.admitted, progress.egress = False, ()
                 starts_at_handoff[key] = detour
         departures = self._waiting_departures(orders, gates)
         departures.update(starts_at_handoff)
         for key, actual in self.traffic.step(commands, poses, seconds, departures).items():
+            route = commands[key].route
+            if commands[key].parking == 'arrive' and hasattr(route, 'bridge_x'):
+                task = actual.token[1]
+                record = self.quay_returns.setdefault(task, dict(
+                    vehicle=key, start_s=now, planned_x=round(route.bridge_x, 1), wait_s=0.))
+                if 'crossing_x' not in record:
+                    x, y = quay_coordinates(route.pose(actual.distance)[:2])
+                    if y < 700.:
+                        record.update(crossing_x=round(x, 1), elapsed_s=round(now-record['start_s'], 2))
+                    elif key not in self.traffic.moving and actual.waiting:
+                        record['wait_s'] += seconds
+                        record['last_wait'] = actual.waiting
             if actual.waiting:
                 self.traffic_wait[key] = actual.waiting
             if not actual.admitted:
@@ -693,8 +877,25 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
             else:
                 self.travel_approvals[actual.token[1]] = actual.fraction
 
+    def _spawn_external(self, key, deck, yaw, *, hidden=False):
+        profile = self.registry.profiles.get(key) if self.registry else None
+        prim = self.trucks.spawn(key, deck, yaw, instance_body=True, registry_profile=profile)
+        self.truck_beacons.mount(key, prim)
+        with Usd.EditContext(self.stage, self.layer):
+            if not profile:
+                prim.CreateAttribute('vehicle:type', Sdf.ValueTypeNames.String, custom=True).Set('external_truck')
+                record = self.stage.GetPrimAtPath('/World/PortMapData/Equipment/' + prim.GetName())
+                record.SetDisplayName(key)
+            if hidden:
+                # A prepared truck is neither visible nor a traffic obstacle
+                # until the gate controller admits its entry.
+                UsdGeom.Imageable(prim).MakeInvisible()
+                self.external_trucks[key] = None
+
     def apply_external_traffic(self, state):
         motions = state.get('gate_motions') or {}
+        if not motions and not self.external_trucks:
+            return 0
         orders = (state.get('job_batch') or {}).get('orders', ())
         active = {}
         stopped = set()
@@ -714,49 +915,74 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
             if truck and motion and legs and not (motion['leg'] == 'exit' and motion['done']):
                 active[truck] = (order, motion, legs[motion['leg']])
         updated = 0
-        with Usd.EditContext(self.stage, self.layer):
-            for key in self.external_trucks.keys() - active.keys() - stopped:
-                if self.external_trucks[key] is not None:
-                    self.show_load(key, None)
+        for key in self.external_trucks.keys() - active.keys() - stopped:
+            if self.external_trucks[key] is not None:
+                self.show_load(key, None)
+                with Usd.EditContext(self.stage, self.layer):
                     UsdGeom.Imageable(self.trucks.vehicles[key]['prim']).MakeInvisible()
-                    self.external_trucks[key] = None
-                    updated += 1
-            for key, (order, motion, leg) in active.items():
-                progress = motion['progress']
-                container = order['container'] if order['location'] == key else None
-                previous = self.external_trucks.get(key)
-                sample = (order['id'], motion['leg'], progress, container)
-                if previous == sample:
-                    continue
-                x, y, ground, yaw = leg.pose_at_progress(progress)
-                deck = (x, y, ground + self.trucks.deck_height)
-                if key not in self.external_trucks:
-                    profile = self.registry.profiles.get(key) if self.registry else None
-                    prim = self.trucks.spawn(key, deck, yaw, instance_body=True, registry_profile=profile)
-                    self.truck_beacons.mount(key, prim)
-                    if not profile:
-                        prim.CreateAttribute('vehicle:type', Sdf.ValueTypeNames.String, custom=True).Set('external_truck')
-                        record = self.stage.GetPrimAtPath('/World/PortMapData/Equipment/' + prim.GetName())
-                        record.SetDisplayName(key)
-                else:
-                    if previous is None:
-                        UsdGeom.Imageable(self.trucks.vehicles[key]['prim']).MakeVisible()
-                    self.trucks.move(key, deck, yaw)
-                if (previous[-1] if previous else None) != container:
-                    self.show_load(key, container)
-                self.external_trucks[key] = sample
+                self.external_trucks[key] = None
                 updated += 1
+        moves = []
+        for key, (order, motion, leg) in active.items():
+            progress = motion['progress']
+            # A gate motion can be visible before the next order snapshot.
+            # Never put a box already lifted by an RTG back on the chassis.
+            container = (order['container'] if order['location'] == key
+                         and order['id'] not in self.offloaded_orders else None)
+            previous = self.external_trucks.get(key)
+            sample = (order['id'], motion['leg'], progress, container)
+            if previous == sample:
+                continue
+            x, y, ground, yaw = leg.pose_at_progress(progress)
+            deck = (x, y, ground + self.trucks.deck_height)
+            if key not in self.external_trucks:
+                self._spawn_external(key, deck, yaw)
+            else:
+                if previous is None:
+                    with Usd.EditContext(self.stage, self.layer):
+                        UsdGeom.Imageable(self.trucks.vehicles[key]['prim']).MakeVisible()
+                moves.append((key, deck, yaw))
+            if (previous[-1] if previous else None) != container:
+                self.show_load(key, container)
+            self.external_trucks[key] = sample
+            updated += 1
+        if moves:
+            with Sdf.ChangeBlock():
+                for key, deck, yaw in moves:
+                    self.trucks.move(key, deck, yaw)
         return updated
+
+    def _commit_poses(self, trucks, yard_changed=False, quay_changed=False):
+        # Only existing Sdf specs are written here. Route lookup, contact
+        # checks, loading cargo and creating prims must stay outside the block.
+        with Sdf.ChangeBlock():
+            for key, pose, yaw, sample in trucks:
+                self.trucks.move(key, pose, yaw)
+                self.last[key] = sample
+            if yard_changed:
+                self.yard_instances.flush()
+            if quay_changed:
+                self.quay.flush()
 
     def apply_jobs(self, state):
         self.index_orders(state.get('job_batch'))
+        run = (state.get('job_batch') or {}).get('run_id')
         self.advance_traffic(state)
         changed = self.apply_external_traffic(state)
         yard_changed = quay_changed = 0
+        trucks = []
         for row in state['devices']:
-            if not row.get('online') or not row.get('commandId') or row['status'] == 'fault':
+            # A new layout can precede the next HTTP readback from an idle
+            # truck. Its old lane belongs to the previous batch.
+            if (not row.get('online') or not row.get('commandId') or row['status'] == 'fault'
+                    or (run and run != row.get('runId'))):
                 continue
             key, operation, progress = row['id'], row['operation'], row['progress']
+            if trucks and row['role'] != 'AIV':
+                # Preserve readback order if a crane checks contact after a
+                # truck has reached its dock in this same frame.
+                self._commit_poses(trucks)
+                trucks.clear()
             if row['role'] == 'RTG' and row['commandId'] in self.yard_handoffs.commands:
                 try:
                     yard_changed += self.yard_handoffs.advance(row)
@@ -764,6 +990,15 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                     self.scene_faults[key] = str(error)
                 else:
                     self.scene_faults.pop(key, None)
+                    if operation == 'place':
+                        command = row['commandId']
+                        handoffs = self.yard_handoffs
+                        timeline = handoffs.active[command][1]
+                        elapsed = handoffs.applied_time[command]
+                        if elapsed >= timeline[4]:
+                            self.offloaded_orders.add(handoffs.commands[command][0]['id'])
+                        if elapsed >= timeline[5]:
+                            self.cleared_trucks.add(command)
             elif row['role'] == 'STS' and row['commandId'] in self.quay_handoffs.plans:
                 try:
                     fraction, updated = self.quay_handoffs.apply(row)
@@ -771,6 +1006,12 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                     self.scene_faults[key] = str(error)
                 else:
                     self.quay_approvals[row['commandId']] = fraction
+                    if operation == 'place':
+                        plan = self.quay_handoffs.plans[row['commandId']]
+                        if fraction >= plan['stops'][4]:
+                            self.offloaded_orders.add(plan['order']['id'])
+                        if fraction >= plan['stops'][5]:
+                            self.cleared_trucks.add(row['commandId'])
                     quay_changed += updated
                     self.scene_faults.pop(key, None)
             elif operation in ('stage', 'approach', 'transport', 'return') and row['role'] == 'AIV':
@@ -787,15 +1028,10 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                     self.scene_faults[key] = str(error)
                     continue
                 self.scene_faults.pop(key, None)
-                self.trucks.move(key, pose, yaw)
-                self.last[key] = sample
+                trucks.append((key, pose, yaw, sample))
                 changed += 1
-        if yard_changed:
-            with Sdf.ChangeBlock():
-                self.yard_instances.flush()
-        if quay_changed:
-            with Sdf.ChangeBlock():
-                self.quay.flush()
+        if trucks or yard_changed or quay_changed:
+            self._commit_poses(trucks, yard_changed, quay_changed)
         if self.truck_beacons:
             self.truck_beacons.update(state, self.traffic_wait, self.travel_approvals, self.gate_approvals)
         return changed + yard_changed + quay_changed
@@ -896,11 +1132,14 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
                 while next(work) != 'waiting' and time.perf_counter() < deadline:
                     pass
             except StopIteration:
+                if self.scene.registry:
+                    self.fleet.registry_devices = self.scene.registry.state(self.scene.paths)
                 self.fleet.finish_layout(run, timings, gates,
                                          traffic_conflicts=getattr(self.scene, 'traffic_conflicts', {}),
                                          quay_lanes=self.scene.quay_lanes.numbers(),
                                          staged_timings=self.scene.staged_timings,
-                                         stage_assignments=self.scene.stage_assignments, navigation=self.scene.navigation)
+                                         stage_assignments=self.scene.stage_assignments, navigation=self.scene.navigation,
+                                         return_timings=self.scene.return_timings)
                 self.layout_work = None
             except (KeyError, ValueError) as error:
                 self.fleet.finish_layout(run, {}, {}, f'联测路线校验失败：{error}')
@@ -920,7 +1159,10 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
                      getattr(self.scene, 'quay_approvals', {}))
         traffic = getattr(self.scene, 'traffic', None)
         self.fleet.acknowledge_scene(run, approvals, getattr(self.scene, 'gate_approvals', {}),
-                                     waits=self.scene.traffic_wait, moving=len(traffic.moving) if traffic else 0,
+                                     cleared_trucks=getattr(self.scene, 'cleared_trucks', ()),
+                                     quay_returns=getattr(self.scene, 'quay_returns', None),
+                                     waits={k: display_wait(v, self.fleet.registry_devices) for k, v in self.scene.traffic_wait.items()},
+                                     moving=len(traffic.moving) if traffic else 0,
                                      moving_ids=traffic.moving if traffic else ())
         return changed
 
@@ -933,7 +1175,7 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
             for order in batch.get('orders', ()):
                 truck = order.get('vehicle') or order.get('external_vehicle')
                 reason = self.scene.traffic_wait.get(truck) if order['status'] == 'running' else None
-                orders.append(dict(order, wait_reason=reason) if reason else order)
+                orders.append(dict(order, wait_reason=display_wait(reason, self.fleet.registry_devices)) if reason else order)
             batch = dict(batch, orders=orders)
         ready = state['ready'] and self.setup is None
         layout = state.get('job_layout') or {}
@@ -951,6 +1193,8 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
         if self.scene.registry:
             vehicle_paths = {key: self.scene.trucks.path(key) for key in self.scene.external_trucks}
             registry = self.scene.registry.state(self.scene.paths | vehicle_paths)
+            if registry and not self.fleet.owner:
+                self.fleet.registry_devices = registry
         else:
             registry = {}
         for row in fleet['devices']:
@@ -959,7 +1203,7 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
             if row['role'] == 'AIV':
                 row['container_on_vehicle'] = self.scene.loads.get(row['id'])
             if reason := self.scene.traffic_wait.get(row['id']):
-                row['traffic_wait'] = reason
+                row['traffic_wait'] = display_wait(reason, registry)
         fleet.update(status=status, phase=phase, completed_count=batch.get('completed', 0),
                      visual_issues=self.scene.scene_faults.copy())
         external.update(mode='edge_protocol_fleet', status=status, phase=phase, job_batch=batch,
@@ -1012,7 +1256,7 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
             prim = None
         if prim and status != 'completed':
             registry = self.external.snapshot().get('registry_devices', {}).get(subject, {})
-            name = registry.get('registry_number') or prim.GetDisplayName() or subject
+            name = registry.get('display_name') or registry.get('registry_number') or prim.GetDisplayName() or subject
             label = f'{name} · {label}'
         stop = scene.stops.get(subject) or scene.stops.get(order.get('source_device'))
         center = Gf.Vec3d(stop[0], stop[1], stop[2] + 1.5) if stop else None

@@ -1,11 +1,12 @@
 """Render the surveyed quay cranes with four batched USD point instancers."""
 from pathlib import Path
 import math
-from pxr import Gf, Sdf, Usd, UsdGeom, Vt
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade, Vt
 from smartport.agent_panel import imported_sts
 from smartport.agent_panel.imported_sts_spreader import Spreader
 
 from usd_motion_properties import attribute_spec, create_focus_bounds
+from waisi_crane_detail import STS_DIAMETER_M, attach_running_gear
 
 
 BAKED_QUAY = Path(__file__).resolve().parents[1] / 'assets/sts/waigaoqiao_edge_quay.usdc'
@@ -33,6 +34,7 @@ QUAY = '/World/WaigaoqiaoEdgeFleet/Quay'
 class _Instances:
     def __init__(self, stage, layer, name, library, template_cable):
         self.positions, self.rotations, self.scales = [], [], []
+        self.pose_dirty = self.shape_dirty = False
         self.layer = layer
         basis = library.GetAttributeAtPath('/' + name + '.iecs:bakedBasis')
         self.inverse_baked_basis = basis.default.GetInverse() if basis else None
@@ -44,7 +46,7 @@ class _Instances:
             # segment axis so its two ends and diameter follow the old poses.
             scale = UsdGeom.XformCache().GetLocalToWorldTransform(template_cable.GetPrim()).TransformDir(
                 Gf.Vec3d.XAxis()).GetLength()
-            radius = template_cable.GetWidthsAttr().Get()[0] * scale / 2.
+            radius = max(STS_DIAMETER_M, template_cable.GetWidthsAttr().Get()[0] * scale) / 2.
             sides = 8
             points = [Gf.Vec3f(radius * math.cos(2. * math.pi * i / sides),
                                radius * math.sin(2. * math.pi * i / sides), z)
@@ -61,9 +63,15 @@ class _Instances:
             UsdGeom.PrimvarsAPI(mesh).CreatePrimvar(
                 'displayColor', Sdf.ValueTypeNames.Color3fArray, UsdGeom.Tokens.uniform
             ).Set([color[0]] * sides)
+            if library.GetPrimAtPath('/HoistRope'):
+                rope = UsdShade.Material.Define(stage, path.AppendChild('HoistRope'))
+                rope.GetPrim().GetReferences().AddReference(library.identifier, '/HoistRope')
+                UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(rope)
         else:
             proto = UsdGeom.Xform.Define(stage, path).GetPrim()
             proto.GetReferences().AddReference(library.identifier, '/' + name)
+            if name == 'Gantry':
+                attach_running_gear(proto, 'STS')
         self.instancer.CreatePrototypesRel().SetTargets([path])
 
     def append_pose(self, matrix):
@@ -86,6 +94,7 @@ class _Instances:
         self.rotation_spec = self.layer.GetAttributeAtPath(rotations.GetPath())
         self.half_rotation_spec = self.layer.GetAttributeAtPath(compatible.GetPath())
         self.scale_spec = self.layer.GetAttributeAtPath(scales.GetPath())
+        self.pose_dirty = self.shape_dirty = False
 
 
 class QuayEncoder:
@@ -152,29 +161,47 @@ class QuayEncoder:
                 self.ops.append((op, pose, local))
                 self.readbacks.append(attribute_spec(layer, crane.GetPath().AppendProperty('sts:' + axis + 'Position'),
                                                       Sdf.ValueTypeNames.Double, custom=True))
+        self.last_axes = (None, None, None)
         self.set_axes(self.state['gantry'], self.state['trolley'], self.state['hoist'])
 
     def set_axes(self, gantry, trolley, hoist):
+        axes = gantry, trolley, hoist
+        previous = self.last_axes
+        if axes == previous:
+            return
         drift = hoist - self.home
         body = self.gantry * gantry
         cart = body + self.trolley * trolley
         raised = Gf.Vec3d(0., 0., drift)
-        self.batch['Gantry'].positions[self.index] = Gf.Vec3f(self.body_origin + body)
-        self.batch['Trolley'].positions[self.index] = Gf.Vec3f(self.body_origin + cart)
+        if gantry != previous[0]:
+            self.batch['Gantry'].positions[self.index] = Gf.Vec3f(self.body_origin + body)
+            self.batch['Gantry'].pose_dirty = True
+        if gantry != previous[0] or trolley != previous[1]:
+            self.batch['Trolley'].positions[self.index] = Gf.Vec3f(self.body_origin + cart)
+            self.batch['Trolley'].pose_dirty = True
         if 'Hoist' in self.batch:
             self.batch['Hoist'].positions[self.index] = Gf.Vec3f(self.hoist_origin + cart + raised)
+            self.batch['Hoist'].pose_dirty = True
         cables = self.batch['Cables']
+        cables.pose_dirty = True
         for i in range(4):
             pos = self.index * 4 + i
             bottom = self.ends[2*i] + raised
-            direction = self.ends[2*i+1] - bottom
             cables.positions[pos] = Gf.Vec3f(bottom + cart)
+            # Translation preserves each wire's direction and length.
+            if hoist == previous[2]:
+                continue
+            cables.shape_dirty = True
+            direction = self.ends[2*i+1] - bottom
             cables.rotations[pos] = Gf.Quatf(Gf.Rotation(Gf.Vec3d.ZAxis(), direction).GetQuat())
             cables.scales[pos] = Gf.Vec3f(1., 1., direction.GetLength())
-        for (spec, rest, direction), travel, readback, value in zip(
-                self.ops, (gantry, trolley, drift), self.readbacks, (gantry, trolley, hoist)):
+        for (spec, rest, direction), travel, readback, value, old in zip(
+                self.ops, (gantry, trolley, drift), self.readbacks, axes, previous):
+            if value == old:
+                continue
             spec.default = rest * Gf.Matrix4d(1).SetTranslate(direction * travel)
             readback.default = value
+        self.last_axes = axes
 
 
 class QuayPointFleet:
@@ -230,8 +257,13 @@ class QuayPointFleet:
 
     def flush(self):
         for group in self.groups.values():
-            group.position_spec.default = Vt.Vec3fArray(group.positions)
+            if group.pose_dirty:
+                group.position_spec.default = Vt.Vec3fArray(group.positions)
+                group.pose_dirty = False
         cables = self.groups['Cables']
+        if not cables.shape_dirty:
+            return
         cables.rotation_spec.default = Vt.QuatfArray(cables.rotations)
         cables.half_rotation_spec.default = Vt.QuathArray([Gf.Quath(q) for q in cables.rotations])
         cables.scale_spec.default = Vt.Vec3fArray(cables.scales)
+        cables.shape_dirty = False

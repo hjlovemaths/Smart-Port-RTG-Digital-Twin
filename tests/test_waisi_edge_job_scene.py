@@ -11,6 +11,21 @@ sys.path[:0] = [str(ROOT / name) for name in ('services', 'omniverse/scripts', '
                  'omniverse/extensions/smartport.agent_panel')]
 
 
+def test_departure_warm_up_tracks_resource_availability_without_mutating_the_plan():
+    pytest.importorskip('pxr.Usd')
+    from waigaoqiao_iecs_edge_jobs import _first_departures
+
+    def order(vehicle, crane):
+        return dict(vehicle=vehicle, steps=[dict(operation='stage', command_id=vehicle),
+                    dict(operation='pick', device=crane, source=vehicle)])
+
+    orders = [order('a', 'STS1'), order('b', 'STS1'), order('c', 'STS1'), order('d', 'STS2')]
+    slots = dict(a='bay', b='bay', c='bay')
+    assert list(_first_departures(orders, slots)) == [(orders[0], None), (orders[1], 'bay'), (orders[3], None)]
+    assert len(list(_first_departures(orders, slots, limit=2))) == 2
+    assert all('stage_departure' not in job for job in orders)
+
+
 def test_cancel_during_route_preparation_never_installs_the_partial_plan(monkeypatch):
     pytest.importorskip('pxr.Usd')
     from concurrent.futures import ThreadPoolExecutor
@@ -231,6 +246,23 @@ def test_real_feedback_controls_truck_cranes_and_carried_container(monkeypatch):
         assert not scene.loads and not scene.scene_faults
         assert (scene.trucks.deck('AIV01') - home).GetLength() < .01
         completed = {order['id']: order for order in runtime.external.snapshot()['job_batch']['orders']}
+        # All three 3M/3N turn connectors must lead to this truck's own bay.
+        from waigaoqiao_iecs_routes import PARKING_RETURN_LANES, _parking_local
+        returned = completed[job['id']]['steps'][-1]
+        token = returned['command_id']
+        variants = scene.return_options[token]
+        assert variants.keys() == PARKING_RETURN_LANES.keys()
+        assert returned['return_lane'] == 'direct'
+        assert issued['return']['roadPlanning'] == scene.navigation[token]['direct']
+        for name, leg in variants.items():
+            assert scene.roads.uses_return_lane(leg.samples, PARKING_RETURN_LANES[name])
+            assert leg.samples[0] == variants['direct'].samples[0]
+            assert leg.samples[-1] == scene.stops['AIV01']
+            assert scene.return_timings[token][name] == leg.travel_time
+            sample = min((_parking_local(p) for p in leg.samples), key=lambda p: abs(p[0] + 145.))
+            assert sample[1] == pytest.approx({'direct': -73.4, 'middle': -77., 'outer': -80.7}[name], abs=.25)
+        assert all(s['command_id'] in scene.cleared_trucks for o in completed.values()
+                   for s in o['steps'] if s['operation'] == 'place')
         quay_stop = scene.order_station(job['id'], job['qc'])
         yard_stop = scene.order_station(job['id'], job['rtg'])
         assert completed[job['id']]['quay_lane'] == scene.quay_lanes.numbers()[job['id']]

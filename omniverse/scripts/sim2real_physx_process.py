@@ -57,11 +57,16 @@ def solve(install, payload):
                 print(f'[Sim2Real PhysX] Worker exited with {result.returncode}\n{log_tail}', flush=True)
                 raise Sim2RealError('PhysX 解算失败，请查看应用控制台。', 502)
             data = json.loads(output_path.read_bytes())
-            frames = data.get('frames', []) if isinstance(data, dict) else []
-            if (not isinstance(frames, list) or len(frames) < 2 or data.get('engine') != 'PhysX'
-                    or not isinstance(frames[-1], dict) or not frames[-1].get('complete')
-                    or not math.isfinite(frames[-1].get('time', math.nan))):
-                raise Sim2RealError('PhysX 未返回完整的抓放箱轨迹。', 502)
+            expected = [(data, payload.get('antiSway', False))]
+            if payload.get('compare') and isinstance(data, dict):
+                expected.append((data.get('controlled'), True))
+            for take, enabled in expected:
+                frames = take.get('frames', []) if isinstance(take, dict) else []
+                if (not isinstance(frames, list) or len(frames) < 2 or take.get('engine') != 'PhysX'
+                        or take.get('antiSway') is not enabled
+                        or not isinstance(frames[-1], dict) or not frames[-1].get('complete')
+                        or not math.isfinite(frames[-1].get('time', math.nan))):
+                    raise Sim2RealError('PhysX 未返回完整的抓放箱轨迹。', 502)
             json.dumps(data, allow_nan=False)
             return data
     except subprocess.TimeoutExpired as error:

@@ -1,7 +1,7 @@
 """Populate the surveyed parking parcel south of 4J with trucks and AIVs."""
 
 from dataclasses import dataclass
-from math import cos, degrees, radians, sin, tan
+from math import cos, degrees, pi, radians, sin, tan
 from os.path import relpath
 from pathlib import Path
 
@@ -46,6 +46,20 @@ ROWS = (
     ParkingRow("AGV", -22., -7., True, (8, 15)),
     ParkingRow("AGV", -49., -34., False, (7, 18)),
 )
+
+
+def extra_truck_stalls(count):
+    """Same painted stalls, in dispatch order, for startup and return routes."""
+    for row in ROWS:
+        if row.group != 'Truck' or count <= 0:
+            continue
+        free = [i for i in range(STALL_COUNT) if i not in row.occupied]
+        needed = min(count, len(free))
+        for n in range(needed):
+            index = free[n * len(free) // needed]
+            yield (STALL_START + (index + .5) * STALL_PITCH, (row.bottom + row.top) / 2,
+                   -STALL_ANGLE if row.faces_south else pi - STALL_ANGLE)
+        count -= needed
 
 
 def world_point(x, y):
@@ -118,13 +132,12 @@ def vehicle_frames():
 def vehicle_numbers(group, number):
     """Stencil coordinates measured on the original meshes, before scaling."""
     if group == "Truck":
-        faces = text_faces(number, .24, lambda u, v: (u, -2.65 + v, 1.0615))
+        faces = text_faces(number, .24, lambda u, v: (-u, -2.65 - v, 1.0615))
         for side in (-1, 1):
             faces.extend(text_faces(number, .11, lambda u, v: (side * .5015, -2.66 + side * u, .52 + v)))
         return faces
-    # The flat bands on the AGV deck lie either side of its raised center
-    # spine. The vertical side skirts share a constant asset Z.
-    faces = text_faces(number, 50., lambda u, v: (-u, 243.2, -106. + v))
+    # The AGV's nose is +X and its upper surface is Y-up.
+    faces = text_faces(number, 36., lambda u, v: (-849. + v, 243.2, u))
     for side in (-1, 1):
         faces.extend(text_faces(number, 68., lambda u, v: (side * u, 243. + v, side * 222.)))
     return faces

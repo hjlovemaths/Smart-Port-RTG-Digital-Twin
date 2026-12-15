@@ -59,4 +59,12 @@ def create_sample_20ft(stage, layer, row=4):
         body.CreateDisplayColorAttr([Gf.Vec3f(.337, .082, .045)])
         fittings = UsdGeom.Xform.Define(stage, prim.GetPath().AppendChild('UpperFittings'))
         add_top_corner_castings(stage, fittings.GetPrim(), 20, top)
+        if stage.GetPrimAtPath('/World/ContainerMarkings/Ink'):
+            from port_container_markings import demo_number, number_box
+
+            model.CreateVisibilityAttr('invisible')
+            fittings.CreateVisibilityAttr('invisible')
+            shell = stage.DefinePrim(prim.GetPath().AppendChild('Body'), 'Mesh')
+            shell.GetReferences().AddInternalReference('/World/PortPopulation/Models/C20_oxide_red')
+            number_box(stage, prim.GetPath(), demo_number(861000 + row), 20, 'oxide_red')
     return prim

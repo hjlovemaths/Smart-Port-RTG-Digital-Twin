@@ -3,39 +3,59 @@
 
   const find = (id) => document.getElementById(id);
   const endpoint = '/api/sim2real';
+  const grab = find('grab');
+  const shipScan = find('ship-scan');
+  const yardScan = find('yard-scan');
+  const grabVisible = () => !grab.hidden && !document.hidden;
   const form = find('parameters-form');
   const frame = find('viewport-frame');
+  const compareButton = find('compare-button');
   const runButton = find('run-button');
+  const singleMode = find('anti-sway');
   const openButton = find('open-button');
-  const cameraButtons = [...document.querySelectorAll('[data-camera]')];
-  const playbackButtons = [...document.querySelectorAll('[data-action]')];
-  const stages = [...document.querySelectorAll('[data-stages]')];
+  const cameraButtons = [...grab.querySelectorAll('[data-camera]')];
+  const playbackButtons = [...grab.querySelectorAll('[data-action]')];
+  const replayButtons = [...grab.querySelectorAll('[data-replay]')];
+  const windowButtons = [...grab.querySelectorAll('[data-window]')];
+  const stages = [...grab.querySelectorAll('[data-stages]')];
   const plotSeconds = 20;
   const pollDelay = 700;
   const labels = {
     connecting: '正在连接', offline: '连接中断', closed: '视口未连接', opening: '正在开启视口',
-    ready: '待开始', solving: 'PhysX 解算中', playing: '运行中', settle: '停稳观摆',
+    ready: '待开始', solving: 'PhysX 解算中', playing: '运行中', settle: '落箱判定',
     paused: '已暂停', complete: '已完成', error: '仿真异常',
   };
   const parameterGroups = [
-    ['集装箱与绳索', [
+    ['吊载与测量', [
       ['massKg', '集装箱总重', 'kg', 24000, 2500, 36000, 100],
       ['ropeLengthM', '转运绳长', 'm', 10.5, 6, 10.8, 0.1],
       ['ropeDamping', '摆动阻尼', 's⁻¹', 0.23, 0.05, 0.8, 0.01],
+      ['sensorDelayMs', '防摇反馈延迟', 'ms', 80, 0, 300, 10],
     ]],
     ['风场', [
-      ['windSpeedMps', '风速', 'm/s', 10, 0, 25, 0.5],
+      ['windSpeedMps', '平均风速', 'm/s', 10, 0, 25, 0.5],
       ['windDirectionDeg', '风向', '°', 90, 0, 359, 1],
+      ['gustMps', '阵风幅值', 'm/s', 0, 0, 6, 0.5],
     ], '风向按吹向填写，0° 为大车正向，90° 为小车正向。'],
-    ['运行速度', [
+    ['小车与起升', [
       ['trolleySpeedMps', '小车速度', 'm/s', 2, 0.2, 3, 0.1],
-      ['hoistSpeedMps', '吊具升降速度', 'm/s', 1, 0.2, 1, 0.1],
-    ], '大车固定在同一贝位。'],
+      ['trolleyAccelMps2', '小车加速度', 'm/s²', 0.65, 0.2, 1.2, 0.05],
+      ['hoistSpeedMps', '吊具升降速度', 'm/s', 1, 0.2, 1, 0.05],
+    ]],
   ];
 
+  const advanced = new Set(['gustMps', 'sensorDelayMs', 'trolleyAccelMps2']);
+  const videoExample = {
+    massKg: 24000, ropeLengthM: 7.5, ropeDamping: 0.16, windSpeedMps: 4, windDirectionDeg: 90,
+    trolleySpeedMps: 1, trolleyAccelMps2: 0.3, hoistSpeedMps: 0.65, sensorDelayMs: 80, gustMps: 1,
+  };
   const inputs = buildInputs();
   const drafts = new Set();
   let state = null;
+  let legacy = false;
+  let zoomStop = false;
+  let chartRange = null;
+  let chartKey = '';
   let sawInitialState = false;
   let pending = '';
   let commandError = '';
@@ -77,8 +97,12 @@
         suffix.id = `${key}-unit`;
         suffix.textContent = unit;
         input.title = `${min}–${max} ${unit}`;
+        if (key === 'sensorDelayMs') input.title += '，摆角传感器的反馈延迟仅影响防摇控制';
         input.setAttribute('aria-describedby', suffix.id);
-        input.addEventListener('input', () => drafts.add(key));
+        input.addEventListener('input', () => {
+          drafts.add(key);
+          renderDraft();
+        });
         control.append(input, suffix);
         field.append(label, control);
         grid.append(field);
@@ -89,11 +113,50 @@
         const hint = document.createElement('p');
         hint.className = 'parameter-hint';
         hint.textContent = hintText;
+        const gustHint = document.createElement('span');
+        gustHint.id = 'gust-hint';
+        gustHint.textContent = ' 转运第 0.5–4.5 秒出现一次同向阵风，峰值为平均风速加阵风幅值。';
+        hint.append(gustHint);
         fieldset.append(hint);
       }
       find('parameter-groups').append(fieldset);
     }
     return fields;
+  }
+
+  function renderDraft() {
+    let changed = false;
+    for (const [key, input] of inputs) {
+      const dirty = drafts.has(key) && !(legacy && advanced.has(key)) &&
+        input.valueAsNumber !== state?.parameters?.[key];
+      input.closest('.field').classList.toggle('changed', dirty);
+      changed ||= dirty;
+    }
+    find('discard-draft').hidden = !changed || !state?.streamReady;
+    find('discard-draft').disabled = inputs.get('massKg').disabled;
+    find('draft-indicator').hidden = !changed;
+    text('draft-indicator', state?.status === 'solving' ? '正在求解新工况，画面和数据仍为上一轮。' :
+      state?.streamReady ? '高亮参数为草稿，重新求解后生效。' : '工况已暂存，连接成功后可求解。');
+  }
+
+  function loadExample(overrides) {
+    for (const [, fields] of parameterGroups) {
+      for (const [key, , , value] of fields) {
+        inputs.get(key).value = overrides[key] ?? value;
+        drafts.add(key);
+      }
+    }
+    renderDraft();
+  }
+
+  function syncInputs() {
+    for (const [key, input] of inputs) {
+      const value = state.parameters?.[key];
+      if (!Number.isFinite(value)) continue;
+      // While a solve is pending the server still reports the previous take's parameters.
+      if (state.status !== 'solving' && input.valueAsNumber === value) drafts.delete(key);
+      if (!drafts.has(key) && input.valueAsNumber !== value) input.value = value;
+    }
   }
 
   async function request(path, options = {}) {
@@ -138,7 +201,7 @@
 
   function renderStream() {
     const online = Boolean(state) && stateFailures === 0;
-    const shouldStream = online && state.streamReady && !document.hidden;
+    const shouldStream = online && state.streamReady && grabVisible();
     if (!shouldStream) {
       stopStream();
       frameFailures = 0;
@@ -163,9 +226,10 @@
     const spec = find('stream-spec');
     spec.hidden = !visible;
     if (visible) {
-      const {width, height, fps} = state.render || {};
+      const {width, height, fps, captureFps} = state.render || {};
       const size = `${width || frame.naturalWidth} × ${height || frame.naturalHeight}`;
-      setText(spec, Number.isFinite(fps) ? `${size} · 目标 ${fps} fps` : size);
+      const rate = captureFps > 0 ? ` · 采集 ${captureFps.toFixed(1)} fps` : '';
+      setText(spec, Number.isFinite(fps) ? `${size}${rate} · 目标 ${fps} fps` : size);
       return;
     }
 
@@ -189,6 +253,10 @@
     const canControl = online && state.controller && state.streamReady;
     const canAct = canControl && !pending && status !== 'solving';
     const canEdit = canAct && status !== 'playing';
+    const canPrepare = canEdit || (!state?.streamReady && !pending);
+    const supportsComparison = state?.capabilities?.antiSway === true;
+    const solving = status === 'solving' || pending === 'run' || pending === 'compare';
+    const comparison = state?.comparison;
     const needsConnection = !online || status === 'closed' || status === 'opening' || !state.streamReady || !state.controller;
     find('connection-controls').hidden = !needsConnection;
     openButton.disabled = Boolean(pending) || (online && status === 'opening');
@@ -196,9 +264,42 @@
       online && state.streamReady && !state.controller ? '申请控制' : '连接仿真视口';
     text('control-status', online && state.streamReady ? (state.controller ? '控制模式' : '观看模式') : '视口未连接');
 
+    compareButton.hidden = legacy;
+    compareButton.disabled = !canEdit || !supportsComparison;
+    find('single-mode').hidden = legacy;
+    find('gust-hint').hidden = legacy;
+    find('preset-note').hidden = legacy;
+    for (const id of ['gust-example', 'video-example']) {
+      find(id).hidden = legacy;
+      find(id).disabled = !canPrepare;
+    }
+    singleMode.disabled = !canPrepare;
+    runButton.classList.toggle('primary', legacy);
     runButton.disabled = !canEdit;
-    runButton.textContent = status === 'solving' || pending === 'run' ? '正在解算…' : '求解并播放';
-    for (const [, input] of inputs) input.disabled = !canEdit;
+    text('run-button', legacy ? (solving ? '正在解算…' : '求解并播放') : '单次求解');
+    text('solve-hint', legacy ? '当前服务仅支持单次求解。升级并重启仿真服务后可使用防摇对比。' :
+      !online || !state.streamReady ? '正在等待仿真服务，可先设置工况。' :
+      solving ? (status === 'solving' && state.message || 'PhysX 正在求解，请稍候。') :
+      !state.controller ? '观看模式下可查看本轮数据，申请控制后可操作。' :
+      status === 'playing' ? '回放中，暂停后可修改参数并重新求解。' :
+      '先播放关闭防摇的轨迹，再播放开启防摇的轨迹。');
+    for (const [key, input] of inputs) {
+      const omit = legacy && advanced.has(key);
+      input.closest('.field').hidden = omit;
+      input.disabled = !canPrepare || omit;
+    }
+    renderDraft();
+    find('replay-controls').hidden = !comparison;
+    const mode = state?.antiSway ? 'on' : 'off';
+    const take = find('take-label');
+    take.hidden = !supportsComparison || !state.streamReady;
+    take.dataset.mode = mode;
+    setText(take, state?.antiSway ? '防摇开启' : '防摇关闭');
+    for (const button of replayButtons) {
+      button.disabled = !canAct || !comparison;
+      button.setAttribute('aria-pressed', String(mode === button.dataset.replay));
+    }
+    find('from-stop').disabled = !canAct;
     for (const button of cameraButtons) {
       button.disabled = !canAct;
       button.setAttribute('aria-pressed', String(state?.camera === button.dataset.camera));
@@ -223,12 +324,22 @@
   function renderTelemetry() {
     const connected = Boolean(state) && stateFailures === 0;
     const mode = stateFailures ? 'offline' : pending === 'open' && !state?.streamReady ? 'opening' :
-      pending === 'run' ? 'solving' : state?.status === 'playing' && state.phase === 'settle' ? 'settle' : state?.status || 'connecting';
+      pending === 'run' || pending === 'compare' ? 'solving' :
+      state?.status === 'playing' && state.phase === 'settle' ? 'settle' : state?.status || 'connecting';
     const badge = find('run-state');
     badge.dataset.status = mode;
     setText(badge, labels[mode] || '等待仿真');
     const {sway = {}, velocity = {}, time, duration, peakSway, ropeLength, attached, phase, phaseLabel} = connected ? state : {};
     text('scene-phase', phaseLabel || labels[mode] || '等待仿真');
+    const gate = find('landing-status');
+    const landing = state?.landing;
+    gate.hidden = !(connected && Number.isFinite(landing?.amplitude) && ['transfer', 'settle', 'dropLower'].includes(phase));
+    if (!gate.hidden) {
+      const cm = v => number(v * 100, 1);
+      const status = phase === 'dropLower' ? '已放行' : phase === 'transfer' ? '转运中' :
+        '连续达标 ' + number(landing.stableS) + ' / 0.30 s';
+      setText(gate, `${status}　余摆幅 ${cm(landing.amplitude)} / 5.5 cm　摆速 ${cm(landing.speed)} / 5 cm/s　对位偏差 ${cm(landing.error)} / 5.5 cm`);
+    }
     text('scene-time', Number.isFinite(time) ? `${number(time, 1)} / ${number(duration, 1)} s` : '—');
     text('scene-offset', Number.isFinite(sway.offset) ? `${number(sway.offset)} m` : '—');
     text('scene-angle', Number.isFinite(sway.angleDeg) ? `${number(sway.angleDeg)}°` : '—');
@@ -267,24 +378,139 @@
       `${((time - start) / plotSeconds * 1000).toFixed(1)},${(95 - offset / limit * 94).toFixed(1)}`).join(' '));
   }
 
+  function change(before, after, unit) {
+    if (!Number.isFinite(before) || !Number.isFinite(after)) return '—';
+    const delta = after - before;
+    if (Math.abs(delta) < 1e-8) return '持平';
+    const direction = delta > 0 ? '增加' : '减少';
+    // A zero baseline has no defined percentage. Report an absolute amount instead.
+    const relative = unit !== 's' && before > 0;
+    const amount = relative ? Math.abs(delta) / before * 100 : Math.abs(delta);
+    const digits = relative ? 1 : unit === 'm' ? 3 : 2;
+    const value = amount < 10 ** -digits ? '不足 ' + 10 ** -digits : number(amount, digits);
+    return direction + ' ' + value + (relative ? '%' : ' ' + unit);
+  }
+
+  function renderResults({off, on, periodS}) {
+    const adaptive = Number.isFinite(off.waitS) && Number.isFinite(on.waitS);
+    const rows = [
+      ...(adaptive ? [
+      ['stopAmplitudeM', '停车余摆幅', 'm'],
+      ['stopSpeedMps', '停车摆速', 'm/s'],
+      ['stopErrorM', '停车对位偏差', 'm'],
+      ] : [
+      ['swingPpM', '停车峰峰值', 'm'],
+      ['settleRmsM', '停车均方根', 'm'],
+      ['settlePeakM', '停车水平峰值', 'm'],
+      ]),
+      ['peakM', '转运水平峰值', 'm'],
+      ['transferS', '转运耗时', 's'],
+      ...(adaptive ? [['waitS', '停车等待', 's']] : []),
+      ['cycleS', '整轮耗时', 's'],
+    ];
+    find('comparison-rows').replaceChildren(...rows.map(([key, label, unit]) => {
+      const row = document.createElement('tr');
+      const name = document.createElement('th');
+      name.scope = 'row';
+      name.textContent = label + ' (' + unit + ')';
+      row.append(name);
+      for (const take of [off, on]) {
+        const value = document.createElement('td');
+        value.textContent = number(take[key], unit === 's' ? 2 : 3);
+        row.append(value);
+      }
+      const delta = document.createElement('td');
+      delta.textContent = change(off[key], on[key], unit);
+      delta.className = on[key] < off[key] ? 'decrease' : on[key] > off[key] ? 'increase' : '';
+      row.append(delta);
+      return row;
+    }));
+    const headline = adaptive ? '停车等待' + change(off.waitS, on.waitS, 's') :
+      '停车后峰峰值' + change(off.swingPpM, on.swingPpM, 'm');
+    text('quick-result', headline + '　查看对比 ↓');
+    find('quick-result').dataset.change = on.cycleS > off.cycleS ? 'increase' : 'decrease';
+    text('comparison-summary', headline +
+      '，整轮耗时' + change(off.cycleS, on.cycleS, 's') + '。估计摆动周期 ' + number(periodS) + ' s。');
+    const values = parameterGroups.flatMap(([, fields]) => fields.map(([key, label, unit]) =>
+      label + ' ' + (state.parameters?.[key] ?? '—') + ' ' + unit));
+    text('take-parameters', '本轮对比工况　' + values.join('，'));
+  }
+
+  function drawTraces({off, on}) {
+    const traces = [off, on].map(take => take.trace.filter(([t, y]) =>
+      Number.isFinite(t) && Number.isFinite(y) && (!zoomStop || t >= 0)));
+    const end = Math.max(...traces.map(trace => trace.at(-1)?.[0] || 0.01));
+    text('wait-end', '+' + number(end) + ' s');
+    let start = 0;
+    let peak = 0;
+    for (const trace of traces) {
+      for (const [t, y] of trace) {
+        start = Math.min(t, start);
+        peak = Math.max(Math.abs(y), peak);
+      }
+    }
+    const limit = Math.max(0.01, Math.ceil(peak * 100) / 100);
+    const x = seconds => (seconds - start) * 1000 / (end - start);
+    chartRange = {start, x};
+    text('upper-limit', '+' + number(limit));
+    text('lower-limit', '−' + number(limit));
+    text('transfer-start', start < 0 ? number(start, 1) + ' s' : '');
+    find('stop-label').style.left = x(0) / 10 + '%';
+    find('stop-label').classList.toggle('at-start', start === 0);
+    find('stop-window').setAttribute('x', x(0));
+    find('stop-window').setAttribute('width', 1000 - x(0));
+    find('stop-line').setAttribute('x1', x(0));
+    find('stop-line').setAttribute('x2', x(0));
+    traces.forEach((trace, i) => {
+      const points = trace.map(([t, y]) => number(x(t), 1) + ',' + number(100 - y / limit * 100, 2));
+      find(i ? 'trace-on' : 'trace-off').setAttribute('points', points.join(' '));
+    });
+  }
+
+  function renderComparison() {
+    const comparison = state?.comparison;
+    find('comparison').hidden = !comparison;
+    find('quick-result').hidden = !comparison || state.status === 'solving';
+    text('comparison-heading', state?.status === 'solving' ? '上一轮防摇效果对比' : '防摇效果对比');
+    if (!comparison) {
+      chartKey = '';
+      return;
+    }
+    const key = JSON.stringify([comparison, state.parameters, zoomStop]);
+    if (chartKey !== key) {
+      renderResults(comparison);
+      drawTraces(comparison);
+      chartKey = key;
+    }
+    const take = state.antiSway ? comparison.on : comparison.off;
+    const seconds = state.time - take.stopS;
+    const playhead = find('playhead');
+    const active = !stateFailures && seconds >= chartRange.start && seconds <= take.trace.at(-1)?.[0];
+    playhead.toggleAttribute('hidden', !active);
+    if (active) {
+      playhead.setAttribute('x1', chartRange.x(seconds));
+      playhead.setAttribute('x2', chartRange.x(seconds));
+    }
+  }
+
   function render() {
     renderControls();
     renderTelemetry();
+    renderComparison();
     renderStream();
   }
 
   function acceptState(next) {
     if (typeof next.status !== 'string') throw new Error('Omniverse 状态响应不可用。');
-    const foreground = !document.hidden;
+    const foreground = grabVisible();
     const shouldOpen = foreground && !sawInitialState && !pending &&
       (next.status === 'closed' || (next.streamReady && !next.controller));
     if (foreground) sawInitialState = true;
+    if (next.antiSway !== state?.antiSway) samples = [];
+    if (next.streamReady) legacy = next.capabilities?.antiSway !== true;
     state = next;
     stateFailures = 0;
-    for (const [key, input] of inputs) {
-      const value = state.parameters?.[key];
-      if (!drafts.has(key) && Number.isFinite(value) && input.valueAsNumber !== value) input.value = value;
-    }
+    syncInputs();
     captureSample(state);
     render();
     if (shouldOpen) void send('open');
@@ -292,11 +518,11 @@
 
   function schedulePoll(delay) {
     clearTimeout(pollTimer);
-    if (!document.hidden) pollTimer = setTimeout(poll, delay);
+    if (grabVisible()) pollTimer = setTimeout(poll, delay);
   }
 
   async function poll() {
-    if (document.hidden || stateRequest) return;
+    if (!grabVisible() || stateRequest) return;
     const controller = new AbortController();
     stateRequest = controller;
     const deadline = setTimeout(() => controller.abort(), 4500);
@@ -333,10 +559,8 @@
       const result = await request(`${endpoint}/command`, {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({action, ...details})});
       if (action === 'open' && result.controller === false) commandError = '当前由另一个会话控制。可以继续观看画面。';
-      if (action === 'run') {
-        drafts.clear();
-        samples = [];
-      }
+      if (['run', 'compare', 'replay'].includes(action)) samples = [];
+      if (result.status) acceptState(result);
     } catch (failure) {
       commandError = failure.message;
     } finally {
@@ -347,7 +571,7 @@
   }
 
   function respondToVisibility() {
-    if (document.hidden) {
+    if (!grabVisible()) {
       clearTimeout(pollTimer);
       const old = stateRequest;
       stateRequest = null;
@@ -358,10 +582,45 @@
     }
   }
 
+  function selectModule() {
+    const active = [shipScan, yardScan].find(page => location.hash === '#' + page.id) || grab;
+    for (const page of [grab, shipScan, yardScan]) page.hidden = page !== active;
+    for (const link of document.querySelectorAll('.workbench-nav a')) {
+      if (link.hash === '#' + active.id) {
+        link.setAttribute('aria-current', 'page');
+        document.title = link.textContent + ' · Sim2Real';
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    }
+    if (active !== grab) sawInitialState = false;
+    respondToVisibility();
+    window.shipScan?.setActive(active === shipScan);
+    window.yardScan?.setActive(active === yardScan);
+  }
+
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (runButton.disabled || !form.reportValidity()) return;
-    send('run', {parameters: Object.fromEntries([...inputs].map(([key, input]) => [key, input.valueAsNumber]))});
+    const compare = !legacy && event.submitter !== runButton;
+    if ((compare ? compareButton : runButton).disabled || !form.reportValidity()) return;
+    const parameters = Object.fromEntries([...inputs].filter(([, input]) => !input.disabled)
+      .map(([key, input]) => [key, input.valueAsNumber]));
+    if (compare) send('compare', {parameters});
+    else send('run', legacy ? {parameters} : {parameters, antiSway: singleMode.checked});
+  });
+  find('gust-example').addEventListener('click', () => loadExample({gustMps: 2}));
+  find('video-example').addEventListener('click', () => loadExample(videoExample));
+  find('discard-draft').addEventListener('click', () => {
+    drafts.clear();
+    syncInputs();
+    renderDraft();
+  });
+  for (const button of replayButtons) button.addEventListener('click', () =>
+    send('replay', {antiSway: button.dataset.replay === 'on', fromStop: find('from-stop').checked}));
+  for (const button of windowButtons) button.addEventListener('click', () => {
+    zoomStop = button.dataset.window === 'stop';
+    for (const option of windowButtons) option.setAttribute('aria-pressed', String(option === button));
+    renderComparison();
   });
   openButton.addEventListener('click', () => send('open'));
   for (const button of cameraButtons) button.addEventListener('click', () => send('camera', {camera: button.dataset.camera}));
@@ -370,7 +629,8 @@
   frame.addEventListener('error', streamFailed);
   document.addEventListener('visibilitychange', respondToVisibility);
   window.addEventListener('pageshow', respondToVisibility);
+  window.addEventListener('hashchange', selectModule);
   checkSession();
   render();
-  refresh();
+  selectModule();
 })();

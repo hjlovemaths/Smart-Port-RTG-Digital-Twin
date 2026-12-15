@@ -14,6 +14,20 @@
     metersPerUnit = 1
     upAxis = "Z"
     subLayers = [
+        @waisi_crane_finishes.usdc@,
+        @waisi_markings.usdc@,
+        @waisi_vessel_detail.usdc@,
+        @waisi_crane_detail.usdc@,
+        @waisi_quay_lights.usdc@,
+        @waisi_west.usdc@,
+        @waisi_south.usdc@,
+        @waisi_parking_detail.usdc@,
+        @waisi_facades.usdc@,
+        @waisi_environment.usdc@,
+        @waisi_yard_wear.usdc@,
+        @waisi_bridges.usdc@,
+        @waisi_quay_detail.usdc@,
+        @waisi_river.usdc@,
         @waisi_quay_berths.usda@,
         @waisi_rtg220_row_spacing.usdc@,
         @../../outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda@
@@ -22,6 +36,26 @@
 
 over "World"
 {
+    over "KitDaylight"
+    {
+        over "DayHarborSky"
+        {
+            asset inputs:texture:file = @waisi_environment/sunflowers_puresky_4k.hdr@
+            color3f inputs:color = (0.91, 0.965, 1.08)
+            float inputs:intensity = 770
+            float3 xformOp:rotateXYZ = (0, 0, 305)
+            bool visibleInPrimaryRay = true
+        }
+        over "DaySun"
+        {
+            # A high neutral key light keeps paint legible under the harbor sky.
+            color3f inputs:color = (1, 1, 1)
+            float inputs:intensity = 920
+            float inputs:angle = 1.5
+            float inputs:specular = 0.9
+            float3 xformOp:rotateXYZ = (10, 19, 0)
+        }
+    }
     over "RTG_06"
     {
         token visibility = "invisible"
@@ -79,6 +113,31 @@ over "World"
             {
                 custom string smartPort:deviceId = "RTG_220"
                 custom string smartPort:operatingMode = "live"
+            }
+        }
+    }
+}
+
+# Apply distance haze only when Kit creates its viewport. Do not create another camera or render pass.
+over "Render"
+{
+    over "OmniverseKit"
+    {
+        over "HydraTextures"
+        {
+            over "omni_kit_widget_viewport_ViewportTexture_0"
+            {
+                token omni:rtx:background:source:type = "domeLight"
+                token omni:rtx:lights:visibilityOverride = "perLight"
+                bool omni:rtx:post:compositing:postTonemapBackgroundComposite = false
+                bool omni:rtx:fog:enabled = true
+                color3f omni:rtx:fog:color = (0.52, 0.63, 0.73)
+                float omni:rtx:fog:colorIntensity = 1
+                float omni:rtx:fog:distanceDensity = 0.096
+                float omni:rtx:fog:start:distance = 1650
+                float omni:rtx:fog:endDist = 3300
+                float omni:rtx:fog:height:density = 0
+                bool omni:rtx:fog:zUp:enabled = true
             }
         }
     }

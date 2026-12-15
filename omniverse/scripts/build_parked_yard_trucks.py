@@ -53,9 +53,9 @@ def add_roof_digits(stage, path, number):
     scale = min(1., .9/width)
     points = []
     for x1, y1, x2, y2 in strokes:
-        # Glyph coordinates run downward; USD roof coordinates run upward.
+        # Fleet ID reads left to right when the cab points up in plan.
         for x, y in ((x1,y2),(x2,y2),(x2,y1),(x1,y1)):
-            points.append(Gf.Vec3f((x-width/2)*scale, -2.415-y, 1.066))
+            points.append(Gf.Vec3f((width/2-x)*scale, -2.9+y, 1.066))
     mesh = UsdGeom.Mesh.Define(stage, path)
     mesh.GetPrim().CreateAttribute('vehicle:number', Sdf.ValueTypeNames.String).Set(number)
     mesh.CreatePointsAttr(points)

@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>抓箱仿真 · Sim2Real</title>
   <link rel="stylesheet" href="/static/smartport-sim2real.css">
+  <link rel="stylesheet" href="/static/smartport-ship-scan.css">
+  <link rel="stylesheet" href="/static/smartport-yard-scan.css">
+  <script src="/static/smartport-ship-scan-view.js" defer></script>
+  <script src="/static/smartport-ship-usd.js" defer></script>
+  <script src="/static/smartport-ship-scan.js" defer></script>
+  <script src="/static/smartport-yard-scan.js" defer></script>
   <script src="/static/smartport-sim2real.js" defer></script>
 </head>
 <body>
@@ -14,6 +20,11 @@
       <span class="brand-name">智慧港口</span>
       <span class="product-name">Sim2Real</span>
     </div>
+    <nav class="workbench-nav" aria-label="仿真模块">
+      <a href="#grab" aria-current="page">抓箱仿真</a>
+      <a href="#ship-scan">船扫仿真</a>
+      <a href="#yard-scan">堆场扫描系统</a>
+    </nav>
     <form class="session" action="/auth/logout" method="post">
       <a id="port-home" href="/" hidden>返回港区</a>
       <span id="session-user"></span>
@@ -21,11 +32,11 @@
     </form>
   </header>
 
-  <main>
+  <main id="grab">
     <header class="page-header">
       <div>
         <h1>抓箱仿真</h1>
-        <p>在 Omniverse 原生场景中控制 RTG220，观察固定贝位抓放箱和停车后的摆动。</p>
+        <p>在同一贝位、同一工况下，比较 RTG220 开关防摇时的吊具摆动和作业耗时。</p>
       </div>
       <div id="run-state" class="run-state" data-status="connecting" role="status">正在连接</div>
     </header>
@@ -34,12 +45,19 @@
       <section class="panel scene-panel" aria-labelledby="scene-heading">
         <div class="panel-header scene-header">
           <div>
-            <h2 id="scene-heading">RTG220 作业视图</h2>
+            <h2 id="scene-heading">RTG220 作业视图 <span id="take-label" hidden></span></h2>
             <p class="locations"><span>外四码头 4C 箱区</span><span>Omniverse 视口</span></p>
           </div>
-          <div class="camera-controls" role="group" aria-label="作业视角">
-            <button class="button button-small" type="button" data-camera="overview" aria-pressed="false" disabled>全景</button>
-            <button class="button button-small" type="button" data-camera="sway" aria-pressed="false" disabled>观摆视角</button>
+          <div class="scene-controls">
+            <div class="playback-controls" role="group" aria-label="时间轴控制">
+              <button class="button button-small" data-action="play" type="button" disabled>播放</button>
+              <button class="button button-small" data-action="pause" type="button" disabled>暂停</button>
+              <button class="button button-small" data-action="reset" type="button" disabled>复位</button>
+            </div>
+            <div class="camera-controls" role="group" aria-label="作业视角">
+              <button class="button button-small" type="button" data-camera="overview" aria-pressed="false" disabled>全景</button>
+              <button class="button button-small" type="button" data-camera="sway" aria-pressed="false" disabled>观摆视角</button>
+            </div>
           </div>
         </div>
         <div class="scene-stage">
@@ -60,9 +78,15 @@
           <li data-stages="pickLower grip">取箱锁定</li>
           <li data-stages="pickRaise">起升</li>
           <li data-stages="transfer">转运</li>
-          <li data-stages="settle">停稳观察</li>
+          <li data-stages="settle">落箱判定</li>
           <li data-stages="dropLower release clear">落箱解锁</li>
         </ol>
+        <p id="landing-status" class="hint" aria-live="polite" hidden></p>
+        <div class="replay-controls" id="replay-controls" role="group" aria-label="切换对比轨迹" hidden>
+          <label><input type="checkbox" id="from-stop" checked>从停车前 2 秒开始</label>
+          <button class="button button-small" data-replay="off" type="button" disabled>回放防摇关</button>
+          <button class="button button-small" data-replay="on" type="button" disabled>回放防摇开</button>
+        </div>
       </section>
 
       <aside class="panel parameters" aria-labelledby="parameters-heading">
@@ -74,19 +98,76 @@
           <button class="button" id="open-button" type="button">连接仿真视口</button>
         </div>
         <form id="parameters-form">
-          <div class="parameter-groups" id="parameter-groups"></div>
-          <p id="parameter-error" class="error" role="alert" hidden></p>
           <div class="run-controls">
-            <button class="button primary" id="run-button" type="submit" disabled>求解并播放</button>
-            <div class="playback-controls" role="group" aria-label="时间轴控制">
-              <button class="button" data-action="play" type="button" disabled>播放</button>
-              <button class="button" data-action="pause" type="button" disabled>暂停</button>
-              <button class="button" data-action="reset" type="button" disabled>复位</button>
+            <button class="button primary" id="compare-button" type="submit" disabled>一键对比</button>
+            <a id="quick-result" href="#comparison" hidden></a>
+            <p id="solve-hint" class="hint" role="status">正在连接仿真服务，可先设置工况。</p>
+            <div class="single-controls">
+              <label id="single-mode"><input type="checkbox" id="anti-sway" checked disabled>单次启用防摇</label>
+              <button class="button" id="run-button" type="submit" disabled>单次求解</button>
             </div>
           </div>
+          <p id="parameter-error" class="error" role="alert" hidden></p>
+          <div class="preset-controls" id="preset-controls">
+            <button class="button button-small" type="button" id="video-example">出箱节奏</button>
+            <button class="button button-small" type="button" id="gust-example">阵风 2 m/s</button>
+            <button class="button button-small" type="button" id="discard-draft" hidden>还原本轮</button>
+            <p class="hint" id="preset-note">出箱预设参考视频节奏，非现场标定。</p>
+          </div>
+          <p id="draft-indicator" class="hint" role="status" hidden></p>
+          <div class="parameter-groups" id="parameter-groups"></div>
         </form>
         <noscript><p class="error">启用 JavaScript 后可运行抓箱仿真。</p></noscript>
       </aside>
+
+      <section class="panel comparison" id="comparison" aria-labelledby="comparison-heading" hidden>
+        <div class="panel-header comparison-header">
+          <div>
+            <h2 id="comparison-heading">防摇效果对比</h2>
+            <p id="comparison-summary" role="status"></p>
+          </div>
+          <div class="chart-switch" role="group" aria-label="曲线时间范围">
+            <button type="button" class="button button-small" data-window="full" aria-pressed="true">转运及停车</button>
+            <button type="button" class="button button-small" data-window="stop" aria-pressed="false">停车至落箱</button>
+          </div>
+        </div>
+        <div class="comparison-body">
+          <div class="comparison-chart">
+            <div class="chart-key">
+              <strong>小车方向偏移 (m)</strong>
+              <span class="key-off">防摇关闭</span><span class="key-on">防摇开启</span>
+            </div>
+            <div class="comparison-plot">
+              <div class="chart-axis"><span id="upper-limit"></span><span>0</span><span id="lower-limit"></span></div>
+              <div class="chart-field">
+                <svg viewBox="0 0 1000 200" preserveAspectRatio="none" role="img" aria-label="以小车停车时刻为零点，两条曲线共用时间轴和偏移刻度">
+                  <rect id="stop-window" height="200" fill="#75e0df" fill-opacity=".06" />
+                  <path class="chart-grid" d="M0 0H1000M0 50H1000M0 150H1000M0 200H1000" />
+                  <path class="zero-line" d="M0 100H1000" />
+                  <line id="stop-line" y2="200" />
+                  <polyline id="trace-off" class="chart-trace" />
+                  <polyline id="trace-on" class="chart-trace" />
+                  <line id="playhead" y2="200" hidden />
+                </svg>
+                <div class="time-labels">
+                  <span id="transfer-start"></span>
+                  <span id="stop-label">0 s 停车</span>
+                  <span id="wait-end"></span>
+                </div>
+              </div>
+            </div>
+            <p class="hint">两条曲线按小车停车时刻对齐，正负值表示偏移方向。阴影为等待区，每条曲线在本组开始下降时结束。</p>
+          </div>
+          <div>
+            <table>
+              <thead><tr><th scope="col">指标</th><th scope="col">防摇关闭</th><th scope="col">防摇开启</th><th scope="col">开启后变化</th></tr></thead>
+              <tbody id="comparison-rows"></tbody>
+            </table>
+            <p class="hint">停车指标取停车首个样本。两组均在余摆幅估计 ≤ 5.5 cm、摆速和箱体水平速度 ≤ 5 cm/s、对位偏差 ≤ 5.5 cm 连续满足 0.30 秒后开始下降。</p>
+          </div>
+        </div>
+        <p id="take-parameters"></p>
+      </section>
 
       <section class="panel telemetry" aria-labelledby="telemetry-heading">
         <div class="panel-header telemetry-header">
@@ -117,6 +198,238 @@
         </dl>
       </section>
     </div>
+  </main>
+  <main id="ship-scan" hidden>
+    <header class="page-header">
+      <div>
+        <h1>船扫仿真</h1>
+        <p>外四码头 · 主小车架海侧平台　110 号 EMX-1 激光雷达 + 104 号相机</p>
+      </div>
+      <div id="ss-state" class="run-state" role="status">等待加载</div>
+    </header>
+    <div class="workspace">
+      <div class="ss-stack">
+        <section class="panel" aria-labelledby="ss-title">
+          <div class="panel-header scene-header">
+            <div>
+              <h2 id="ss-title">船舶作业区</h2>
+              <p id="ss-subtitle">正在读取岸桥与船舶配载</p>
+            </div>
+            <div class="ss-modes" role="group" aria-label="船扫视图">
+              <button type="button" data-view="scene" aria-pressed="true">作业视图</button>
+              <button type="button" data-view="cloud" aria-pressed="false">激光点云</button>
+              <button type="button" data-view="vision" aria-pressed="false">相机识别</button>
+            </div>
+          </div>
+          <div id="ss-cameras">
+            <div class="ss-modes" role="group" aria-label="作业视图渲染方式">
+              <button type="button" data-renderer="usd" aria-pressed="true" title="浏览器连续绘制 USD 场景网格">流畅 · WebGL 2</button>
+              <button type="button" data-renderer="rtx" aria-pressed="false" title="由 Omniverse RTX 渲染每个采样帧">原生 · RTX</button>
+            </div>
+            <div class="ss-modes" role="group" aria-label="作业视角">
+              <button type="button" data-camera="overview" aria-pressed="true">全景</button>
+              <button type="button" data-camera="follow" aria-pressed="false">作业近景</button>
+              <button type="button" data-camera="mount" aria-pressed="false">雷达机位</button>
+            </div>
+            <p id="ss-fallback" role="status" hidden>流畅视图暂不可用，已切换至 Omniverse RTX。</p>
+          </div>
+          <div class="ss-motion">
+            <strong id="ss-pass">等待扫描</strong>
+            <span id="ss-fov">雷达视场 · 沿大车 ±10° · 沿小车 120°</span>
+          </div>
+          <div id="ss-player">
+            <div id="ss-stage" class="ss-stage ss-scene">
+              <canvas id="ss-usd" aria-label="WebGL 2 岸桥船扫连续回放" hidden></canvas>
+              <canvas id="ss-rtx" aria-label="Omniverse RTX 岸桥船扫作业回放" hidden></canvas>
+              <canvas id="ss-canvas" aria-label="激光点云和相机投影回放" hidden></canvas>
+              <div id="ss-cloud-empty" hidden>大车对贝中，停稳后开始采集点云。</div>
+              <div id="ss-frame-panel" hidden>
+                <p id="ss-frame-status" role="status"></p>
+                <button id="ss-retry" type="button" class="button button-small" hidden>重试</button>
+              </div>
+              <div id="ss-loading">正在生成扫描帧…</div>
+            </div>
+            <div class="ss-caption"><span id="ss-hint"></span><span id="ss-count"></span></div>
+            <div class="ss-controls">
+              <button id="ss-play" class="button primary" type="button" disabled>播放</button>
+              <button id="ss-rewind" class="button button-small" type="button" disabled>复位</button>
+              <input id="ss-seek" type="range" min="0" max="0" value="0" aria-label="扫描回放进度" disabled>
+              <output id="ss-time">0.00 / 0.00 s</output>
+              <select id="ss-rate" aria-label="回放倍速">
+                <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+                <option value="2">2×</option><option value="4">4×</option>
+              </select>
+              <button id="ss-fullscreen" class="button button-small" type="button" hidden>全屏</button>
+            </div>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="ss-profile-heading">
+          <div class="panel-header scene-header">
+            <div>
+              <h2 id="ss-profile-heading">船型轮廓</h2>
+              <p id="ss-profile-label">排号从陆侧到海侧排列，高度以甲板为零点。</p>
+            </div>
+            <div class="ss-legend"><span>目标贝</span><span>相邻贝最高点</span><span>保护底面</span></div>
+          </div>
+          <canvas id="ss-profile" aria-label="分排箱顶高度、目标排和吊具保护高度，单位米"></canvas>
+        </section>
+      </div>
+      <div class="ss-stack">
+        <section class="panel" aria-labelledby="ss-controls-title">
+          <div class="panel-header scene-header"><h2 id="ss-controls-title">扫描工况</h2>
+            <button class="button button-small" id="ss-landing-example" type="button">软着陆示例</button>
+            <button class="button button-small" id="ss-example" type="button">低空防撞示例</button>
+          </div>
+          <form id="ss-form">
+            <fieldset id="ss-fields" disabled>
+              <div class="ss-inputs">
+                <label class="ss-wide">作业模式<select name="mode">
+                  <option value="scan">全船宽往返扫描</option>
+                  <option value="landing">往返扫描后对排下放</option>
+                </select></label>
+                <label>岸桥<select name="crane">
+                  <option>STS_08</option><option>STS_09</option><option>STS_10</option><option>STS_11</option>
+                </select></label>
+                <label>扫描贝位<select name="bay"></select></label>
+                <label>锁具状态<select name="locked">
+                  <option value="false">开锁 · 空吊具</option><option value="true">闭锁 · 带箱</option>
+                </select></label>
+                <label>小车速度 (m/s)<input name="trolleySpeed" type="number" min="1" max="4" step="0.1" value="2" required></label>
+                <label>横移锁面高度 (m)<input name="travelHeight" type="number" min="6" max="21" step="0.1" value="16" required></label>
+                <label>防撞余量 (m)<input name="clearance" type="number" min="0.2" max="3" step="0.1" value="1" required></label>
+                <label hidden>目标排<select name="row" disabled></select></label>
+                <label hidden>下降速度 (m/s)<input name="hoistSpeed" type="number" min="0.5" max="2" step="0.1" value="1" required disabled></label>
+              </div>
+            </fieldset>
+            <p class="hint" id="ss-plan"></p>
+            <div class="ss-actions">
+              <button type="submit" class="button primary" id="ss-run">重新扫描</button>
+              <button type="button" class="button" id="ss-default">恢复默认</button>
+            </div>
+            <p id="ss-draft" hidden>参数已修改，重新扫描后生效。</p>
+            <p id="ss-error" role="alert" hidden></p>
+          </form>
+        </section>
+        <section class="panel" aria-labelledby="ss-plc-title">
+          <div class="panel-header scene-header">
+            <h2 id="ss-plc-title">模拟 PLC</h2><strong id="ss-phase">—</strong>
+          </div>
+          <dl class="ss-readings">
+            <div><dt>小车 / 大车位置</dt><dd id="ss-pos">—</dd></div>
+            <div><dt>大车速度</dt><dd id="ss-vy">—</dd></div>
+            <div><dt>扫描贝位 · 当前排</dt><dd id="ss-bay">—</dd></div>
+            <div><dt>当前排已识别贝位</dt><dd id="ss-observed">—</dd></div>
+            <div><dt>吊具当前长度</dt><dd id="ss-feet">—</dd></div>
+            <div><dt>锁面 / 保护底面</dt><dd id="ss-height">—</dd></div>
+            <div><dt>当前贝 / 邻贝净距</dt><dd id="ss-gap">—</dd></div>
+            <div hidden><dt>锁面或箱底垂直净距</dt><dd id="ss-landing">—</dd></div>
+            <div><dt>小车速度 / 限速</dt><dd id="ss-vx">—</dd></div>
+            <div hidden><dt>下降速度 / 限速</dt><dd id="ss-vz">—</dd></div>
+          </dl>
+          <p class="hint">净距沿小车运行方向计算，— 表示无侵入保护高度的障碍。仅仿真，不下发现场指令。</p>
+        </section>
+        <section class="panel">
+          <div class="panel-header"><h2>导出扫描结果</h2>
+            <p>导出当前帧及之前的点云、轮廓与限速记录。</p>
+          </div>
+          <div class="ss-actions">
+            <button class="button button-small" id="ss-ply" type="button" disabled>点云 PLY</button>
+            <button class="button button-small" id="ss-csv" type="button" disabled>轮廓与速度 CSV</button>
+          </div>
+        </section>
+      </div>
+    </div>
+    <p class="ss-notes">参考技术方案 §4.5。流畅模式用 WebGL 2 连续绘制 USD 场景网格，原生模式逐帧回放 Omniverse RTX 渲染结果。按外四 USD 场景包围盒计算激光首回波，按 CAD 相机位置投影并用模型标签模拟识别。视场、制动及软着陆参数为仿真设定。</p>
+  </main>
+  <main id="yard-scan" hidden>
+    <header class="page-header">
+      <div>
+        <h1>堆场集装箱扫描</h1>
+        <p id="ys-prompt">在 Omniverse 视图中点选一台 RTG，实时查看当前贝和相邻贝的堆高、坐标与顶层箱信息。</p>
+      </div>
+      <div class="run-state" id="ys-status" role="status" data-status="opening">正在连接</div>
+    </header>
+    <div class="ys-workspace">
+      <section class="panel" aria-labelledby="ys-heading">
+        <div class="panel-header scene-header">
+          <div>
+            <h2 id="ys-heading">外四码头 · 堆场总览</h2>
+            <p class="locations"><span>Omniverse RTX</span><span id="ys-source">设备选择</span></p>
+          </div>
+          <div class="camera-controls" id="ys-cameras" role="group" aria-label="扫描视角" hidden>
+            <button class="button button-small" type="button" data-ys-camera="follow">跟随</button>
+            <button class="button button-small" type="button" data-ys-camera="rear">C1 后右</button>
+            <button class="button button-small" type="button" data-ys-camera="front">C2 前左</button>
+            <button class="button button-small" type="button" data-ys-camera="cloud">点云</button>
+          </div>
+        </div>
+        <div class="ys-stage">
+          <img id="ys-frame" alt="Omniverse 外四码头实时堆场画面" hidden>
+          <canvas id="ys-image" width="1280" height="720" aria-label="堆场扫描点云" hidden></canvas>
+          <div class="stream-placeholder" id="ys-placeholder">
+            <strong id="ys-loading">正在打开堆场视口</strong>
+            <p id="ys-message">等待 Omniverse RTX 首帧</p>
+          </div>
+          <div id="ys-pins" role="group" aria-label="在堆场中选择 RTG" hidden></div>
+        </div>
+        <div class="ys-footer">
+          <span id="ys-caption">点击画面中的箱区标记开始扫描</span>
+          <label id="ys-overlay-label" hidden><input type="checkbox" id="ys-overlay" checked> 叠加点云</label>
+          <span id="ys-time"></span>
+        </div>
+        <p class="error" id="ys-error" role="alert" hidden></p>
+      </section>
+
+      <aside class="panel" id="ys-choose">
+        <div class="panel-header scene-header">
+          <h2>选择 RTG</h2><span id="ys-total" class="hint"></span>
+        </div>
+        <input id="ys-query" type="search" placeholder="搜索设备编号或箱区，如 220、4C" aria-label="按设备编号或箱区搜索">
+        <div id="ys-list"></div>
+        <p class="hint" id="ys-empty" hidden>没有匹配的设备</p>
+      </aside>
+
+      <aside class="panel" id="ys-results" hidden>
+        <div class="panel-header scene-header">
+          <h2>堆高分布 <small>米</small></h2>
+          <div class="camera-controls">
+            <button class="button button-small" type="button" id="ys-pause" disabled>暂停扫描</button>
+            <button class="button button-small" type="button" id="ys-change">更换设备</button>
+          </div>
+        </div>
+        <div class="ys-readings">
+          <div>当前贝<strong id="ys-bay">—</strong></div>
+          <div>最高堆高<strong id="ys-height">—</strong></div>
+          <div>点云数量<strong id="ys-count">—</strong></div>
+        </div>
+        <div id="ys-grid" aria-label="各贝位堆高，点击选择贝位"></div>
+        <p class="ys-legend hint"><span>空位</span><span>1 层</span><span>2 层</span><span>3 层及以上</span><span>— 未测得</span></p>
+        <div id="ys-mounts" hidden>
+          <table aria-label="小车相机仿真光心坐标，单位米">
+            <thead><tr><th>仿真光心 (m)</th><th>东 E</th><th>北 N</th><th>高 Z</th></tr></thead>
+            <tbody>
+              <tr id="ys-C1"><th>C1 后右</th><td></td><td></td><td></td></tr>
+              <tr id="ys-C2"><th>C2 前左</th><td></td><td></td><td></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </aside>
+    </div>
+    <section class="panel" id="ys-info" hidden>
+      <div class="panel-header scene-header">
+        <div><h2 id="ys-details">贝位明细</h2>
+          <p>坐标为箱顶中心的东、北、高，单位为米。40 尺箱跨两个物理槽，两个槽显示同一箱号。</p>
+        </div>
+        <div id="ys-tabs" class="camera-controls" role="group" aria-label="选择明细贝位"></div>
+      </div>
+      <div class="ys-scroll">
+        <table>
+          <thead><tr><th>排位</th><th>顶层箱号</th><th>箱型</th><th>层数</th><th>堆高 (m)</th><th>东 E</th><th>北 N</th><th>高 Z</th><th>回波点</th></tr></thead>
+          <tbody id="ys-rows"></tbody>
+        </table>
+      </div>
+    </section>
+    <p class="hint ys-note">YPSS · 按外四 RTG 的 CAD 机位仿真 L2–L5 激光雷达与 C1、C2 小车相机。点云来自 USD 堆垛表面，箱号读取场景标记。视场为仿真设定。</p>
   </main>
 </body>
 </html>

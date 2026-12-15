@@ -53,14 +53,17 @@ def vehicle_type(device_id, prim):
 
 
 def _texture(value, kind):
-    from PIL import Image, ImageDraw, ImageFont
-
-    name = hashlib.sha256((kind + '\n' + value).encode()).hexdigest()[:24] + '.png'
+    # Retain the full register entry on the prim but print just the fleet ID.
+    if kind == 'roof':
+        value = value.splitlines()[0]
+    name = hashlib.sha256(('v2\n' + kind + '\n' + value).encode()).hexdigest()[:24] + '.png'
     TEXTURES.mkdir(parents=True, exist_ok=True)
     path = TEXTURES / name
     if path.is_file():
         return path
-    fonts = ('C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/simhei.ttf',
+    from PIL import Image, ImageDraw, ImageFont
+
+    fonts = ('C:/Windows/Fonts/msyhbd.ttc', 'C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/simhei.ttf',
              '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
     font_path = next((font for font in fonts if Path(font).is_file()), None)
     paint = kind in PAINT_COLORS
@@ -71,12 +74,12 @@ def _texture(value, kind):
         foreground = PAINT_COLORS[kind]
         image = Image.new('RGBA', (width, height), (*ImageColor.getrgb(foreground), 0))
     else:
-        background, foreground = {'plate': ('#135c99', '#ffffff'), 'roof': ('#faedbe', '#17232b')}[kind]
+        background, foreground = {'plate': ('#ffcc25', '#131817'), 'roof': ('#ffdf54', '#121c20')}[kind]
         image = Image.new('RGB', (width, height), background)
     draw = ImageDraw.Draw(image)
-    if not paint:
-        draw.rounded_rectangle((6, 6, width - 7, height - 7), radius=12, outline=foreground, width=4)
-    size = 128 if paint else 88
+    if kind == 'plate':
+        draw.rounded_rectangle((6, 6, width - 7, height - 7), radius=12, outline=foreground, width=5)
+    size = 128 if paint else 116
     font = ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
     bounds = draw.multiline_textbbox((0, 0), value, font=font, align='center')
     scale = min((width - 36) / max(1, bounds[2] - bounds[0]),
@@ -98,10 +101,11 @@ def _texture(value, kind):
 def _quad(center, width, height, *, roof=False):
     x, y, z = center
     left, right = x - width / 2, x + width / 2
-    # Roof text reads from the cab front (-Y), with the quad facing up.
+    # The top of each roof glyph points toward the nose (-Y).
     bottom, top = ((y - height / 2, z), (y + height / 2, z)) if roof else (
         (y, z - height / 2), (y, z + height / 2))
-    return [(left, *bottom), (right, *bottom), (right, *top), (left, *top)]
+    points = [(left, *bottom), (right, *bottom), (right, *top), (left, *top)]
+    return points[2:] + points[:2] if roof else points
 
 
 def _face(center, right, up):
@@ -212,6 +216,15 @@ def _panel(stage, path, text, kind, points):
             raise ValueError(f'无法创建设备标牌材质：{path}')
 
 
+def tractor_panels(frame, detailed):
+    roof = _quad((0, -2.68, 1.064), .82, .132, roof=True)
+    plate = _quad((0, -3.175 if detailed else -3.130, .383 if detailed else .46), .31, .065)
+    if frame is not None:
+        roof = [frame.Transform(Gf.Vec3d(*p)) for p in roof]
+        plate = [frame.Transform(Gf.Vec3d(*p)) for p in plate]
+    return roof, plate
+
+
 def label_task_truck(truck, number, *, plate):
     """Place the live task number on the lane truck's front face or cab roof."""
     cab = truck.GetChild('RTG_Model_Lane_Truck').GetChild('white_cab_body')
@@ -222,12 +235,12 @@ def label_task_truck(truck, number, *, plate):
     # The native cab is Y-up and faces +Z. Author the decal in that frame.
     if plate:
         points = _face((x, low[1] + height * .15, high[2] + .004),
-                       (width * .17, 0, 0), (0, height * .045, 0))
+                       (width * .155, 0, 0), (0, height * .045, 0))
     else:
         points = _face((x, high[1] + .008, high[2] - depth * .43),
-                       (width * .38, 0, 0), (0, 0, -depth * .095))
+                       (-width * .38, 0, 0), (0, 0, depth * .077))
     _panel(truck.GetStage(), str(shell.GetPath().AppendChild('LiveVehicleNumber')),
-           number, 'plate' if plate else 'dark_letters', points)
+           number, 'plate' if plate else 'roof', points)
 
 
 class EquipmentLabels:
@@ -388,24 +401,28 @@ class EquipmentLabels:
                 prim.CreateAttribute('vehicle:type', Sdf.ValueTypeNames.String, custom=True).Set(profile['vehicle_type'])
                 vehicle_path = str(prim.GetPath())
                 parked = vehicle_path.startswith(PARKING + '/')
-                if vehicle_path.startswith((PARKING + '/AGVFleet/', PARKING + '/AIVFleet/')):
-                    bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render']).ComputeUntransformedBound(prim).ComputeAlignedRange()
-                    front = bounds.GetMin()[1]
-                    roof = bounds.GetMax()[2]
-                    number_quad = _quad((0, front + 1.02, roof + .025), 1.35, .38, roof=True)
-                    plate_quad = _quad((0, front - .016, .62), .88, .20)
+                if prim.GetChild('Body') and (prim.GetChild('Body').GetAttribute('xformOp:transform:aivFrame')
+                                              or vehicle_path.startswith((PARKING + '/AGVFleet/', PARKING + '/AIVFleet/'))):
+                    body = prim.GetChild('Body')
+                    frame = UsdGeom.Xformable(body).GetLocalTransformation()
+                    # Keep the number clear of the loaded front seat and beacon.
+                    number_quad = [frame.Transform(Gf.Vec3d(x, 243.2, z)) for x,z in
+                                   [(-878,-80), (-878,80), (-820,80), (-820,-80)]]
+                    plate_quad = [frame.Transform(Gf.Vec3d(1017., y, z)) for y,z in
+                                  [(77,65), (77,-65), (110,-65), (110,65)]]
                 else:
-                    number_quad = _quad((0, -2.68, 1.071), .88, .40, roof=True)
-                    plate_quad = _quad((0, -3.130, .46), .572, .143)
-                    if parked:
-                        frame = UsdGeom.Xformable(prim.GetChild('Body')).GetLocalTransformation()
-                        number_quad = [frame.Transform(Gf.Vec3d(*point)) for point in number_quad]
-                        plate_quad = [frame.Transform(Gf.Vec3d(*point)) for point in plate_quad]
+                    body = prim.GetChild('Body')
+                    detailed = body and body.GetChild('Components')
+                    framed = parked or (body and body.GetAttribute('xformOp:transform:parkingFrame'))
+                    frame = UsdGeom.Xformable(body).GetLocalTransformation() if framed else None
+                    number_quad, plate_quad = tractor_panels(frame, detailed)
                 number = profile['number']
                 badge = number if label == number else f'{number}\n{label}'
-                _panel(self.stage, path + '/VehicleNumber', badge, 'roof', number_quad)
-                if profile['license_plate']:
-                    _panel(self.stage, path + '/LicensePlate', profile['license_plate'], 'plate', plate_quad)
+                external = profile['vehicle_type'] == 'external_truck'
+                if not external:
+                    _panel(self.stage, path + '/VehicleNumber', badge, 'roof', number_quad)
+                if profile['license_plate'] or external:
+                    _panel(self.stage, path + '/LicensePlate', profile['license_plate'] or number, 'plate', plate_quad)
             elif category == 'rtg':
                 gauge = None
                 if attached:

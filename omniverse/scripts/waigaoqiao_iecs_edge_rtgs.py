@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import math
+from uuid import uuid4
 
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
@@ -9,6 +10,8 @@ from usd_motion_properties import attribute_spec, create_focus_bounds
 from waigaoqiao_iecs_yard import OPERATING_MODEL, _operating_asset, operating_model_in_use
 from waigaoqiao_lock_heads import prepare_lock_heads
 from rtg_cad_telescope import EXTENSION_TRAVEL_M, LOCK_PITCH
+from waisi_crane_detail import attach_running_gear, fit_operating_ropes
+from waisi_rtg_finishes import bind_rtg_finishes
 
 
 # Range of the test geometry. Slot preflight restricts the working bay to
@@ -22,15 +25,19 @@ def _fit_short_spreader(prim, lock_ops, datum):
     stage = prim.GetStage()
     mesh = UsdGeom.Mesh(prim.GetChild('Body'))
     points = mesh.GetPointsAttr().Get()
-    # The flat export includes the extended crossheads and telescopic beams.
-    # Bring both terminal assemblies inward without shrinking the lock ends.
-    # Compress only the span between them, centred on the hoist.
+    # CAD places the outer faces of the fixed sheave brackets at +/-2.169 m.
+    # The hoist ropes terminate on those wheels at +/-1.99 m. Only the slide
+    # between the bracket and the rigid crosshead takes up the ISO length.
+    fixed = 2.18
     shoulder = LOCK_PITCH[40] / 2 - .45
-    compact = (shoulder - EXTENSION_TRAVEL_M) / shoulder
+    travel_per_m = EXTENSION_TRAVEL_M / (shoulder - fixed)
     def retract(y):
         relative = y - datum[1]
-        return datum[1] + (relative * compact if abs(relative) < shoulder
-                           else relative - math.copysign(EXTENSION_TRAVEL_M, relative))
+        distance = abs(relative)
+        if distance <= fixed:
+            return y
+        travel = EXTENSION_TRAVEL_M if distance >= shoulder else (distance - fixed) * travel_per_m
+        return y - math.copysign(travel, relative)
     # Only Y changes. Edit a private float buffer instead of creating two
     # Python/USD vector wrappers per CAD vertex on the viewport thread.
     storage = bytearray(memoryview(points).cast('B'))
@@ -112,6 +119,10 @@ class EdgeYardInstances:
         self.authoring = Usd.Stage.CreateInMemory('edge_yard_instances.usda')
         self.layer = self.authoring.GetRootLayer()
         self.sites = {}
+        self._last_axes = {}
+        self._lock_mounts = {}
+        self._pending_anchors = {}
+        self._positions_dirty = self._scales_dirty = self._rotations_dirty = False
         self.pick_targets = []
         self.positions, self.scales, self.rotations = [], [], []
         self.bound = Gf.Range3d()
@@ -133,9 +144,14 @@ class EdgeYardInstances:
                         self.bindings[part.GetName()].append((prim.GetPath().MakeRelativePath(source_root.GetPath()),
                                                             rel.GetName(), target.MakeRelativePath(source_root.GetPath())))
         with Usd.EditContext(self.authoring, self.layer):
-            self.path = Sdf.Path(root + '/YardRTGs')
+            # Fabric may retain the last draw and its prototype materials when
+            # a point instancer is removed and recreated at the same path. Keep
+            # the surveyed device paths stable, but give each mount a fresh
+            # render subtree. Operating.iecs:renderInstances identifies it.
+            self.path = Sdf.Path(f'{root}/YardRun_{uuid4().hex}/YardRTGs')
             staging = UsdGeom.PointInstancer.Define(self.authoring, self.path)
             frame = self._prototype('Frame', {'Structure', 'Tires'})
+            attach_running_gear(frame, 'RTG')
             trolley = self._prototype('Trolley', {'Trolley'})
             spreader = self._prototype('Spreader', {'Spreader', 'LockCalibration'})
             spreader_geometry = spreader.GetChild('Spreader')
@@ -148,7 +164,9 @@ class EdgeYardInstances:
             cables = []
             for index, (faces, bottom, top) in enumerate(groups):
                 proto = rope if not index else self._prototype(f'Cables{index+1}', {'Ropes'})
-                _keep_rope_faces(UsdGeom.Mesh(proto.GetChild('Ropes')), faces)
+                wire = UsdGeom.Mesh(proto.GetChild('Ropes'))
+                fit_operating_ropes(wire)
+                _keep_rope_faces(wire, faces)
                 cables.append(proto)
             prototypes = [frame, trolley, spreader, *cables, *(lock for lock, _, _ in self.lock_heads)]
             staging.CreatePrototypesRel().SetTargets([p.GetPath() for p in prototypes])
@@ -185,6 +203,7 @@ class EdgeYardInstances:
             for surface, relationship, material in self.bindings[part]:
                 subset = self.authoring.OverridePrim(path.AppendPath(surface))
                 subset.CreateRelationship(relationship, custom=False).SetTargets([path.AppendPath(material)])
+        bind_rtg_finishes(prim, self.asset, shared=True)
         return prim
 
     def mount(self, key, site):
@@ -229,9 +248,15 @@ class EdgeYardInstances:
         self.positions.extend([Gf.Vec3f(origin)] * self.part_count)
         self.scales.extend([Gf.Vec3f(1.)] * self.part_count)
         self.rotations.extend([Gf.Quatf(matrix.ExtractRotationQuat())] * self.part_count)
-        for index, (_, seat, rotation) in enumerate(self.lock_heads, start + 3 + len(self.cable_ends)):
-            self.positions[index] = Gf.Vec3f(origin + matrix.TransformDir(seat))
-            self.rotations[index] = self.rotations[start] * rotation
+        # The lock seats are fixed in the spreader frame. Only the turn
+        # about each pin varies independently of the three travel axes.
+        mounts = tuple((matrix.TransformDir(seat), self.rotations[start] * rotation)
+                       for _, seat, rotation in self.lock_heads)
+        self._lock_mounts[key] = mounts
+        for index, (offset, rotation) in enumerate(mounts, start + 3 + len(self.cable_ends)):
+            self.positions[index] = Gf.Vec3f(origin + offset)
+            self.rotations[index] = rotation
+        self._last_axes[key] = (0., 0., 0., 0.)
         self.pick_targets.append(site.rig)
         # The local envelope includes trolley and hoist strokes. Sweep its
         # world bound over this crane's two-metre gantry travel.
@@ -270,32 +295,69 @@ class EdgeYardInstances:
         self.authoring = None
         self.inst = UsdGeom.PointInstancer.Get(self.stage, self.path)
 
+    def retire(self):
+        # Publish the deactivation while the prototype hierarchy is still
+        # composed. Removing the entire fleet layer in the same notice can
+        # leave a frozen crane over the next session's moving cargo.
+        if getattr(self, 'inst', None):
+            with Usd.EditContext(self.stage, self.session):
+                self.inst.GetPrim().SetActive(False)
+
     def move(self, key, gantry, trolley, hoist):
         self.move_metres(key, 2. * gantry, 3. * trolley, 1.5 * hoist, 0.)
 
     def move_metres(self, key, gantry, trolley, lift, lock_angle):
+        axes = gantry, trolley, lift, lock_angle
+        previous = self._last_axes[key]
+        if axes == previous:
+            return
         start, origin, (along, across, up), station, anchor = self.sites[key]
-        anchor.default = Gf.Vec3d(0., station + gantry, 0.)
-        frame = origin + along * gantry
-        carriage = frame + across * trolley
-        self.positions[start] = Gf.Vec3f(frame)
-        self.positions[start+1] = Gf.Vec3f(carriage)
-        self.positions[start+2] = Gf.Vec3f(carriage + up * lift)
-        for index, (bottom, top) in enumerate(self.cable_ends, start+3):
-            fraction = lift / (top - bottom)
-            self.positions[index] = Gf.Vec3f(carriage + up * (top * fraction))
-            self.scales[index] = Gf.Vec3f(1., 1., 1. - fraction)
-        if self.lock_heads:
+        gantry_changed = gantry != previous[0]
+        carriage_changed = gantry_changed or trolley != previous[1]
+        lift_changed = lift != previous[2]
+        mounts = self._lock_mounts[key]
+        first_lock = start + 3 + len(self.cable_ends)
+        if carriage_changed or lift_changed:
+            frame = origin + along * gantry
+            carriage = frame + across * trolley
             tip_base = carriage + up * lift
+            if gantry_changed:
+                self._pending_anchors[key] = anchor, Gf.Vec3d(0., station + gantry, 0.)
+                self.positions[start] = Gf.Vec3f(frame)
+            if carriage_changed:
+                self.positions[start+1] = Gf.Vec3f(carriage)
+            self.positions[start+2] = Gf.Vec3f(tip_base)
+            for index, (bottom, top) in enumerate(self.cable_ends, start+3):
+                fraction = lift / (top - bottom)
+                self.positions[index] = Gf.Vec3f(carriage + up * (top * fraction))
+                if lift_changed:
+                    self.scales[index] = Gf.Vec3f(1., 1., 1. - fraction)
+            for index, (offset, _) in enumerate(mounts, first_lock):
+                self.positions[index] = Gf.Vec3f(tip_base + offset)
+            self._positions_dirty = True
+            self._scales_dirty |= lift_changed
+        if mounts and lock_angle != previous[3]:
             turn = Gf.Quatf(Gf.Rotation(Gf.Vec3d.ZAxis(), lock_angle).GetQuat())
-            for index, (_, seat, rotation) in enumerate(self.lock_heads, start + 3 + len(self.cable_ends)):
-                self.positions[index] = Gf.Vec3f(tip_base + across * seat[0] + along * seat[1] + up * seat[2])
-                self.rotations[index] = self.rotations[start] * rotation * turn
+            for index, (_, rotation) in enumerate(mounts, first_lock):
+                self.rotations[index] = rotation * turn
                 self.rotationsh[index] = Gf.Quath(self.rotations[index])
+            self._rotations_dirty = True
+        self._last_axes[key] = axes
 
     def flush(self):
-        self.position_spec.default = self.positions
-        self.scale_spec.default = self.scales
-        if self.lock_heads:
-            self.rotation_half_spec.default = self.rotationsh
-            self.rotation_full_spec.default = self.rotations
+        # Publish the selectable gantry anchors and the rendered instances
+        # together, including when multiple RTGs advance in the same frame.
+        with Sdf.ChangeBlock():
+            for anchor, position in self._pending_anchors.values():
+                anchor.default = position
+            self._pending_anchors.clear()
+            if self._positions_dirty:
+                self.position_spec.default = self.positions
+                self._positions_dirty = False
+            if self._scales_dirty:
+                self.scale_spec.default = self.scales
+                self._scales_dirty = False
+            if self._rotations_dirty:
+                self.rotation_half_spec.default = self.rotationsh
+                self.rotation_full_spec.default = self.rotations
+                self._rotations_dirty = False

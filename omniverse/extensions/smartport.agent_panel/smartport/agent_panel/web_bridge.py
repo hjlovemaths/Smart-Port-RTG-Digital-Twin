@@ -518,7 +518,9 @@ class AgentWebBridge:
         # Project assets precede the vendor static mount; no installed files
         # need changing to make the new driving page available.
         for file in web_assets.glob('smartport-*'):
-            if file.suffix not in ('.js','.css') and file.name not in ('smartport-port-basemap.json', 'smartport-sim2real-rtg220.bin'):continue
+            if file.suffix not in ('.js','.css') and file.name not in (
+                    'smartport-port-basemap.json', 'smartport-sim2real-rtg220.bin', 'smartport-ship-usd.bin'):
+                continue
             def asset_endpoint(file=file):
                 async def response(request):
                     media = 'application/octet-stream' if file.suffix == '.bin' else None
@@ -695,11 +697,14 @@ class AgentWebBridge:
                     continue
                 elif command["action"] == "device-view":
                     command["result"] = self._focus_map_device(panel, command["payload"])
-                elif command["action"] == "sim2real_stream_command":
+                elif command["action"] in ("sim2real_stream_command", "sim2real_yard_scan"):
                     from sim2real_stream_gateway import StreamCommandError
 
                     try:
-                        command["result"] = self._sim2real_stream.command(**command['payload'])
+                        target = self._sim2real_stream
+                        if command["action"] == "sim2real_yard_scan":
+                            target = target.yard
+                        command["result"] = target.command(**command['payload'])
                     except StreamCommandError as exc:
                         command['result'] = {'error': str(exc), 'statusCode': exc.status}
                 else:

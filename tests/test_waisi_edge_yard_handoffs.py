@@ -14,12 +14,22 @@ sys.path[:0] = [str(ROOT / name) for name in ('services', 'omniverse/scripts', '
 
 def test_bay_aligned_stops_are_used_by_internal_and_external_routes():
     Usd = pytest.importorskip('pxr.Usd')
+    from pxr import Tf, UsdGeom
     from iecs_edge_order_plan import default_manifest, plan, registered_names
     from waigaoqiao_iecs_edge_jobs import EdgeJobScene
+    from waigaoqiao_iecs_vehicles import TRUCK
 
     scene = EdgeJobScene(Usd.Stage.Open(str(ROOT/'omniverse/scenes/waisi.usda')))
+    reference_truck = UsdGeom.Imageable(scene.stage.GetPrimAtPath(TRUCK))
+    original_visibility = reference_truck.ComputeVisibility()
+    assert original_visibility != UsdGeom.Tokens.invisible
     try:
         list(scene.prepare())
+        assert reference_truck.ComputeVisibility() == UsdGeom.Tokens.invisible
+        first_truck = UsdGeom.Imageable(scene.stage.GetPrimAtPath(scene.paths['AIV01']))
+        assert first_truck.ComputeVisibility() != UsdGeom.Tokens.invisible
+        x, y, ground, _ = scene.stops['AIV01']
+        assert tuple(scene.trucks.deck('AIV01')) == pytest.approx((x, y, ground + scene.trucks.deck_height))
         manifest = default_manifest()
         jobs = [plan(manifest[0], registered_names()),
                 plan(next(job for job in manifest if job['flow'] == 'gate_in'), registered_names())]
@@ -34,8 +44,30 @@ def test_bay_aligned_stops_are_used_by_internal_and_external_routes():
         assert (quay, yard) in scene.legs
         external_stop = scene.order_station(external['id'], external['rtg'])
         assert scene.external_routes[external['id']]['entry'].samples[-1] == pytest.approx(scene.stops[external_stop])
+        key = external['external_vehicle']
+        actor = UsdGeom.Imageable(scene.trucks.vehicles[key]['prim'])
+        assert scene.external_trucks[key] is None
+        assert actor.ComputeVisibility() == UsdGeom.Tokens.invisible
+        assert scene.boxes[key].ComputeVisibility() == UsdGeom.Tokens.invisible
+        changes = []
+        listener = Tf.Notice.Register(Usd.Notice.ObjectsChanged,
+                                      lambda event, sender: changes.extend(event.GetResyncedPaths()), scene.stage)
+        try:
+            state = dict(job_batch={'orders': jobs}, gate_motions={
+                external['id']: dict(leg='entry', done=False, progress=0., requested_progress=.1)})
+            assert scene.apply_external_traffic(state) == 0
+            assert actor.ComputeVisibility() == UsdGeom.Tokens.invisible
+            scene.gate_approvals[external['id'], 'entry'] = .1
+            assert scene.apply_external_traffic(state) == 1
+            assert actor.ComputeVisibility() == UsdGeom.Tokens.inherited
+            assert scene.boxes[key].ComputeVisibility() == UsdGeom.Tokens.inherited
+            assert scene.apply_external_traffic(state) == 0
+            assert not changes
+        finally:
+            listener.Revoke()
     finally:
         scene.close()
+    assert reference_truck.ComputeVisibility() == original_visibility
 
 
 def test_default_manifest_prepares_routes_and_stationary_loaded_gantries():

@@ -88,7 +88,8 @@ def test_performance_profile_only_changes_dlss_mode(usd_plugins):
     assert stage.GetRootLayer().ExportToString() == root_before
 
 
-def test_quality_requires_renderer_schema_and_keeps_other_products_unchanged(usd_plugins):
+@pytest.mark.parametrize("fleet_options", [{"iecs_primary": True}, {"edge_jobs": True}])
+def test_quality_requires_renderer_schema_and_keeps_other_products_unchanged(usd_plugins, fleet_options):
     from pxr import Gf, Usd, UsdRender
 
     stage = Usd.Stage.CreateInMemory()
@@ -113,8 +114,21 @@ def test_quality_requires_renderer_schema_and_keeps_other_products_unchanged(usd
     assert state["resolution"] == [2560, 1440]
     assert state["settings"] == {
         "omni:rtx:post:aa:op": "dlss", "omni:rtx:post:dlss:execMode": "quality",
+        "omni:rtx:post:aa:sharpness": pytest.approx(.65),
         "omni:rtx:post:motionblur:enabled": False, "omni:rtx:post:dof:overrideEnabled": True,
         "omni:rtx:post:dof:enabled": False, "omni:rtx:dlss:frameGeneration": False,
+    }
+    assert not stream.read_stream_render_quality(stage, other.GetPath())["settings"]
+    assert stage.GetRootLayer().ExportToString() == root_before
+
+    assert stream.apply_balanced_render_profile(stage, product.GetPath(), dlss_mode="quality", **fleet_options)
+    dedicated = stream.read_stream_render_quality(stage, product.GetPath())
+    assert dedicated["resolution"] == state["resolution"]
+    assert dedicated["settings"] == {
+        **state["settings"],
+        "omni:rtx:rt:directLighting:samples": 1,
+        "omni:rtx:rt:indirectdiffuse:maxBounces": 1,
+        "omni:rtx:reflections:halfResolution": True,
     }
     assert not stream.read_stream_render_quality(stage, other.GetPath())["settings"]
     assert stage.GetRootLayer().ExportToString() == root_before

@@ -1,0 +1,211 @@
+[
+  {
+    "id": "dry_20ft",
+    "name": "普通干货箱 · 20 ft",
+    "type": "dry",
+    "size": 20,
+    "number": "SPTU8700208",
+    "file": "dry_20ft.usdc",
+    "preview": "previews/dry_20ft.png",
+    "dimensions": [
+      2.438,
+      6.058,
+      2.591
+    ],
+    "position": [
+      -10.0,
+      -5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "reefer_20ft",
+    "name": "冷藏箱 · 20 ft",
+    "type": "reefer",
+    "size": 20,
+    "number": "SPTU8701204",
+    "file": "reefer_20ft.usdc",
+    "preview": "previews/reefer_20ft.png",
+    "dimensions": [
+      2.438,
+      6.058,
+      2.591
+    ],
+    "position": [
+      -6.0,
+      -5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "dangerous_20ft",
+    "name": "危险品箱 · 20 ft",
+    "type": "dangerous",
+    "size": 20,
+    "number": "SPTU8702200",
+    "file": "dangerous_20ft.usdc",
+    "preview": "previews/dangerous_20ft.png",
+    "dimensions": [
+      2.438,
+      6.058,
+      2.591
+    ],
+    "position": [
+      -2.0,
+      -5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "tank_20ft",
+    "name": "罐式箱 · 20 ft",
+    "type": "tank",
+    "size": 20,
+    "number": "SPTU8703207",
+    "file": "tank_20ft.usdc",
+    "preview": "previews/tank_20ft.png",
+    "dimensions": [
+      2.438,
+      6.058,
+      2.591
+    ],
+    "position": [
+      2.0,
+      -5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "open_top_20ft",
+    "name": "开顶箱 · 20 ft",
+    "type": "open_top",
+    "size": 20,
+    "number": "SPTU8704203",
+    "file": "open_top_20ft.usdc",
+    "preview": "previews/open_top_20ft.png",
+    "dimensions": [
+      2.438,
+      6.058,
+      2.591
+    ],
+    "position": [
+      6.0,
+      -5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "flat_rack_20ft",
+    "name": "框架箱 · 20 ft",
+    "type": "flat_rack",
+    "size": 20,
+    "number": "SPTU8705200",
+    "file": "flat_rack_20ft.usdc",
+    "preview": "previews/flat_rack_20ft.png",
+    "dimensions": [
+      2.438,
+      6.058,
+      2.591
+    ],
+    "position": [
+      10.0,
+      -5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "dry_40ft",
+    "name": "普通干货箱 · 40 ft",
+    "type": "dry",
+    "size": 40,
+    "number": "SPTU8700403",
+    "file": "dry_40ft.usdc",
+    "preview": "previews/dry_40ft.png",
+    "dimensions": [
+      2.438,
+      12.192,
+      2.591
+    ],
+    "position": [
+      -10.0,
+      5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "reefer_40ft",
+    "name": "冷藏箱 · 40 ft",
+    "type": "reefer",
+    "size": 40,
+    "number": "SPTU8701400",
+    "file": "reefer_40ft.usdc",
+    "preview": "previews/reefer_40ft.png",
+    "dimensions": [
+      2.438,
+      12.192,
+      2.591
+    ],
+    "position": [
+      -6.0,
+      5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "dangerous_40ft",
+    "name": "危险品箱 · 40 ft",
+    "type": "dangerous",
+    "size": 40,
+    "number": "SPTU8702406",
+    "file": "dangerous_40ft.usdc",
+    "preview": "previews/dangerous_40ft.png",
+    "dimensions": [
+      2.438,
+      12.192,
+      2.591
+    ],
+    "position": [
+      -2.0,
+      5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "open_top_40ft",
+    "name": "开顶箱 · 40 ft",
+    "type": "open_top",
+    "size": 40,
+    "number": "SPTU8704409",
+    "file": "open_top_40ft.usdc",
+    "preview": "previews/open_top_40ft.png",
+    "dimensions": [
+      2.438,
+      12.192,
+      2.591
+    ],
+    "position": [
+      6.0,
+      5.4,
+      0.0
+    ]
+  },
+  {
+    "id": "flat_rack_40ft",
+    "name": "框架箱 · 40 ft",
+    "type": "flat_rack",
+    "size": 40,
+    "number": "SPTU8705405",
+    "file": "flat_rack_40ft.usdc",
+    "preview": "previews/flat_rack_40ft.png",
+    "dimensions": [
+      2.438,
+      12.192,
+      2.591
+    ],
+    "position": [
+      10.0,
+      5.4,
+      0.0
+    ]
+  }
+]

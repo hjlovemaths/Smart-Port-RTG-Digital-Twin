@@ -16,13 +16,17 @@ class SurveyPavement:
     """Use the horizontal deck faces so diagonal bridges end at real edges."""
 
     def __init__(self, stage, *, targets=None, surfaces=None):
-        self.cells = defaultdict(list)
-        self.bounds = []
+        self._bounds = []
         requested = {(math.floor(x / CELL), math.floor(y / CELL)) for x, y in targets} if targets else None
+        surfaces = surfaces if surfaces is not None else self.surfaces(stage)
         route_cells = self._route_cells(requested)
-        for surface in surfaces if surfaces is not None else self.surfaces(stage):
-            faces = self._route_faces(surface, route_cells) if route_cells else self._faces(surface)
-            for face in faces:
+        self._polygons = None
+        if route_cells is not None:
+            self._index_routes(surfaces, route_cells)
+            return
+        self.cells = defaultdict(list)
+        for surface in surfaces:
+            for face in self._faces(surface):
                 z = face[0][2]
                 if z < -.06 or any(abs(p[2] - z) > .0001 for p in face[1:]):
                     continue
@@ -31,19 +35,26 @@ class SurveyPavement:
                 xmin, ymin, xmax, ymax = min(xs), min(ys), max(xs), max(ys)
                 if xmax - xmin < 1e-6 or ymax - ymin < 1e-6:
                     continue
-                self.bounds.append((xmin, ymin, xmax, ymax))
+                self._bounds.append((xmin, ymin, xmax, ymax))
                 entry = (xmin, ymin, xmax, ymax, polygon, z)
                 for x in range(math.floor(xmin/CELL), math.floor(xmax/CELL) + 1):
                     for y in range(math.floor(ymin/CELL), math.floor(ymax/CELL) + 1):
                         if requested is None or (x, y) in requested:
                             self.cells[x, y].append(entry)
-        if not self.bounds:
+        if not self._bounds:
             raise ValueError('外高桥场景缺少已测绘的码头和引桥路面')
 
         # Most road positions have several overlapping faces. The first
         # containing face in height order is the top surface.
         for entries in self.cells.values():
             entries.sort(key=lambda entry: entry[-1], reverse=True)
+
+    @property
+    def bounds(self):
+        # Only the manual driving surface needs a Python list of all rectangles.
+        if self._bounds is None:
+            self._bounds = list(map(tuple, self._rectangles.tolist()))
+        return self._bounds
 
     @staticmethod
     def surfaces(stage):
@@ -66,6 +77,8 @@ class SurveyPavement:
         indices = list(indices)
         cursor = 0
         for count in counts:
+            if count <= 0:
+                continue
             yield [vertices[i] for i in indices[cursor:cursor + count]]
             cursor += count
 
@@ -79,16 +92,15 @@ class SurveyPavement:
             return None
         nx, ny = zip(*requested)
         x0, y0, x1, y1 = min(nx), min(ny), max(nx), max(ny)
-        grid = np.zeros((x1 - x0 + 2, y1 - y0 + 2), dtype=np.int32)
+        grid = np.zeros((x1 - x0 + 1, y1 - y0 + 1), dtype=bool)
         for x, y in requested:
-            grid[x - x0 + 1, y - y0 + 1] = 1
-        # The prefix sums report whether any sampled cell intersects a face's bounds.
-        return np, grid.cumsum(axis=0).cumsum(axis=1), x0, y0, x1, y1
+            grid[x - x0, y - y0] = True
+        return np, grid, x0, y0
 
     @staticmethod
     def _route_faces(surface, route_cells):
         points, indices, counts, matrix = surface
-        np, grid, x0, y0, x1, y1 = route_cells
+        np, grid, x0, y0 = route_cells
         counts = np.asarray(counts)
         counts = counts[counts > 0]
         if not len(counts):
@@ -100,21 +112,76 @@ class SurveyPavement:
         ordered = vertices[indices]
         lo, hi = np.minimum.reduceat(ordered, start, axis=0), np.maximum.reduceat(ordered, start, axis=0)
         z = ordered[start, 2]
-        low_cell = np.floor(lo[:, :2] / CELL).astype(np.int64)
-        high_cell = np.floor(hi[:, :2] / CELL).astype(np.int64)
+        low_cell = np.maximum(0, np.floor(lo[:, :2] / CELL).astype(np.int64) - (x0, y0))
+        end_cell = np.minimum(grid.shape, np.floor(hi[:, :2] / CELL).astype(np.int64) - (x0, y0) + 1)
+        span = end_cell - low_cell
         selected = ((z >= -.06) & (z - lo[:, 2] <= .0001) & (hi[:, 2] - z <= .0001) &
-                    (high_cell[:, 0] >= x0) & (low_cell[:, 0] <= x1) &
-                    (high_cell[:, 1] >= y0) & (low_cell[:, 1] <= y1))
+                    (hi[:, 0] - lo[:, 0] >= 1e-6) & (hi[:, 1] - lo[:, 1] >= 1e-6) &
+                    (span[:, 0] > 0) & (span[:, 1] > 0))
+        # Expand the clipped rectangles into cell/face pairs in native arrays.
+        # Creating Python polygons for every surveyed triangle stalls Kit's update thread.
         candidates = np.flatnonzero(selected)
-        low_x, low_y = np.maximum(0, low_cell[candidates] - (x0, y0)).T
-        high_x, high_y = np.minimum((x1 - x0 + 1, y1 - y0 + 1), high_cell[candidates] - (x0, y0) + 1).T
-        occupied = grid[high_x, high_y] - grid[high_x, low_y] - grid[low_x, high_y] + grid[low_x, low_y]
-        for i in candidates[occupied > 0]:
-            yield ordered[start[i]:start[i] + counts[i]].tolist()
+        sizes = span[candidates, 0] * span[candidates, 1]
+        faces = np.repeat(candidates, sizes)
+        offsets = np.arange(len(faces)) - np.repeat(sizes.cumsum() - sizes, sizes)
+        dx, dy = np.divmod(offsets, span[faces, 1])
+        x, y = low_cell[faces, 0] + dx, low_cell[faces, 1] + dy
+        keep = grid[x, y]
+        if not keep.any():
+            return
+        cells = x[keep] * grid.shape[1] + y[keep]
+        ids, local = np.unique(faces[keep], return_inverse=True)
+        boxes = np.column_stack((lo[ids, :2], hi[ids, :2]))
+        return cells, local, boxes, z[ids], ordered[:, :2], start[ids], counts[ids]
+
+    def _index_routes(self, surfaces, route_cells):
+        np, grid, x0, y0 = route_cells
+        pieces = []
+        face_base = point_base = 0
+        for surface in surfaces:
+            data = self._route_faces(surface, route_cells)
+            if data is None:
+                continue
+            cells, faces, boxes, z, points, start, counts = data
+            pieces.append((cells, faces + face_base, boxes, z, points, start + point_base, counts))
+            face_base += len(z)
+            point_base += len(points)
+        if not pieces:
+            raise ValueError('外高桥场景缺少已测绘的码头和引桥路面')
+        cells, faces, self._rectangles, self._z, self._points, self._start, counts = (
+            np.concatenate(parts) for parts in zip(*pieces))
+        self._stop = self._start + counts
+        self._polygons = [None] * face_base
+        self._bounds = None
+        # Keep each tile's bounding boxes contiguous, ordered from the highest
+        # pavement down. Only candidates at the query point need exact polygons.
+        order = np.lexsort((-self._z[faces], cells))
+        cells, faces = cells[order], faces[order]
+        boxes = self._rectangles[faces].T.copy()
+        splits = np.r_[0, np.flatnonzero(np.diff(cells)) + 1, len(cells)]
+        self.cells = {}
+        for first, last in zip(splits, splits[1:]):
+            x, y = divmod(int(cells[first]), grid.shape[1])
+            self.cells[x + x0, y + y0] = (*boxes[:, first:last], faces[first:last])
 
     def height(self, x, y):
+        cell = self.cells.get((math.floor(x/CELL), math.floor(y/CELL)))
+        if cell is None:
+            return None
+        if self._polygons is not None:
+            xmin, ymin, xmax, ymax, faces = cell
+            hits = (xmin <= x) & (x <= xmax) & (ymin <= y) & (y <= ymax)
+            for index in faces[hits]:
+                polygon = self._polygons[index]
+                if polygon is None:
+                    # Nearby wheel samples often test the same few triangles.
+                    polygon = self._points[self._start[index]:self._stop[index]].tolist()
+                    self._polygons[index] = polygon
+                if contains((x, y), polygon):
+                    return float(self._z[index])
+            return None
         return next((z for xmin, ymin, xmax, ymax, polygon, z
-                    in self.cells.get((math.floor(x/CELL), math.floor(y/CELL)), ())
+                    in cell
                     if xmin <= x <= xmax and ymin <= y <= ymax and contains((x, y), polygon)),
                     None)
 

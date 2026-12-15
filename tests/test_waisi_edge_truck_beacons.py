@@ -29,7 +29,7 @@ def test_initial_trucks_publish_as_one_batch_and_keep_motion_and_beacons():
             target, edit = stage, layer
         beacons = TruckBeacons(target, edit, fleet.root)
         for i in range(30):
-            profile = None if i == 1 else {'scene_id': f'AIV{i+1:03}', 'vehicle_type': 'aiv'}
+            profile = None if i == 1 else {'scene_id': f'AIV{i+1:03}', 'vehicle_type': 'internal_truck' if i < 20 else 'aiv'}
             truck = fleet.spawn(f'AIV{i+1:02}', fleet.yard_deck + Gf.Vec3d(i * 15., 0., 0.),
                                 fleet.yard_heading, instance_body=True, registry_profile=profile)
             beacons.mount(f'AIV{i+1:02}', truck)
@@ -52,6 +52,19 @@ def test_initial_trucks_publish_as_one_batch_and_keep_motion_and_beacons():
     record = stage.GetPrimAtPath('/World/PortMapData/Equipment/AIV01')
     assert record.GetRelationship('smartPort:geometry').GetTargets() == [truck.GetPath()]
     assert stage.GetPrimAtPath(fleet.path('AIV02') + '/IECSTruckNumber')
+    parked = stage.GetPrimAtPath('/World/SoutheastParking/TruckFleet/T001/Body')
+    for i in range(1, 31):
+        body = stage.GetPrimAtPath(fleet.path(f'AIV{i:02}') + '/Body')
+        flat = stage.GetPrimAtPath('/World/SoutheastParking/AGVFleet/AGV001/Body')
+        assert body.IsInstance() and body.GetPrototype() == (parked if i <= 20 else flat).GetPrototype()
+        if i <= 20:
+            assert body.GetChild('Components').GetChild('Glass')
+        else:
+            assert body.GetChild('Meshes') and not body.GetChild('Components')
+        assert not body.GetChild('RTG_Model_Lane_Truck')
+    gate = fleet.spawn('EXT-001', fleet.yard_deck, fleet.yard_heading, instance_body=True,
+                       registry_profile={'scene_id': 'EXT001', 'vehicle_type': 'external_truck'})
+    assert gate.GetChild('Body').GetPrototype() == parked.GetPrototype()
     beacon = UsdGeom.Mesh.Get(stage, truck.GetPath().AppendChild('DispatchBeacon'))
     start = UsdGeom.XformCache().GetLocalToWorldTransform(beacon.GetPrim()).ExtractTranslation()
     fleet.move('AIV01', fleet.yard_deck + Gf.Vec3d(17., 2., 0.), fleet.yard_heading)
@@ -73,15 +86,16 @@ def test_actual_truck_keeps_one_roof_beacon_and_changes_only_its_material():
     stage.GetSessionLayer().subLayerPaths.insert(0, layer.identifier)
     fleet = SurveyFleet(stage, layer, root='/World/BeaconTest', hide_original=False)
     truck = fleet.spawn('AIV01', fleet.yard_deck, fleet.yard_heading, instance_body=True,
-                        registry_profile={'scene_id': 'AIV001', 'vehicle_type': 'aiv'})
+                        registry_profile={'scene_id': 'WQ-ITT-01', 'vehicle_type': 'internal_truck'})
     lamp = TruckBeacons(stage, layer, fleet.root)
     lamp.mount('AIV01', truck)
     mesh = UsdGeom.Mesh.Get(stage, truck.GetPath().AppendChild('DispatchBeacon'))
     points = mesh.GetPointsAttr().Get()
-    shell = truck.GetChild('Body').GetChild('RTG_Model_Lane_Truck').GetChild('white_cab_body')
+    shell = truck.GetChild('Body').GetChild('Components').GetChild('Roof')
     roof = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render']).ComputeRelativeBound(
         shell, truck).ComputeAlignedRange()
     assert min(p[2] for p in points) == pytest.approx(roof.GetMax()[2])
+    assert roof.GetMin()[1] <= min(p[1] for p in points)
     # The beacon base lies on the measured rear roof strip beyond the label.
     assert -2.48 < min(p[1] for p in points) < max(p[1] for p in points) < roof.GetMax()[1]
     assert mesh.GetPrim().IsA(UsdGeom.Mesh) and len(points) == 16

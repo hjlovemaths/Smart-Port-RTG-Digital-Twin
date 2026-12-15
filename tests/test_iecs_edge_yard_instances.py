@@ -13,6 +13,7 @@ def test_30_instances_preserve_cad_materials_strokes_and_all_cable_endpoints():
     from pxr import Gf, Sdf, Tf, UsdGeom, UsdShade
     from waigaoqiao_iecs_edge_rtgs import EdgeYardInstances
     from waigaoqiao_iecs_yard import survey_yard_sites
+    from waisi_crane_detail import DETAIL
 
     stage = Usd.Stage.Open(str(ROOT/'omniverse/scenes/waisi.usda'))
     sites = [site for site in survey_yard_sites(stage) if site.rig is not None][:30]
@@ -23,7 +24,7 @@ def test_30_instances_preserve_cad_materials_strokes_and_all_cable_endpoints():
     def inspect_publication(_notice, sender):
         if first_notice:
             return
-        inst = UsdGeom.PointInstancer.Get(sender, '/World/WaigaoqiaoEdgeFleet/YardRTGs')
+        inst = UsdGeom.PointInstancer.Get(sender, yard.path)
         if inst:
             first_notice.append((len(inst.GetPositionsAttr().Get() or ()), len(inst.GetProtoIndicesAttr().Get() or ()),
                                  len(inst.GetPrototypesRel().GetTargets()), len(inst.GetExtentAttr().Get() or ())))
@@ -49,13 +50,17 @@ def test_30_instances_preserve_cad_materials_strokes_and_all_cable_endpoints():
             assert all(not UsdGeom.Mesh(prim).GetFaceVertexCountsAttr().Get()
                        for prim in Usd.PrimRange(rig) if prim.IsA(UsdGeom.Mesh))
         drawable = [{p.GetName() for p in proto.GetAllChildren() if p.GetName() != 'Materials'} for proto in prototypes]
-        assert drawable == [{'Structure', 'Tires'}, {'Trolley'}, {'Spreader', 'LockCalibration'},
+        assert drawable == [{'Structure', 'Tires', 'BogieGuards'}, {'Trolley'}, {'Spreader', 'LockCalibration'},
                             {'Ropes'}, {'Ropes'}, {'Ropes'}]
         textures = set()
         for proto in prototypes:
             assert not proto.GetMetadata('references')
             for part in proto.GetAllChildren():
                 refs = part.GetMetadata('references').GetAppliedItems()
+                if part.GetName() == 'BogieGuards':
+                    assert len(refs) == 1 and refs[0].primPath == Sdf.Path('/RTG')
+                    assert Path(refs[0].assetPath) == DETAIL and UsdGeom.Mesh(part).GetPointsAttr().Get()
+                    continue
                 assert len(refs) == 1 and refs[0].primPath == Sdf.Path('/SurveyYardOperatingRTGModel').AppendChild(part.GetName())
             for shader in Usd.PrimRange(proto.GetChild('Materials')):
                 file = shader.GetAttribute('inputs:file')
@@ -114,6 +119,67 @@ def test_30_instances_preserve_cad_materials_strokes_and_all_cable_endpoints():
         rig = stage.GetPrimAtPath(site.rig)
         assert rig.IsInstance() and parked_model in rig.GetMetadata('references').GetAppliedItems()
         assert rig.GetChild('Structure').IsActive() and rig.GetChild('Tires').IsActive()
+
+
+def test_job_reconnect_replaces_draw_and_keeps_rtg21_on_the_moving_spreader():
+    Usd = pytest.importorskip('pxr.Usd')
+    from pxr import Gf, Sdf, Tf, UsdGeom, UsdShade
+    from waigaoqiao_iecs_edge_fleet import EdgeMotionScene, ROOT as FLEET
+    from waigaoqiao_iecs_edge_rtgs import EdgeYardInstances
+    from waigaoqiao_iecs_yard import survey_yard_sites
+
+    stage = Usd.Stage.Open(str(ROOT/'omniverse/scenes/waisi.usda'))
+    sites = [site for site in survey_yard_sites(stage) if site.rig][:30]
+    index, site = next((i, site) for i, site in enumerate(sites) if site.rig.name == 'RTG_21')
+    key = f'RTG{index+1:02}'
+    world = UsdGeom.XformCache().GetLocalToWorldTransform(stage.GetPrimAtPath(site.rig))
+    session = stage.GetSessionLayer()
+    original = list(session.subLayerPaths)
+    previous = set()
+    for along, across, lift in ((-6., 6., -4.), (12., -7., -5.)):
+        scene = EdgeMotionScene(stage)
+        try:
+            yard = scene.yard_instances = EdgeYardInstances(stage, scene.layer, FLEET, iso20=True)
+            for number, entry in enumerate(sites, 1):
+                yard.mount(f'RTG{number:02}', entry)
+            yard.ready()
+            anchor = stage.GetPrimAtPath(site.rig.AppendChild('Operating'))
+            assert anchor.GetRelationship('iecs:renderInstances').GetTargets() == [yard.path]
+            assert yard.path not in previous
+            previous.add(yard.path)
+            assert sum(bool(stage.GetPrimAtPath(path)) for path in previous) == 1
+            first = anchor.GetAttribute('iecs:firstInstance').Get()
+            assert first == index * yard.part_count
+            assert yard.inst.GetPrim().GetRelationship('iecs:pickTargets').GetTargets()[index] == site.rig
+            frame = stage.GetPrimAtPath(yard.path.AppendPath('Frame/Structure'))
+            subsets = UsdGeom.Subset.GetAllGeomSubsets(UsdGeom.Mesh(frame))
+            assert subsets and all(UsdShade.MaterialBindingAPI(sub).ComputeBoundMaterial()[0] for sub in subsets)
+            with Sdf.ChangeBlock():
+                yard.move_metres(key, along, across, lift, 90.)
+                yard.flush()
+            t = Usd.TimeCode.Default()
+            matrices = yard.inst.ComputeInstanceTransformsAtTime(t, t)
+            gantry = UsdGeom.XformCache().GetLocalToWorldTransform(anchor).ExtractTranslation()
+            assert Gf.IsClose(matrices[first].ExtractTranslation(), gantry, .0005)
+            expected = world.Transform(yard.datum + Gf.Vec3d(across, site.station + along, lift))
+            assert Gf.IsClose(matrices[first+2].Transform(yard.datum), expected, .0005)
+            # The renderer must see the old draw deactivate *before* removal.
+            retired = []
+            def observe_close(_notice, sender):
+                draw = sender.GetPrimAtPath(yard.path)
+                if draw and not draw.IsActive():
+                    retired.append(scene.layer.identifier in session.subLayerPaths)
+            listener = Tf.Notice.Register(Usd.Notice.ObjectsChanged, observe_close, stage)
+            try:
+                scene.close()
+            finally:
+                listener.Revoke()
+            assert retired == [True]
+        finally:
+            scene.close()
+        assert list(session.subLayerPaths) == original
+        assert stage.GetPrimAtPath(site.rig).IsInstance()
+        assert not stage.GetPrimAtPath(yard.path)
 
 
 def test_live_girder_name_inherits_the_edge_gantry_each_frame(tmp_path, monkeypatch):

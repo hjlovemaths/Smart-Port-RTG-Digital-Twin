@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>集装箱模型库 · Smart Port</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #142d35;
+      --teal: #00665f;
+      --muted: #526970;
+      --line: #d8e0e0;
+      --paper: #f4f7f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--paper); color: var(--ink);
+      font: 15px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    body:has(dialog[open]) { overflow: hidden; }
+    a, button {
+      font: inherit; color: inherit; text-decoration: none; cursor: pointer;
+      background: none; padding: 0; border: none;
+    }
+    a:focus-visible, button:focus-visible { outline: 3px solid #c47700; outline-offset: 3px; }
+    svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+    header { border-bottom: 1px solid var(--line); background: white; }
+    .wrap { width: min(1190px, 91%); margin-inline: auto; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+    .mast { min-height: 78px; padding-block: 14px; flex-wrap: wrap; }
+    .brand { gap: 11px; font-size: 16px; font-weight: 750; letter-spacing: .08em; }
+    .brand svg { width: 40px; height: 40px; stroke: none; }
+    .brand small { font-size: 10px; letter-spacing: .18em; }
+    .downloads { display: flex; gap: 10px; flex-wrap: wrap; }
+    .action, .compact, .icon {
+      display: inline-flex; gap: 8px; align-items: center; justify-content: center;
+      border-radius: 8px; font-size: 14px; font-weight: 600;
+    }
+    .action { min-height: 42px; padding: 9px 16px; border: 1px solid #becfce; }
+    .action:hover, .icon:hover, .compact:hover { background: #e4efed; color: var(--teal); }
+    .primary { color: white; background: var(--teal); border-color: var(--teal); }
+    .primary:hover { background: #054c49; color: white; }
+    .heading { padding: 38px 0 23px; flex-wrap: wrap; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(26px, 3vw, 34px); letter-spacing: .02em; line-height: 1.25; }
+    .heading p { margin-top: 8px; font-size: 14px; color: var(--muted); }
+    .sizes {
+      display: inline-flex; align-items: center; gap: 4px; padding: 4px;
+      border: 1px solid var(--line); border-radius: 11px; background: white;
+    }
+    .sizes button { min-height: 36px; padding: 6px 18px; border-radius: 7px; font-weight: 600; }
+    .sizes button[aria-pressed=true] { background: var(--ink); color: white; }
+    .sizes button[aria-pressed=false]:hover { background: var(--paper); }
+    .sizes span { margin-left: 6px; font-size: 13px; opacity: .75; }
+    #grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
+    article {
+      border-radius: 14px; overflow: hidden; background: white; border: 1px solid var(--line);
+      box-shadow: 0 2px 4px #203d4405;
+    }
+    article:hover { border-color: #92b3b2; box-shadow: 0 5px 15px #203d4410; }
+    .photo {
+      display: block; position: relative; width: 100%; aspect-ratio: 1120/760;
+      background: #e7eeed; cursor: zoom-in;
+    }
+    .photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .photo:focus-visible { outline-offset: -4px; }
+    .expand {
+      position: absolute; right: 12px; top: 12px; display: grid; place-items: center;
+      width: 32px; height: 32px; border-radius: 7px; background: #ffffffeb;
+      box-shadow: 0 2px 6px #162d3520; opacity: 0;
+    }
+    .photo:hover .expand, .photo:focus-visible .expand { opacity: 1; }
+    .caption { padding: 15px 16px 16px 19px; }
+    h2 { font-size: 19px; line-height: 1.4; }
+    small { display: block; color: var(--muted); margin-top: 3px; font-size: 13px; }
+    .compact { color: var(--teal); min-height: 40px; padding: 7px 10px; font: 600 13px "Segoe UI", sans-serif; }
+    footer { padding: 24px 0 32px; color: var(--muted); font-size: 13px; }
+    dialog {
+      margin: auto; padding: 0; width: min(96vw, 1060px); max-width: 96vw; max-height: 96dvh;
+      background: white; color: var(--ink); border: 0; border-radius: 15px;
+      box-shadow: 0 20px 90px #0003;
+    }
+    dialog::backdrop { background: #0d202bd1; }
+    .lightbox { padding: 12px 20px; }
+    .icon { width: 40px; height: 40px; }
+    #preview { display: block; width: 100%; height: auto; max-height: 67dvh; object-fit: contain; background: #edf1f1; }
+    #count { display: inline-block; font: 14px/1.5 Consolas, monospace; min-width: 50px; text-align: center; }
+    @media (max-width: 920px) {
+      #grid { gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 620px) {
+      .mast, .heading { align-items: flex-start; flex-direction: column; }
+      .heading { padding: 25px 0 18px; }
+      #grid { grid-template-columns: minmax(0, 1fr); }
+      .downloads, .sizes { width: 100%; }
+      .downloads a, .sizes button { flex: 1; }
+      .action { padding: 8px; font-size: 13px; }
+      .lightbox { padding: 10px; gap: 6px; }
+      .lightbox .row { gap: 0; }
+      h2 { font-size: 17px; }
+      #preview { max-height: 60dvh; }
+    }
+    @media (hover: none) { .expand { opacity: 1; } }
+  </style>
+</head>
+<body>
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0">
+    <symbol id="save" viewBox="0 0 24 24">
+      <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>
+    </symbol>
+    <symbol id="expand" viewBox="0 0 24 24">
+      <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>
+    </symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap row mast">
+      <div class="brand row">
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <path fill="#00665f" d="M2 11 24 3l14 6-22 8z"/>
+          <path fill="#142d35" d="M2 13l13 6v18L2 30z"/>
+          <path fill="#16948a" d="M17 19l21-8v18l-21 8z"/>
+          <path stroke="#effaf8" stroke-width="1.3" d="M22 20v12m5-14v12m5-14v12"/>
+        </svg>
+        <div>SMART PORT<small>RTG DIGITAL TWIN</small></div>
+      </div>
+      <div class="downloads">
+        <a class="action" href="SmartPort_Containers.usdz" download><svg aria-hidden="true"><use href="#save"/></svg>USDZ 合集</a>
+        <a class="action primary" href="SmartPort_Containers.blend" download><svg aria-hidden="true"><use href="#save"/></svg>Blender 合集</a>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="row heading">
+      <div>
+        <h1>集装箱模型库</h1>
+        <p>6 种箱型 · 11 款模型 · 点击图片查看大图</p>
+      </div>
+      <div class="sizes" role="group" aria-label="按箱长选择">
+        <button data-feet="20" aria-pressed="true">20 尺 <span>6</span></button>
+        <button data-feet="40" aria-pressed="false">40 尺 <span>5</span></button>
+      </div>
+    </div>
+    <section id="grid" aria-label="模型列表"></section>
+    <noscript>请启用 JavaScript 查看图册，或直接打开同目录下的模型文件。</noscript>
+  </main>
+  <footer class="wrap">
+    罐式箱仅提供 20 尺款。USDZ 和 Blender 合集均含全部 11 款模型。
+  </footer>
+  <template id="card">
+    <article>
+      <button class="photo">
+        <img width="1120" height="760" alt="">
+        <span class="expand"><svg aria-hidden="true"><use href="#expand"/></svg></span>
+      </button>
+      <div class="row caption">
+        <div><h2></h2><small></small></div>
+        <a class="compact" download><svg aria-hidden="true"><use href="#save"/></svg>USDC</a>
+      </div>
+    </article>
+  </template>
+  <dialog aria-labelledby="detail">
+    <div class="row lightbox">
+      <h2 id="detail" aria-live="polite"></h2>
+      <button id="close" class="icon" autofocus aria-label="关闭大图">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M5 19 19 5"/></svg>
+      </button>
+    </div>
+    <img id="preview" width="1120" height="760" alt="">
+    <div class="row lightbox">
+      <div class="row">
+        <button id="prev" class="icon" aria-label="上一个箱型">
+          <svg style="transform:rotate(180deg)" aria-hidden="true"><use href="#arrow"/></svg>
+        </button>
+        <span id="count"></span>
+        <button id="next" class="icon" aria-label="下一个箱型">
+          <svg aria-hidden="true"><use href="#arrow"/></svg>
+        </button>
+      </div>
+      <a class="action primary" id="download" download><svg aria-hidden="true"><use href="#save"/></svg>下载 USDC</a>
+    </div>
+  </dialog>
+  <script>
+    const types = [
+      ['dry', '普通箱', 'Dry Container'],
+      ['reefer', '冷藏箱', 'Reefer'],
+      ['dangerous', '危险品箱', 'Dangerous Goods'],
+      ['tank', '罐式箱', 'Tank Container'],
+      ['open_top', '开顶箱', 'Open Top'],
+      ['flat_rack', '框架箱', 'Flat Rack']
+    ];
+    const $ = selector => document.querySelector(selector);
+    const modal = $('dialog');
+    const buttons = document.querySelectorAll('[data-feet]');
+    let models = [], current = 0;
+
+    function show(index) {
+      current = (index + models.length) % models.length;
+      const model = models[current];
+      $('#detail').textContent = model.label;
+      $('#preview').alt = model.label;
+      $('#preview').src = model.image;
+      $('#download').href = model.file;
+      $('#count').textContent = (current + 1) + ' / ' + models.length;
+      if (!modal.open) modal.showModal();
+    }
+
+    function selectSize(feet) {
+      buttons.forEach(button => button.setAttribute('aria-pressed', button.dataset.feet === feet));
+      models = types.filter(([key]) => key !== 'tank' || feet === '20').map(([key, name, english]) => {
+        const stem = key + '_' + feet + 'ft';
+        return {name, english, label: feet + ' 尺' + name, image: 'previews/' + stem + '.png', file: stem + '.usdc'};
+      });
+      $('#grid').replaceChildren(...models.map((model, index) => {
+        const card = $('#card').content.firstElementChild.cloneNode(true);
+        const image = card.querySelector('img');
+        image.src = model.image;
+        image.alt = model.label;
+        card.querySelector('button').onclick = () => show(index);
+        card.querySelector('h2').textContent = model.name;
+        card.querySelector('small').textContent = model.english + ' · ' + feet + ' ft';
+        const link = card.querySelector('a');
+        link.href = model.file;
+        link.setAttribute('aria-label', '下载' + model.label + ' USDC 模型');
+        return card;
+      }));
+    }
+
+    buttons.forEach(button => button.onclick = () => selectSize(button.dataset.feet));
+    $('#close').onclick = () => modal.close();
+    $('#prev').onclick = () => show(current - 1);
+    $('#next').onclick = () => show(current + 1);
+    modal.onkeydown = event => {
+      if (event.key === 'ArrowLeft') show(current - 1);
+      if (event.key === 'ArrowRight') show(current + 1);
+    };
+    modal.onclick = event => {
+      if (event.target === modal) modal.close();
+    };
+    selectSize('20');
+  </script>
+</body>
+</html>

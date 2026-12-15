@@ -1,6 +1,10 @@
 """Render received TwinState bay maps over the surveyed yard stock."""
 
+import numpy as np
 from pxr import Gf, Usd, UsdGeom, Vt
+
+from port_container_markings import (LIGHT_PAINT, artwork, demo_number, stencils,
+                                     stock_path, update_stock, write_numbers)
 
 from waigaoqiao_kit_population import HEIGHT, ROOT as STOCK, CONTAINER_LENGTH
 from waigaoqiao_runtime import MAP_ROOT, surveyed_bay
@@ -19,6 +23,22 @@ class SurveyLiveBays:
         self.switch_slot = None
         self.removed_slots = set()
         self.placed_slots = {}
+        self.numbers = {}
+
+    def number(self, slot):
+        area, bay, row, tier = slot
+        field = self.stage.GetPrimAtPath(stock_path(area))
+        base = field.GetAttribute('marking:serialBase').Get() if field else 0
+        return self.numbers.get(slot) or demo_number(base + bay * 100 + (7-row) * 10 + tier)
+
+    def identify(self, slot, number):
+        if not number or self.numbers.get(slot) == number:
+            return
+        self.numbers[slot] = number
+        area = slot[0]
+        if area not in self.yards:
+            self.yards[area] = self._record(area)
+        self._render(area)
 
     def _record(self, area):
         source = UsdGeom.PointInstancer.Get(self.stage, f'{STOCK}/Yards/Yard_{area}')
@@ -113,6 +133,8 @@ class SurveyLiveBays:
             self._render(area)
 
     def land_switch(self, source, target, feet, height, floor):
+        self.numbers[target] = self.number(source)
+        self.numbers.pop(source, None)
         source_stack = self.stack_heights(source)
         if source_stack and len(source_stack) == source[3]:
             self._replace_stack(source, source_stack[:-1])
@@ -125,7 +147,9 @@ class SurveyLiveBays:
         for area in {source[0], target[0]}:
             self._render(area)
 
-    def land_box(self, target, feet, height, floor):
+    def land_box(self, target, feet, height, floor, number=None):
+        if number:
+            self.numbers[target] = number
         self._place_box(target, feet, height, floor)
         self._render(target[0])
 
@@ -152,8 +176,7 @@ class SurveyLiveBays:
         hidden = original_hidden | {identity for identity, station, half in stock
                                     if any(abs(station - s) < half + span - .05 for _, (s, span, _, _) in snapshots)}
         suppressed = self.removed_slots | self.placed_slots.keys()
-        if self.switch_slot:
-            suppressed.add(self.switch_slot)
+        suppressed.update(slot for slot in (self.switch_slot, self.omitted_slot) if slot)
         # Static survey inventory counts from the lane (R6 first).
         hidden.update(bay * 100 + (7 - row) * 10 + tier for yard, bay, row, tier in suppressed if yard == area)
         positions, scales, types, ids = [], [], [], []
@@ -172,7 +195,7 @@ class SurveyLiveBays:
                     floor += Gf.Vec3d(0., 0., height)
         for slot, (feet, height, floor) in self.placed_slots.items():
             yard, bay, row, tier = slot
-            if yard != area or slot == self.switch_slot:
+            if yard != area or slot in (self.switch_slot, self.omitted_slot):
                 continue
             identity = bay * 100 + row * 10 + tier
             choices = [i for i, path in enumerate(targets) if path.name.startswith(f'C{feet}_')]
@@ -191,3 +214,23 @@ class SurveyLiveBays:
                 dest.CreateExtentAttr().Set(extent)
             else:
                 dest.CreateExtentAttr().Set(Vt.Vec3fArray())
+            # Clear only this session's previous mask. The original serials
+            # reappear automatically when a snapshot no longer covers them.
+            field = self.stage.GetPrimAtPath(stock_path(area))
+            if field:
+                field.GetAttribute('primvars:st:indices').Clear()
+                replacements = {bay*100 + (7-row)*10 + tier: value
+                                for (yard, bay, row, tier), value in self.numbers.items() if yard == area}
+                replacements.update(dict.fromkeys(hidden, ''))
+                update_stock(self.stage, field.GetPath(), replacements)
+            points, codes = [], []
+            for key, point, scale, index in zip(ids, positions, scales, types):
+                model = targets[index].name
+                text = self.number((area, key//100, key//10 % 10, key % 10))
+                codes.append(artwork(text, model.endswith(LIGHT_PAINT), int(model[1:3]), scale[2]*HEIGHT))
+                points.append(stencils(int(model[1:3]), len(text), scale[2]) * np.asarray(scale) + np.asarray(point))
+            labels = write_numbers(self.stage, f'{ROOT}/Numbers_{area}',
+                                   np.vstack(points) if points else [], codes)
+            if not labels.GetOrderedXformOps():
+                labels.AddTransformOp().Set(inverse.GetInverse())
+                labels.SetResetXformStack(True)

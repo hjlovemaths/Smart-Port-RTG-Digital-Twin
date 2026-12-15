@@ -30,10 +30,10 @@
 #web-container-info small{display:block;margin-top:10px;color:#a9c6d4;line-height:1.4}
 #web-container-info [hidden],#web-device-map[hidden],#web-device-map [hidden]{display:none}
 #web-device-map-toggle{position:fixed;right:12px;top:12px;z-index:21;padding:7px 12px;border:1px solid #426477;border-radius:5px;background:#102631;color:#e9f3f7;font:14px system-ui,sans-serif;cursor:pointer}
-#web-device-map{position:fixed;z-index:22;right:12px;top:52px;width:min(480px,calc(100vw - 24px));max-height:calc(100vh - 64px);overflow:auto;box-sizing:border-box;padding:12px;background:#102631f5;border:1px solid #426477;border-radius:8px;color:#e9f3f7;font:13px system-ui,sans-serif}
+#web-device-map{position:fixed;z-index:22;right:12px;top:52px;width:min(360px,calc(100vw - 24px));max-height:calc(100vh - 64px);overflow:auto;box-sizing:border-box;padding:10px;background:#102631f5;border:1px solid #426477;border-radius:8px;color:#e9f3f7;font:13px system-ui,sans-serif}
 #web-device-map h2{margin:0;font-size:16px;color:#b7e5f7}
 #web-device-map .map-datum{margin:4px 0 9px;color:#a9c6d4}
-#web-device-map .map-canvas{position:relative;aspect-ratio:1.1;max-height:46vh;overflow:hidden;background:#0e2948;border:1px solid #416274;border-radius:4px;cursor:grab;touch-action:none;user-select:none}
+#web-device-map .map-canvas{position:relative;aspect-ratio:1.1;max-height:36vh;overflow:hidden;background:#0e2948;border:1px solid #416274;border-radius:4px;cursor:grab;touch-action:none;user-select:none}
 #web-device-map .map-layer{position:absolute;left:50%;top:50%;transform-origin:center}
 #web-device-map .map-canvas.panning .map-layer{will-change:transform}
 #web-device-map .map-basemap{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;fill-rule:evenodd}

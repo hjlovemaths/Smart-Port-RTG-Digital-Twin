@@ -15,6 +15,7 @@ import iecs_yard_devices as yard
 import iecs_edge_orders
 from iecs_edge_order_plan import default_manifest, plan, registered_names, task_packet
 from iecs_edge_orders import OrderDispatcher, request
+from iecs_motion_fleet import motion_time
 
 
 def test_layout_message_distinguishes_unknown_fresh_and_stale_workbench():
@@ -102,7 +103,7 @@ def test_unload_truck_stages_early_without_taking_the_busy_crane():
                 batch = dispatcher.snapshot()
                 staged = staged or bool(batch["orders"][1].get("staging_wait"))
                 for device in fleet.devices:
-                    row = device.sample(time.monotonic())
+                    row = device.sample(motion_time())
                     command = row.get("commandId")
                     if command and (staged or device.name != first["qc"]):
                         fleet.acknowledge_scene(run, {command:1.}, {})
@@ -117,6 +118,153 @@ def test_unload_truck_stages_early_without_taking_the_busy_crane():
             assert b["steps"][1]["route_duration_s"] == .1
             pick = next(step for step in a["steps"] if step["operation"] == "pick")
             assert b["steps"][0]["completed_at"] < pick["completed_at"] < b["steps"][1]["started_at"]
+
+
+def test_return_lanes_balance_in_flight_vehicles_and_reuse_freed_lanes():
+    dispatch = OrderDispatcher.__new__(OrderDispatcher)
+    steps = [dict(command_id=str(i), operation="return", status="pending") for i in range(7)]
+    dispatch.orders = [{"steps": [step]} for step in steps]
+    dispatch.return_timings = {
+        str(i): dict(direct=100., middle=100.3, outer=100.8) for i in range(5)}
+    dispatch.return_timings["5"] = dict(direct=100., outer=100.8)
+    for step, expected in zip(steps, ["direct", "middle", "outer", "direct"]):
+        assert dispatch._select_return_lane(step) == expected
+        step["status"] = "sent"
+    steps[0]["status"] = "accepted"
+    steps[2]["status"] = "completed"
+    assert dispatch._select_return_lane(steps[4]) == "outer"
+    # A blocked middle lane or a different approach must not fabricate a route.
+    assert dispatch._select_return_lane(steps[5]) == "outer"
+    assert dispatch._select_return_lane(steps[6]) == "direct"
+    assert "return_lane" not in steps[6]
+
+
+def test_scene_clearance_overlaps_departure_with_place_but_keeps_both_receipts():
+    jobs = [next(job for job in default_manifest() if job["flow"] == flow)
+            for flow in ("unload", "load", "transfer", "gate_in", "gate_out")]
+    with closing(yard.YardDeviceFleet(0, 0, speed=20., token="test")) as fleet:
+        fleet.layout_required = True
+        fleet.start()
+        with closing(OrderDispatcher(request(fleet.port, "/state"), jobs, token="test",
+                                     gateway_port=fleet.port, timeout=5., workers=5)) as dispatcher:
+            dispatcher.start()
+            orders = dispatcher.snapshot()["orders"]
+            run = dispatcher.run_id
+            timings = {s["command_id"]: .2 for o in orders for s in o["steps"]}
+            gates = {o["id"]: dict(entry=.2, exit=.2) for o in orders if "external_vehicle" in o}
+            returns = {o["steps"][-1]["command_id"] for o in orders if "vehicle" in o}
+            options = dict(direct=.2, middle=.3, outer=.4)
+            routes = {lane: [{"coordinate": f"121.{i},31"}, {"coordinate": "121,31"}]
+                      for i, lane in enumerate(options)}
+            fleet.finish_layout(run, timings, gates, navigation=dict.fromkeys(returns, routes),
+                                return_timings=dict.fromkeys(returns, options))
+            held = {s["command_id"] for o in orders for s in o["steps"]
+                    if s["operation"] == "place" or o["flow"] == "gate_out"}
+            approved = finished = False
+            until = time.monotonic() + 9.
+            while not dispatcher.done.is_set() and time.monotonic() < until:
+                orders = dispatcher.snapshot()["orders"]
+                accepted = {s["command_id"] for o in orders for s in o["steps"] if s["status"] == "accepted"}
+                if held <= accepted and not approved:
+                    assert all("departure_started_at" not in o for o in orders)
+                    # A blanket signal cannot release a truck being loaded (gate_out pick).
+                    fleet.acknowledge_scene(run, dict.fromkeys(held, .6), {}, cleared_trucks=held)
+                    approved = True
+                if not finished and returns <= accepted and all("departure_started_at" in o for o in orders[:-1]):
+                    assert "departure_started_at" not in orders[-1]
+                    assert all(o["location"] == o["target_device"] for o in orders[:-1])
+                    for order in orders[:-1]:
+                        held_resources = dispatcher._resources(order, remaining=True)
+                        assert {order["target_device"], order["target"],
+                                order.get("vehicle") or order["external_vehicle"]} <= held_resources
+                    finished = True
+                gate_progress = {(key, row["leg"]): 1. for key, row in fleet.snapshot()["gate_motions"].items()}
+                fleet.acknowledge_scene(run, {k: 1. if finished or k not in held | returns else .6 for k in accepted},
+                                        gate_progress)
+                time.sleep(.02)
+            result = dispatcher.snapshot()
+            assert approved and finished and result["completed"] == 5, result["status"]
+            assert {o["steps"][-1]["return_lane"] for o in result["orders"] if "vehicle" in o} == set(options)
+            for device in fleet.devices:
+                for key in returns.intersection(device.journal):
+                    cmd = device.journal[key]
+                    reported = next(o["steps"][-1] for o in result["orders"] if o["steps"][-1]["command_id"] == key)
+                    assert cmd["fields"]["return_lane"] == reported["return_lane"]
+                    assert cmd["duration"] == reported["route_duration_s"] == options[reported["return_lane"]]
+            for order in result["orders"]:
+                assert order["location"] == order["target"]
+                if order["flow"] == "gate_out":
+                    assert "truck_cleared_at" not in order
+                    assert order["departure_started_at"] >= order["steps"][0]["completed_at"]
+                else:
+                    place = next(s for s in order["steps"] if s["operation"] == "place")
+                    assert order["truck_cleared_at"] <= order["departure_started_at"] < place["completed_at"]
+                    assert place["callbacks"] in ([115, 116], [212, 213])
+                if "vehicle" in order:
+                    assert order["steps"][-1]["callbacks"] == [413, 417, 417]
+                    assert result["devices"][order["vehicle"]]["commands"] == 3
+                else:
+                    assert [e["event"] for e in order["external_events"]] == ["gate_entry", "yard_arrival", "gate_exit"]
+
+
+@pytest.mark.parametrize("case", ["missing", "exit_fault", "cancel"])
+def test_early_gate_exit_fallback_and_failure_handling(case, monkeypatch):
+    manifest = next(o for o in default_manifest() if o["flow"] == "gate_in")
+    ports = {name: 20000 + i for i, name in enumerate(sorted(registered_names()))}
+    with closing(OrderDispatcher(ports, [manifest], workers=1, timeout=2.)) as d:
+        job = d.orders[0]
+        step, = job["steps"]
+        key = step["command_id"]
+        d.scene_routes = d.truck_clearances = True
+        d.travel_times = {key: .1}
+        report = dict(machNo=job["rtg"], machType="RTG", taskId=key)
+        terminal = dict(report, pid=213, taskStatus="3", soiCntrno=job["container"],
+                        realOisYlocation=job["target"], curTime="1001")
+        exits, polls = [], []
+
+        def send(device, packet):
+            if "taskList" in packet:
+                d.receive(dict(report, pid=212, operationStatus=2, curTime="1000"))
+
+        def poll(port, path, **kwargs):
+            assert path == "/jobs/clearances"
+            polls.append(path)
+            if len(polls) == 1:
+                return dict(run_id="old", cleared_trucks=[key])
+            if case == "missing":
+                d.receive(terminal)
+                raise iecs_edge_orders.HTTPError(404, "unsupported")
+            return dict(run_id=d.run_id, cleared_trucks=[key, key])
+
+        def drive(order, leg):
+            if leg != "exit":
+                return
+            exits.append(step["status"])
+            if case == "exit_fault":
+                d.receive(terminal)
+                raise RuntimeError("exit failed")
+            if case == "cancel":
+                with d.cv:
+                    d.halt.set()
+                    d.cv.notify_all()
+
+        monkeypatch.setattr(d, "_send", send)
+        monkeypatch.setattr(d, "_drive_external", drive)
+        monkeypatch.setattr(iecs_edge_orders, "request", poll)
+        d.start()
+        assert d.wait(4.)
+        assert len(polls) == 2
+        if case == "missing":
+            assert exits == ["completed"] and job["status"] == "completed"
+            assert "truck_cleared_at" not in job
+        else:
+            assert exits == ["accepted"]
+            assert {job["rtg"], job["external_vehicle"]} <= d.quarantine
+            if case == "exit_fault":
+                assert job["status"] == "failed" and job["error"] == "exit failed"
+                assert step["status"] == "completed" and len(step["confirmations"]) == 2
+            else:
+                assert job["status"] == "cancelled" and step["status"] == "failed"
 
 
 def test_manifest_covers_all_devices_and_respects_external_carriers():

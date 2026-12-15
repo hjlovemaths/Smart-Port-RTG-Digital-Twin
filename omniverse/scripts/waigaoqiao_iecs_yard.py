@@ -183,6 +183,8 @@ def operating_model_in_use(rig):
 
 
 def mount_yard_operating_model(stage, rig):
+    from waisi_crane_detail import attach_running_gear, fit_operating_ropes
+    from waisi_rtg_finishes import bind_rtg_finishes
     equipment = rig.GetAttribute('smartPort:deviceId').Get() if rig else None
     _require_visible(_visible_geometry(rig), equipment or '当前')
     model = rig.GetChild('Operating')
@@ -200,6 +202,9 @@ def mount_yard_operating_model(stage, rig):
     rig.SetInstanceable(False)
     model = UsdGeom.Xform.Define(stage, rig.GetPath().AppendChild('Operating'))
     model.GetPrim().GetReferences().AddReference(asset.as_posix(), OPERATING_MODEL)
+    bind_rtg_finishes(model.GetPrim(), asset)
+    attach_running_gear(model.GetPrim(), 'RTG')
+    fit_operating_ropes(UsdGeom.Mesh(model.GetPrim().GetChild('Ropes')))
     if not _operating_model_visible(model.GetPrim()):
         stage.RemovePrim(model.GetPath())
         if previous_instanceable is None:

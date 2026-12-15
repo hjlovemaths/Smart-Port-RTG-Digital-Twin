@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import math
 
 from pxr import Gf, Sdf, Usd, UsdGeom
+from port_container_markings import stock_path, update_stock
 
 from waigaoqiao_iecs_edge_rtgs import JOB_GANTRY_REACH_M, JOB_LIFT_RANGE, JOB_TROLLEY_RANGE
 from waigaoqiao_iecs_yard import AXIS_SPEEDS, LOAD_CLEARANCE_M, PORT_RECORDS, STOCK, _yard_stock
@@ -166,6 +167,11 @@ class YardJobHandoffs:
                     transform = transforms.GetLocalToWorldTransform(inst.GetPrim()) * local
                     yard = transform.Transform(Gf.Vec3d(inst.GetPositionsAttr().Get()[index]))
                     scene.cargo_sources[job['container']] = str(prototype)
+                    # Prepare the session override without hiding any stock.
+                    # The first lift must only change the existing ID array.
+                    with Usd.EditContext(scene.stage, self.stock_layer):
+                        inst.CreateInvisibleIdsAttr()
+                        update_stock(scene.stage, stock_path(site.id), {identity: job['container']})
                     self.picks[step['command_id']] = inst, identity
                 elif location not in slots:
                     raise ValueError(f'{site.equipment} 箱位 {location} 不是导轨内可达的空闲 20 尺地面箱位')
@@ -231,26 +237,34 @@ class YardJobHandoffs:
             self.applied_time.clear()
             scene.handoff_approvals.clear()
             self.batch_id = batch.get('run_id')
+
+    def prepare_box(self, job):
+        container = job['container']
+        if container not in self.boxes:
+            scene = self.scene
+            path = Sdf.Path(scene.trucks.root + '/YardJobBoxes').AppendChild(f'Box{len(self.boxes)+1:02}')
+            with Usd.EditContext(scene.stage, scene.layer):
+                box = UsdGeom.Xform.Define(scene.stage, path)
+                box.CreateVisibilityAttr().Set(UsdGeom.Tokens.invisible)
+                scene.bind_cargo_model(box, container)
+                box.GetPrim().SetDisplayName(container)
+                self.boxes[container] = box, box.AddTransformOp()
+        return self.boxes[container]
+
     def show_box(self, job, floor, yaw, *, visible=True):
         scene = self.scene
-        cargo = self.boxes.get(job['container'])
-        if not cargo and not visible:
+        if not visible and job['container'] not in self.boxes:
             return
-        matrix = (Gf.Matrix4d(1).SetRotate(Gf.Rotation(Gf.Vec3d.ZAxis(), math.degrees(yaw)+90.))
-                  * Gf.Matrix4d(1).SetTranslate(floor))
-        with Usd.EditContext(scene.stage, scene.layer):
-            if not cargo:
-                path = Sdf.Path(scene.trucks.root + '/YardJobBoxes').AppendChild(
-                    f'Box{len(self.boxes)+1:02}')
-                box = UsdGeom.Xform.Define(scene.stage, path)
-                scene.bind_cargo_model(box, job['container'])
-                box.GetPrim().SetDisplayName(job['container'])
-                op = box.AddTransformOp()
-                self.boxes[job['container']] = (box, op)
-            else:
-                box, op = cargo
-            op.Set(matrix)
-            box.CreateVisibilityAttr().Set(UsdGeom.Tokens.inherited if visible else UsdGeom.Tokens.invisible)
+        box, op = self.prepare_box(job)
+        visibility = box.GetVisibilityAttr()
+        token = UsdGeom.Tokens.inherited if visible else UsdGeom.Tokens.invisible
+        changed = visibility.Get() != token
+        with Usd.EditContext(scene.stage, scene.layer), Sdf.ChangeBlock():
+            if visible:
+                op.Set(Gf.Matrix4d(1).SetRotate(Gf.Rotation(Gf.Vec3d.ZAxis(), math.degrees(yaw)+90.))
+                       * Gf.Matrix4d(1).SetTranslate(floor))
+            if changed:
+                visibility.Set(token)
 
     def advance(self, row):
         command = row['commandId']
@@ -272,25 +286,27 @@ class YardJobHandoffs:
         # prevents the scene from skipping custody transitions at high speed.
         limit = timeline[min(next_endpoint, len(timeline) - 1)]
         wanted = max(previous, min(seconds, limit))
-        axes, floor, phase, complete = plan.sample(sequence, wanted)
-        # A sample can be repeated at high speed. Only author custody or
-        # geometry when the accepted position or lock phase actually changed.
-        if self.scene.handoff_approvals.get(command) == complete:
+        if wanted == previous and command in self.applied_time:
             return False
+        axes, floor, phase, complete = plan.sample(sequence, wanted)
         if command in self.picks and wanted >= timeline[4]:
             inst, identity = self.picks.pop(command)
             with Usd.EditContext(self.scene.stage, self.stock_layer):
                 inst.InvisId(identity, Usd.TimeCode.Default())
+                update_stock(self.scene.stage, stock_path(inst.GetPrim().GetName().removeprefix('Yard_')), {identity: ''})
         if phase == 'spreader':
             self.show_box(job, floor, plan.orientation)
-            self.scene.show_load(plan.carrier, None)
-        elif (plan.operation, phase) == ('pick', 'target'):
-            self.show_box(job, floor, plan.orientation, visible=False)
-            self.scene.show_load(plan.carrier, job['container'])
-        elif (plan.operation, phase) == ('place', 'target'):
-            _, dropped, _, _ = plan.sample(sequence, sequence[1][7])
-            self.show_box(job, dropped, plan.orientation)
-            self.scene.show_load(plan.carrier, None)
+            if previous < timeline[4]:
+                self.scene.show_load(plan.carrier, None)
+        elif phase == 'target' and previous < timeline[8]:
+            # Once released the box stays on the truck or ground while the
+            # empty spreader rises. Never write its transform again on ascent.
+            if plan.operation == 'pick':
+                self.show_box(job, floor, plan.orientation, visible=False)
+                self.scene.show_load(plan.carrier, job['container'])
+            else:
+                _, dropped, _, _ = plan.sample(sequence, timeline[7])
+                self.show_box(job, dropped, plan.orientation)
         self.scene.yard_instances.move_metres(plan.device, *axes)
         self.current[plan.device] = axes[:3]
         self.applied_time[command] = wanted

@@ -15,7 +15,7 @@ function installFixture() {
   const video=document.createElement('video');
   video.id='remote-video';
   document.body.append(video);
-  Object.defineProperties(video,{videoWidth:{value:1920}, srcObject:{value:new MediaStream()}});
+  Object.defineProperties(video,{videoWidth:{value:1920}, videoHeight:{value:1080}, srcObject:{value:new MediaStream()}});
   video.requestVideoFrameCallback=cb=>setTimeout(()=>cb(performance.now()),20);
   video.cancelVideoFrameCallback=clearTimeout;
   video.getVideoPlaybackQuality=()=>({totalVideoFrames:performance.now()*.120,droppedVideoFrames:0});
@@ -42,16 +42,22 @@ function installFixture() {
     Object.assign(devices.find(d => d.id === 'AIV03'), {
       role:'AIV', source:'PARK-AIV03', progress:0, traffic_wait:'等待倒车入位车辆',
     });
-    jobs.external.job_batch = {status:'running',total:3,completed:1,running:1,queued:1,failed:0,
+    jobs.external.job_batch = {status:'running',total:5,completed:3,running:1,queued:1,failed:0,
       orders:[{id:'IECS76-TEST',flow:'gate_out',external_vehicle:'EXT-001',container:'TEST0000001',
         phase:'已出场',status:'completed'},
       {id:'IECS76-QU27',flow:'transfer',vehicle:'AIV27',container:'TEST0000027',
         phase:'等待可用资源',wait_reason:'等待场桥',status:'queued'},
-      {id:'IECS76-OUT3',flow:'load',vehicle:'AIV03',status:'running',wait_reason:'等待倒车入位车辆'}]};
+      {id:'IECS76-OUT3',flow:'load',vehicle:'AIV03',status:'running',wait_reason:'等待倒车入位车辆'},
+      {id:'IECS76-IN1',flow:'unload',vehicle:'AIV01',status:'completed'},
+      {id:'IECS76-IN2',flow:'gate_in',external_vehicle:'EXT-002',status:'completed'}]};
+  };
+  window.updateProtocolDevice = () => {
+    fleet_76.sampling.rounds++;
+    devices.at(-1).taskId = 'TEST-AIV30';
   };
   window.finishProtocolBatch = () => {
     const batch = jobs.external.job_batch;
-    Object.assign(batch, {status:'completed', completed:3, queued:0, running:0});
+    Object.assign(batch, {status:'completed', completed:5, queued:0, running:0});
     batch.orders[1].status = 'completed';
     batch.orders[2].status = 'completed';
   };
@@ -106,6 +112,24 @@ async function exerciseWorkbench() {
     result.completedJob = get('[data-orders]').textContent;
     result.exitWait = get('[data-link-details]').textContent;
     result.focusOrderCount = Array.from(document.querySelectorAll('[data-order-focus]')).filter(button => !button.hidden).length;
+    await click('[data-motion-devices] summary');
+    const devicesBefore = Array.from(rows.children);
+    const summary = get('[data-link-details]');
+    const metricsBefore = Array.from(summary.children);
+    result.updates = [];
+    const observer = new MutationObserver(records => {
+      for (const {target} of records) result.updates.push(target.tagName);
+    });
+    for (const section of document.querySelectorAll('[data-external],[data-orders],[data-simulation]')) {
+      observer.observe(section, {childList:true, attributes:true, subtree:true});
+    }
+    window.updateProtocolDevice();
+    await new Promise(resolve => setTimeout(resolve, 950));
+    observer.disconnect();
+    result.retainedDevices = devicesBefore.filter((node, i) => rows.children[i] === node).length;
+    result.changedDevice = rows.lastElementChild.textContent;
+    result.retainedMetrics = metricsBefore.every((node, i) => summary.children[i] === node);
+    result.newSample = summary.textContent.includes('第 4 轮');
     await click('[data-order-focus="IECS76-QU27"]');
     result.focused = window.focused;
     result.focusFeedback = get('[data-feedback]').textContent;
@@ -125,7 +149,7 @@ test('76-device IECS workbench starts and stops separately and identifies discon
     fs.writeFileSync(page, '<!doctype html><html class="smartport-iecs"><meta charset="utf-8"><body><output id="result"></output>' +
       '<script>(' + installFixture + ')()</script><script>' + app + '</script><script>(' + exerciseWorkbench + ')()</script>');
     const html = execFileSync(browser, ['--headless=new', '--disable-gpu', '--disable-extensions',
-      '--disable-background-networking', '--no-first-run', '--no-default-browser-check', '--virtual-time-budget=5000',
+      '--disable-background-networking', '--no-first-run', '--no-default-browser-check', '--virtual-time-budget=6500',
       '--user-data-dir=' + path.join(dir, 'profile'), '--dump-dom', pathToFileURL(page).href],
       {encoding:'utf8', timeout:20000, windowsHide:true, stdio:['ignore','pipe','pipe']});
     const result = JSON.parse(html.match(/<output id="result">([^<]+)<\/output>/)[1]);
@@ -135,7 +159,14 @@ test('76-device IECS workbench starts and stops separately and identifies discon
     assert.match(result.completedJob, /IECS76-TEST · 外车提箱出场 · 已完成 · TEST0000001 · EXT-001 · 已出场/);
     assert.match(result.completedJob, /IECS76-QU27 · 场内转栈 · 排队中 · TEST0000027 · 车管-027 · 等待场桥/);
     assert.match(result.exitWait, /已接单待出车1 辆 · AIV03：等待倒车入位车辆/);
-    assert.equal(result.focusOrderCount, 3);
+    assert.equal(result.focusOrderCount, 5);
+    assert.match(result.completedJob, /IECS76-IN1 · 卸船入场 · 已完成/);
+    assert.match(result.completedJob, /IECS76-IN2 · 外车进场落箱 · 已完成/);
+    assert.match(result.changedDevice, /AIV30 .*TEST-AIV30/);
+    assert.ok(result.newSample);
+    assert.equal(result.retainedDevices, 76);
+    assert.ok(result.retainedMetrics);
+    assert.deepEqual(result.updates.sort(), ['DD', 'LI']);
     assert.deepEqual(result.focused, [{action:'focus', order_id:'IECS76-QU27'}]);
     assert.equal(result.focusFeedback, '已聚焦 IECS76-QU27 · 停车场车位');
     assert.ok(result.startAvailable && result.oldFleetAvailable && result.closed && result.orderPanelHidden);
@@ -145,6 +176,7 @@ test('76-device IECS workbench starts and stops separately and identifies discon
     assert.match(result.stats, /成功 75\/76 台 · 耗时 31\.0 ms · P95 响应 16\.0 ms/);
     assert.match(result.stats, /三维动作更新0\.2 FPS · 帧间隔 P95 5185\.6 ms/);
     const presentation=result.videoRate.match(/视频呈现 (\d+) FPS · 最长间隔 (\d+) ms/);
+    assert.match(result.videoRate, /1920×1080/);
     assert.ok(presentation && +presentation[1]>=45 && +presentation[1]<=53 && +presentation[2]>=20);
     assert.equal(result.devices.length, 76);
     assert.ok(result.devices.includes('RTG11 · 端口 48827 · 待连接'));

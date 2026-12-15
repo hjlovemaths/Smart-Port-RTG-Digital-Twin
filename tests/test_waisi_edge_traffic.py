@@ -331,6 +331,177 @@ def test_work_lane_egress_starts_before_a_distant_conflict_clears(parking, hando
     assert all(state.fraction == 1. for state in motion.values())
 
 
+def test_egress_can_move_on_admission_only_when_present_and_clear():
+    pytest.importorskip('pxr.Usd')
+    from waigaoqiao_iecs_batch import RouteLeg
+    from waigaoqiao_iecs_edge_traffic import EdgeRoadTraffic, RoadCommand
+
+    route = RouteLeg([(x, 0., 0., 0.) for x in range(101)])
+    command = RoadCommand(('gate', 'job', 'exit'), route, 1., route.travel_time, egress=True)
+
+    def first_tick(poses):
+        traffic = EdgeRoadTraffic(reserve_legs=True)
+        return traffic.step({'truck': command}, poses, .4)['truck']
+
+    assert first_tick({}).distance == 0.
+    blocked = first_tick({'truck': route.pose(0.), 'front': route.pose(20.)})
+    assert blocked.distance == 0. and 'front' in blocked.waiting
+    clear = first_tick({'truck': route.pose(0.)})
+    assert clear.fraction == pytest.approx(.4 / route.travel_time)
+    assert clear.distance > 0.
+
+
+def test_detour_egress_finds_a_straight_hold_after_the_join_and_bends():
+    pytest.importorskip('pxr.Usd')
+    from math import cos, pi, sin
+    from waigaoqiao_iecs_batch import RouteLeg
+    from waigaoqiao_iecs_edge_traffic import EdgeRoadTraffic, FOLLOW_DISTANCE, RoadCommand, RoadProgress
+    from waigaoqiao_iecs_quay_detour import DetourLeg
+
+    original = RouteLeg([(x, 0., 0., 0.) for x in range(601)])
+    # The nominal stops at 21, 42 and 63 metres ahead all lie in an S bend.
+    join = 100.
+    points = [original.pose(join)]
+    for i in range(1, 501):
+        x, y, _, yaw = points[-1]
+        angle = (i if i <= 16 else 32 - i if i <= 48 else min(0, i - 64)) / 16.
+        points.append((x + cos(yaw), y + sin(yaw), 0., angle))
+    detour = DetourLeg(original, join, RouteLeg(points))
+    crossing = RouteLeg([(340., y, 0., pi / 2) for y in range(-100, 201, 2)])
+    commands = {
+        'return': RoadCommand(('return',), detour, 1., original.travel_time, 'arrive', egress=True),
+        'crossing': RoadCommand(('crossing',), crossing, 0., crossing.travel_time),
+    }
+    poses = {'return': detour.pose(join), 'crossing': crossing.samples[0]}
+    traffic = EdgeRoadTraffic(lambda p: p[0] >= 525., reserve_legs=True)
+    traffic.step({'crossing': commands['crossing']}, poses, .4)
+    traffic.progress['return'] = RoadProgress(('return',), detour.join_progress, join)
+    state = traffic.step(commands, poses, .4)['return']
+    assert state.distance > join and state.fraction > detour.join_progress
+    prefix, onward = state.egress
+    assert join + 3 * FOLLOW_DISTANCE < prefix.length < join + 4 * FOLLOW_DISTANCE
+    assert prefix.samples[-1] == onward.samples[0]
+    for _ in range(100):
+        previous = state.distance
+        poses['return'] = detour.pose(previous)
+        state = traffic.step(commands, poses, .4)['return']
+        assert previous <= state.distance <= prefix.length + 1e-7
+    assert state.distance == pytest.approx(prefix.length) and 'crossing' in state.waiting
+
+
+@pytest.mark.parametrize('parking', ['arrive', ''])
+def test_quay_return_retries_bridge_before_distant_yard_is_released(parking):
+    pytest.importorskip('pxr.Usd')
+    from math import pi
+    from waigaoqiao_iecs_batch import RouteLeg
+    from waigaoqiao_iecs_edge_traffic import EdgeRoadTraffic, RoadCommand
+
+    route = RouteLeg([(x, 0., 0., 0.) for x in range(0, 901, 2)])
+    route.bridge_holds = (360., 280.)
+    opposing = RouteLeg([(x, 0., 0., pi) for x in range(660, 500, -2)])
+    commands = {'empty': RoadCommand(('empty',), route, 1., route.travel_time, parking,
+                                     handoff=not parking, egress=True),
+                'other': RoadCommand(('other',), opposing, 0., opposing.travel_time)}
+    traffic = EdgeRoadTraffic(lambda p: p[0] >= 850., reserve_legs=True)
+    poses = {'empty': route.pose(0.), 'other': opposing.pose(0.), 'parked': route.pose(140.)}
+    traffic.step({'other': commands['other']}, poses, .5)
+    departure = RouteLeg(route.samples[70:])
+    for _ in range(36):
+        p = traffic.step(commands, poses, .5, {'parked': departure})['empty']
+        poses['empty'] = route.pose(p.distance)
+    assert 20. < p.distance < 85.
+    poses.pop('parked')
+    for _ in range(120):
+        p = traffic.step(commands, poses, .5)['empty']
+        poses['empty'] = route.pose(p.distance)
+    assert p.distance == pytest.approx(360.)
+    assert 'other' in p.waiting
+    assert traffic.reservations._clashes(route, opposing, bridge_merge=True)
+
+
+@pytest.mark.parametrize('early', [True, False])
+def test_turn_prefetch_keeps_the_same_yield_point_even_when_late(early):
+    pytest.importorskip('pxr.Usd')
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    from waigaoqiao_iecs_batch import RouteLeg
+    from waigaoqiao_iecs_edge_traffic import EdgeRoadTraffic, RoadCommand, RoadProgress
+
+    pending = Future()
+    traffic = EdgeRoadTraffic(reserve_legs=True, planner=SimpleNamespace(submit=lambda *args: pending))
+    ready = {}
+    for key, y in [('a', 0.), ('b', 4.)]:
+        route = RouteLeg([(x, y, 0., 0.) for x in range(501)])
+        traffic.reservations._cells(route)
+        ready[key] = RoadCommand((key,), route, 1., route.travel_time)
+        traffic.progress[key] = RoadProgress((key,), admitted=True)
+    traffic.progress['a'].distance = 250.
+    traffic._hold_turns(ready, {})
+    assert traffic.pending_turns[-1] is pending
+    zones = [(280., 285., 290., 295.)]
+    if early:
+        pending.set_result(zones)
+    else:
+        traffic.reservations.compute_turns = lambda *args: zones
+    traffic.progress['b'].distance = 250.
+    limits = {}
+    traffic._hold_turns(ready, limits)
+    assert 250. < limits['b'] < 290. and 'a' not in limits
+    if not early:
+        pending.set_result([])
+        traffic._hold_turns(ready, {})
+    assert traffic.reservations.turn_zones(ready['a'].route,ready['b'].route) == zones
+
+
+def test_short_egress_only_reserves_turns_it_can_reach(monkeypatch):
+    pytest.importorskip('pxr.Usd')
+    from waigaoqiao_iecs_batch import RouteLeg
+    from waigaoqiao_iecs_edge_traffic import EdgeRoadTraffic, RoadCommand, RoadProgress
+
+    traffic = EdgeRoadTraffic(reserve_legs=True)
+    ready = {}
+    for key, y in [('a', 0.), ('b', 5.)]:
+        route = RouteLeg([(x, y, 0., 0.) for x in range(101)])
+        ready[key] = RoadCommand((key,), route, 1., route.travel_time)
+        traffic.progress[key] = RoadProgress((key,), admitted=True)
+    monkeypatch.setattr(traffic.reservations, 'turn_zones', lambda a, b: [(60., 75., 65., 80.)])
+    limits = {'a': 42.}
+    traffic._hold_turns(ready, limits)
+    assert 'b' not in limits and not traffic.turn_owners
+    limits = {'a': 70.}
+    traffic._hold_turns(ready, limits)
+    assert limits['b'] < 65. and list(traffic.turn_owners.values()) == ['a']
+
+
+def test_queued_gate_truck_cannot_keep_a_second_merge_ahead_of_the_leading_truck(monkeypatch):
+    pytest.importorskip('pxr.Usd')
+    from waigaoqiao_iecs_batch import RouteLeg
+    from waigaoqiao_iecs_edge_traffic import BODY_REACH, CROSSING_STRIDE, EdgeRoadTraffic, RoadCommand, RoadProgress
+
+    traffic = EdgeRoadTraffic(reserve_legs=True)
+    ready = {}
+    for key, y in [('AIV06', 0.), ('EXT-003', 5.)]:
+        route = RouteLeg([(x, y, 0., 0.) for x in range(151)])
+        ready[key] = RoadCommand((key,), route, 1., route.travel_time)
+        traffic.progress[key] = RoadProgress((key,), admitted=True)
+    # Recreate the measured 3M/3N queue. The external truck had priority
+    # but stalled at an earlier turn behind AIV06's follower AIV20.
+    start = 10. + BODY_REACH + CROSSING_STRIDE
+    monkeypatch.setattr(traffic.reservations, 'turn_zones', lambda a, b: [(start, 32., 79., 107.)])
+    gate = ('AIV06',), ('EXT-003',), start, 79.
+    traffic.turn_owners[gate] = 'EXT-003'
+    traffic.progress['AIV06'].distance = 10.
+    limits = {}
+    traffic._hold_turns(ready, limits)
+    assert 'AIV06' not in limits and traffic.turn_owners[gate] == 'AIV06'
+    # Once the external truck has crossed its yield line it keeps priority.
+    traffic.turn_owners[gate] = 'EXT-003'
+    traffic.progress['EXT-003'].distance = 79. - BODY_REACH - CROSSING_STRIDE + .1
+    limits = {}
+    traffic._hold_turns(ready, limits)
+    assert limits['AIV06'] == pytest.approx(10.) and 'EXT-003' not in limits
+
+
 def test_reservation_sees_oncoming_trailer_sweep_between_road_vertices():
     pytest.importorskip('pxr.Usd')
     from waigaoqiao_iecs_batch import RouteLeg

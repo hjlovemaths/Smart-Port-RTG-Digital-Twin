@@ -12,6 +12,7 @@ VERTICAL_FOV = (-10., 10.)
 SCANNER = "laser_110"
 RANGE_M = 60
 SAMPLE_PERIOD = .25
+SCAN_SIZE_FT = 20
 _active = None
 
 
@@ -124,9 +125,15 @@ class Scanner:
         if not candidates:
             raise ValueError(f"{self.crane} 当前限位内没有可扫的船舶贝位。")
         bay, gantry, delta = min(candidates, key=lambda item: abs(item[1] - current["gantry"]))
-        start = current["trolley"] + Gf.Dot(delta, trolley_axis) * self.scale - 3.
-        end = start + 6.
-        if not limits["trolley"][0] <= start < end <= limits["trolley"][1]:
+        # The rotated hull's aligned bounding box can be much wider than the
+        # ship. Use its surveyed beam and clip each end to the trolley limits.
+        beam = self.stage.GetPrimAtPath(self.vessel).GetAttribute("ship:beamMeters").Get()
+        if not beam or beam <= 0:
+            raise ValueError("当前船舶缺少有效的船宽。")
+        middle = current["trolley"] + Gf.Dot(delta, trolley_axis) * self.scale
+        start = max(limits["trolley"][0], middle - beam / 2)
+        end = min(limits["trolley"][1], middle + beam / 2)
+        if start >= end:
             raise ValueError(f"{self.crane} 船箱区上方没有足够的小车扫掠行程。")
         return bay, gantry, start, end
 
@@ -153,7 +160,9 @@ class Scanner:
     def metadata(self, bay):
         return {
             "crane_id": self.crane, "vessel_path": self.vessel, "bay_id": f"{bay.number:02d}",
-            "horizontal_fov_deg": 120, "vertical_fov_deg": 20, "sensor": SCANNER,
+            "horizontal_fov_deg": HORIZONTAL_FOV[1] - HORIZONTAL_FOV[0],
+            "vertical_fov_deg": VERTICAL_FOV[1] - VERTICAL_FOV[0],
+            "fov": {"trolley": list(HORIZONTAL_FOV), "gantry": list(VERTICAL_FOV)}, "sensor": SCANNER,
             "source": "simulation_raycast",
         }
 
@@ -192,8 +201,10 @@ async def run(runtime, stage, crane):
     temporary = controller is None or controller.closed
     if temporary:
         controller = imported_sts.Controller(stage, crane)
-    elif controller.state != controller.targets or controller.guides_moving:
+    elif controller.state != controller.targets or controller.guides_moving or controller.spreader_moving:
         raise ValueError(f"请等待 {crane} 当前动作结束后再扫描。")
+    elif controller.guide_angle and (controller.spreader_size_ft != SCAN_SIZE_FT or not controller.spreader_ready):
+        raise ValueError(f"{crane} 吊具已闭锁，贝扫需使用 20 尺吊具。请先开锁后再扫描。")
 
     operation = runtime.operations[runtime.ship_scan_id]
     operation.update(scanner.metadata(bay), phase="position", range_m=RANGE_M, progress=0., sample_count=0)
@@ -220,10 +231,25 @@ async def run(runtime, stage, crane):
             while controller.state != controller.targets:
                 last = await step(last)
 
-        # Keep the spreader clear of deck stacks while positioning the trolley.
-        async with asyncio.timeout(65):
-            await move(hoist=max(controller.hoist_home, controller.state["hoist"]))
-            await move(gantry=gantry, trolley=start)
+        # Budget for positioning from any valid home pose, two beam crossings,
+        # and slower frame updates during raycasts and point-cloud export.
+        speed = imported_sts.SPEEDS_M_PER_S
+        height = max(controller.hoist_home, controller.state["hoist"])
+        travel = 2 * (end - start)
+        motion_s = ((height - controller.state["hoist"]) / speed["hoist"]
+                    + abs(gantry - controller.state["gantry"]) / speed["gantry"]
+                    + (abs(start - controller.state["trolley"]) + travel) / speed["trolley"])
+        async with asyncio.timeout(2 * motion_s + 60):
+            if not controller.guide_angle:
+                controller.set_spreader_size(SCAN_SIZE_FT, smooth=True)
+                last = loop.time()
+                while controller.spreader_moving:
+                    last = await step(last)
+            operation["spreader_size_ft"] = SCAN_SIZE_FT
+            await move(hoist=height)
+            await move(gantry=gantry)
+            await step(loop.time())  # Present the stationary gantry before trolley travel.
+            await move(trolley=start)
             origin = scanner.origin()
             focus = list(scanner.ship_to_world.Transform(Gf.Vec3d(scanner.hull.GetMidpoint()[0], bay.y, 0)))
             focus[2] = (origin[2] + scanner.deck_z) / 2
@@ -233,37 +259,49 @@ async def run(runtime, stage, crane):
             display = ScanOverlay(stage, scanner.scale, scanner.deck_z)
             operation["phase"] = "scan"
             totals, faces = Counter(), Counter()
-            controller.command(trolley=end)
-            last, next_sample = loop.time(), 0.
-            finished_sample = False
-            while not finished_sample or pending is not None:
-                last = await step(last)
-                origin = scanner.origin()
-                beams = scanner.world_rays(scanner.fan[round((last * 8) % 20), ::10])
-                ends = [origin + ray * min(RANGE_M / scanner.scale,
-                        max(0, (scanner.deck_z - origin[2]) / ray[2])) for ray in beams]
-                display.draw_fans([(origin, ends)])
-                operation["progress"] = (controller.state["trolley"] - start) / (end - start)
-                if pending and pending.done():
-                    points, labels, stats = pending.result()
-                    if points:
-                        display.add_returns(points, labels)
-                    totals.update(stats["returns"])
-                    faces.update(stats["ship_faces"])
-                    operation["point_count"] = len(display.samples)
-                    operation["sample_count"] += 1
-                    pending = None
-                if pending is None and not finished_sample and last >= next_sample:
-                    finished_sample = controller.state == controller.targets
-                    pending = asyncio.create_task(scanner.sample(bay, RANGE_M))
-                    next_sample = last + SAMPLE_PERIOD
+            samples = Counter()
+            last = started = next_sample = loop.time()
+            passes = (("outbound", start, end), ("return", end, start))
+            for leg, (direction, source, target) in enumerate(passes):
+                operation["direction"] = direction
+                moving = finished_sample = False
+                while not finished_sample or pending is not None:
+                    last = await step(last)
+                    origin = scanner.origin()
+                    row = round((last - started) * 8) % len(scanner.fan)
+                    beams = scanner.world_rays(scanner.fan[row, ::10])
+                    ends = [origin + ray * min(RANGE_M / scanner.scale,
+                            max(0, (scanner.deck_z - origin[2]) / ray[2])) for ray in beams]
+                    display.draw_fans([(origin, ends)])
+                    fraction = (controller.state["trolley"] - source) / (target - source)
+                    operation["progress"] = (leg + fraction) / 2
+                    if pending and pending.done():
+                        points, labels, stats = pending.result()
+                        pending = None
+                        if points:
+                            display.add_returns(points, labels)
+                        totals.update(stats["returns"])
+                        faces.update(stats["ship_faces"])
+                        samples[direction] += 1
+                        operation["point_count"] = len(display.samples)
+                        operation["sample_count"] += 1
+                        if not moving:
+                            # Hold both endpoints until their raycasts complete.
+                            controller.command(trolley=target)
+                            moving = True
+                            continue
+                    if pending is None and not finished_sample and last >= next_sample:
+                        finished_sample = moving and controller.state == controller.targets
+                        pending = asyncio.create_task(scanner.sample(bay, RANGE_M))
+                        next_sample = last + SAMPLE_PERIOD
             if not display.samples:
                 raise ValueError(f"{crane} 的 {bay.number:02d} 贝未收到船体或箱体点云。")
             display.hide_sweep()
-            operation["phase"] = "show_returns"
+            operation.update(phase="show_returns", direction=None, progress=1.)
             points, labels = zip(*display.samples.values())
             stats = {**scanner.metadata(bay), "returns": dict(totals), "ship_faces": dict(faces),
-                     "sample_count": operation["sample_count"], "travel_m": end - start}
+                     "sample_count": operation["sample_count"], "samples_by_direction": dict(samples),
+                     "spreader_size_ft": SCAN_SIZE_FT, "travel_m": travel}
             result = await sim_pointcloud.export_capture(runtime.project_root, points, labels, stats, scanner.scale,
                                                          RANGE_M, crane.lower().replace("_", ""), 1, mode="ship")
             await asyncio.sleep(2)

@@ -79,6 +79,25 @@ def test_layout_status_reports_workbench_heartbeat_not_gateway_activity():
             fleet.publish_scene_status('装载岸桥', 17, 16)
 
 
+def test_fleet_and_gate_progress_share_sub_tick_frame_time(monkeypatch):
+    # Reproduce the Kit Python 3.12 clock granularity on any platform.
+    now = [100.]
+    monkeypatch.setattr(time, 'monotonic', lambda: 17.)
+    monkeypatch.setattr(time, 'perf_counter', lambda: now[0])
+    with closing(YardDeviceFleet(0, 0)) as fleet:
+        fleet.clock.apply('start', now[0], 1., 'batch')
+        fleet.gate_durations['truck'] = {'entry': 2.}
+        fleet._begin_gate({'order_id': 'truck', 'leg': 'entry'})
+        fleet.scene_timing = (now[0], {})
+        for dt in (.004, .008, .012):
+            now[0] = 100. + dt
+            state = fleet.snapshot()
+            assert state['elapsed_s'] == pytest.approx(dt)
+            assert state['scene_timing']['age_s'] == dt
+            assert state['gate_motions']['truck']['requested_progress'] == pytest.approx(dt / 2.)
+            assert state['gate_motions']['truck']['progress'] == 0.  # still awaiting admission
+
+
 def test_first_departure_is_timed_from_registration_and_identifies_parked_fleet(monkeypatch):
     with closing(YardDeviceFleet(0, 0)) as fleet:
         fleet.layout_required = True
@@ -107,6 +126,22 @@ def test_first_departure_is_timed_from_registration_and_identifies_parked_fleet(
         assert fleet.layout['cold_first_aiv_s'] == 11.
 
 
+def test_quay_waits_are_snapshots_of_the_current_run():
+    with closing(YardDeviceFleet(0, 0)) as fleet:
+        fleet.layout_required = True
+        fleet.job_update('/jobs/register', dict(run_id='quay', callbackHost=HOST, callbackPort=58473))
+        fleet.finish_layout('quay', {}, {})
+        records = {'task': dict(vehicle='AIV14', planned_x=-186., wait_s=2.)}
+        fleet.acknowledge_scene('stale', {}, {}, quay_returns=records)
+        assert 'quay_returns' not in fleet.layout
+        fleet.acknowledge_scene('quay', {}, {}, quay_returns=records)
+        first = fleet.snapshot()['job_layout']
+        records['task'].update(wait_s=3., crossing_x=-186.)
+        fleet.acknowledge_scene('quay', {}, {}, quay_returns=records)
+        assert first['quay_returns']['task']['wait_s'] == 2.
+        assert fleet.snapshot()['job_layout']['quay_returns'] == records
+
+
 def test_scene_holds_rtg_result_and_gate_arrival_until_actual_completion():
     with closing(Receiver()) as receiver, closing(YardDeviceFleet(0, 0, speed=20.)) as fleet:
         fleet.layout_required = True
@@ -132,6 +167,37 @@ def test_scene_holds_rtg_result_and_gate_arrival_until_actual_completion():
         receiver.wait(2)
         assert receiver.reports[-1][1]['pid'] == 213
         assert local_request(fleet.port, '/jobs/gate', entry)['done']
+
+
+def test_clearance_requires_current_scene_and_rtg_uses_actual_completed_stroke():
+    from iecs_edge_orders import HTTPError, request
+    with closing(Receiver()) as receiver, closing(YardDeviceFleet(0, 0, token='test')) as fleet:
+        fleet.layout_required = True
+        fleet.start()
+        rtg = next(edge for edge in fleet.devices if edge.name == 'RTG01')
+        plan = dict(id='TOS-job', flow='gate_in', container='BOX-job', steps=[
+            dict(command_id='job', device=rtg.name, operation='place', source='EXT-9',
+                 target='1D4941', source_device='EXT-9', target_device=rtg.name)])
+        run = 'scene-1'
+        request(fleet.port, '/jobs/register', dict(run_id=run, callbackHost=HOST,
+                callbackPort=receiver.port, job_batch=dict(run_id=run, orders=[plan])), 'test')
+        fleet.finish_layout(run, {'job': 1200.}, {})
+        request(rtg.port, '/process', task(receiver, rtg, 'job', '16'), 'test')
+        receiver.wait(1)
+        with pytest.raises(HTTPError, match='403'):
+            request(fleet.port, '/jobs/clearances')
+        fleet.acknowledge_scene('stale', {'job': 1.}, {}, cleared_trucks={'job'})
+        fleet.acknowledge_scene(run, {'job': .5}, {}, cleared_trucks={'unknown'})
+        assert request(fleet.port, '/jobs/clearances', token='test')['cleared_trucks'] == []
+        fleet.acknowledge_scene(run, {'job': .6}, {}, cleared_trucks={'job'})
+        assert request(fleet.port, '/jobs/clearances', token='test') == dict(run_id=run, cleared_trucks=['job'])
+        assert not rtg.command['done']
+        fleet.acknowledge_scene(run, {'job': 1.}, {})
+        receiver.wait(2)
+        assert [report['pid'] for _, report in receiver.reports] == [212, 213]
+        assert local_request(rtg.port, '/state')['requested_progress'] < 1.
+        fleet.job_update('/jobs/finish', dict(run_id=run, job_batch=dict(run_id=run, status='completed')))
+        assert request(fleet.port, '/jobs/clearances', token='test') == dict(run_id=None, cleared_trucks=[])
 
 
 def test_only_real_device_tasks_move_and_report_all_five_flows():

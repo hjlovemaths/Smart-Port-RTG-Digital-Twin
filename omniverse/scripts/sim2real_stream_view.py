@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from pxr import Sdf, Usd, UsdGeom, UsdUtils
 
-from role_viewport import copy_bgra_frame, next_capture_deadline
+from role_viewport import next_capture_deadline
 from sim2real_stage_motion import ROOT, SCENE
 
 
@@ -16,38 +16,39 @@ CAMERAS = {
     'overview': f'{ROOT}/Cameras/Overview',
     'sway': f'{ROOT}/Cameras/Sway',
 }
-DEFAULT_RESOLUTION = (960, 600)
-DEFAULT_FPS = 12
+DEFAULT_RESOLUTION = (1600, 1000)
+DEFAULT_FPS = 24
 FRAME_LIFETIME = 2.5
 
 
-def encode_jpeg(pixels, rgba):
+def encode_jpeg(pixels, width, height, stride, rgba):
     from PIL import Image
 
     started = time.monotonic()
-    rgb = pixels[:, :, :3]
-    if not rgba:
-        rgb = rgb[:, :, ::-1]
+    rgb = Image.frombytes('RGB', (width, height), pixels, 'raw', 'RGBX' if rgba else 'BGRX', stride, 1)
     output = BytesIO()
-    Image.fromarray(rgb).save(output, format='JPEG', quality=82, subsampling=2)
+    rgb.save(output, format='JPEG', quality=88, subsampling=2)
     return output.getvalue(), (time.monotonic() - started) * 1000
 
 
 class Sim2RealStreamView:
-    """Own a native scene, RTX product, named timeline and one bounded JPEG slot.
+    """Own a native scene, RTX product, named timeline and bounded JPEG pipeline.
 
     Creation, scene access, camera changes, ticking and teardown are Kit-thread operations.
     Reading the last completed JPEG is safe from the HTTP thread.
     """
 
-    def __init__(self, resolution=DEFAULT_RESOLUTION, fps=DEFAULT_FPS):
+    def __init__(self, resolution=DEFAULT_RESOLUTION, fps=DEFAULT_FPS, *, use_port_context=False):
         import omni.usd
 
         self.stage = self.timeline = None
         self._context = self._texture = self._engine = self._encoder = None
-        self._cache_id = self._encode = self._sample = None
+        self._cache_id = self._sample = None
+        self._encode = None
+        self._requested_camera = self._camera = 'overview'
         self._context_name = f'sim2real_view_{uuid4().hex}'
-        self._camera = 'overview'
+        self._texture_name = f'{self._context_name}_rtx'
+        self._use_port_context = use_port_context
         self._pending_since = None
         self._next_frame = 0.
         self._capture_started = time.monotonic()
@@ -60,24 +61,39 @@ class Sim2RealStreamView:
         self.fps = fps
 
         try:
-            root = Sdf.Layer.FindOrOpen(str(SCENE))
-            if root is None:
-                raise RuntimeError('找不到原生 RTG220 抓放箱场景。')
-            session = Sdf.Layer.CreateAnonymous('sim2real_stream_session.usda')
-            self.stage = Usd.Stage.Open(root, session)
-            if self.stage is None:
-                raise RuntimeError('无法打开原生 RTG220 抓放箱场景。')
-            self.stage.SetEditTarget(session)
-            self._context = omni.usd.create_context(self._context_name)
-            self._context.set_timeline(self._context_name)
-            self.timeline = self._context.get_timeline()
-            self._cache_id = UsdUtils.StageCache.Get().Insert(self.stage)
-            if not self._context.attach_stage_with_callback(self._cache_id.ToLongInt(), self._attached):
-                raise RuntimeError('无法挂载独立的 Sim2Real RTX 场景。')
+            self._open_scene()
+            if use_port_context:
+                # The live yard already has a populated Hydra scene. Only add
+                # a texture, never take ownership of its timeline or engine.
+                self._context_name = ''
+                self._context = omni.usd.get_context()
+                if self._context.get_stage() != self.stage or 'rtx' not in self._context.get_attached_hydra_engine_names():
+                    raise ValueError('港区 RTX 视口尚未就绪。')
+            else:
+                self._context = omni.usd.create_context(self._context_name)
+                self._context.set_timeline(self._context_name)
+                self.timeline = self._context.get_timeline()
+                self._cache_id = UsdUtils.StageCache.Get().Insert(self.stage)
+                if not self._context.attach_stage_with_callback(self._cache_id.ToLongInt(), self._attached):
+                    raise RuntimeError('无法挂载独立的 Sim2Real RTX 场景。')
             self._encoder = ThreadPoolExecutor(max_workers=1, thread_name_prefix='sim2real-jpeg')
         except Exception:
             self.close()
             raise
+
+    def _open_scene(self):
+        root = Sdf.Layer.FindOrOpen(str(SCENE))
+        if root is None:
+            raise RuntimeError('找不到原生 RTG220 抓放箱场景。')
+        session = Sdf.Layer.CreateAnonymous('sim2real_stream_session.usda')
+        self.stage = Usd.Stage.Open(root, session)
+        if self.stage is None:
+            raise RuntimeError('无法打开原生 RTG220 抓放箱场景。')
+        self.stage.SetEditTarget(session)
+        # Changing camera poses keeps the render product and RTX texture alive.
+        self._lens = UsdGeom.Camera.Define(self.stage, f'{ROOT}/Cameras/Stream')
+        self._pose = self._lens.AddTransformOp()
+        self._apply_camera()
 
     def _attached(self, ok, detail):
         if not self.closed and not ok:
@@ -88,17 +104,32 @@ class Sim2RealStreamView:
             self.timeline.set_current_time(float(frame) / self.stage.GetTimeCodesPerSecond())
             self.timeline.commit()
 
+    def _apply_camera(self):
+        source = UsdGeom.Camera.Get(self.stage, CAMERAS[self._requested_camera])
+        self._pose.Set(source.GetLocalTransformation())
+        self._lens.CreateFocalLengthAttr().Set(source.GetFocalLengthAttr().Get())
+        self._lens.CreateHorizontalApertureAttr().Set(source.GetHorizontalApertureAttr().Get())
+        self._lens.CreateVerticalApertureAttr().Set(source.GetVerticalApertureAttr().Get())
+        self._lens.CreateClippingRangeAttr().Set(source.GetClippingRangeAttr().Get())
+        self._camera = self._requested_camera
+
     def set_camera(self, name):
         if name not in CAMERAS:
             raise ValueError('无效的 Sim2Real 视角。')
-        if self.closed or self._camera == name:
+        if self.closed or self._requested_camera == name:
             return
         path = CAMERAS[name]
         if not UsdGeom.Camera.Get(self.stage, path):
             raise ValueError('抓放箱场景缺少该相机。')
-        if self._texture is not None:
-            self._texture.set_camera_path(path)
-        self._camera = name
+        self._requested_camera = name
+
+    def _capture_due(self, now):
+        # Drain the old camera's readback before updating the lens.
+        if self._requested_camera != self._camera:
+            self._apply_camera()
+            self._next_frame = now + 2 / self.fps
+            return False
+        return now + 1e-6 >= self._next_frame
 
     def tick(self):
         import omni.usd
@@ -117,12 +148,13 @@ class Sim2RealStreamView:
             if self._texture is None:
                 if self._context.get_stage() is None:
                     return
-                self._engine = omni.usd.create_hydra_engine('rtx', self._context)
-                if self._engine == omni.usd.HydraEngineInvalidUniqueId:
-                    raise RuntimeError('无法启动独立的 Sim2Real RTX 引擎。')
+                if self._engine is None and not self._use_port_context:
+                    self._engine = omni.usd.create_hydra_engine('rtx', self._context)
+                    if self._engine == omni.usd.HydraEngineInvalidUniqueId:
+                        raise RuntimeError('无法启动独立的 Sim2Real RTX 引擎。')
                 self._texture = create_hydra_texture(
-                    f'{self._context_name}_rtx', *self.resolution, self._context_name,
-                    CAMERAS[self._camera], 'rtx', is_async=True, is_async_low_latency=False,
+                    self._texture_name, *self.resolution, self._context_name,
+                    str(self._lens.GetPath()), 'rtx', is_async=True, is_async_low_latency=False,
                     hydra_tick_rate=self.fps,
                 )
                 if self._texture is None:
@@ -133,7 +165,9 @@ class Sim2RealStreamView:
                 if now - self._pending_since > 10.:
                     raise RuntimeError('独立 RTX 视口等待画面超时。')
                 return
-            if self._encode is not None or now + 1e-6 < self._next_frame:
+            if self._encode is not None:
+                return
+            if not self._capture_due(now):
                 return
             try:
                 aovs = self._texture.get_aov_info(aov_name='LdrColor', include_texture=True)
@@ -153,8 +187,6 @@ class Sim2RealStreamView:
         if self.closed or self.error or pending is None:
             return
         try:
-            import numpy as np
-
             if texture_format not in (texture_format.RGBA8_UNORM, texture_format.BGRA8_UNORM):
                 raise RuntimeError('Sim2Real RTX 视口返回了不受支持的像素格式。')
             get_pointer = ctypes.pythonapi.PyCapsule_GetPointer
@@ -163,9 +195,13 @@ class Sim2RealStreamView:
             pointer = get_pointer(capsule, None)
             if not pointer:
                 raise RuntimeError('Sim2Real RTX 视口返回了空帧。')
-            data = np.ctypeslib.as_array(ctypes.cast(pointer, ctypes.POINTER(ctypes.c_uint8)), shape=(size,))
-            pixels = copy_bgra_frame(data, width, height)
-            self._encode = self._encoder.submit(encode_jpeg, pixels, texture_format == texture_format.RGBA8_UNORM)
+            # Capture memory expires on callback return. Copy once without
+            # releasing the GIL on the render thread, preserving row padding.
+            if height <= 0 or width <= 0 or size % height or size // height < width * 4:
+                raise RuntimeError('Sim2Real RTX 视口返回了无效的行宽。')
+            pixels = ctypes.string_at(pointer, size)
+            self._encode = self._encoder.submit(encode_jpeg, pixels, width, height, size // height,
+                                                texture_format == texture_format.RGBA8_UNORM)
             now = time.monotonic()
             self._capture_ms = (now - pending) * 1000
             self._capture_count += 1
@@ -208,16 +244,16 @@ class Sim2RealStreamView:
         if self._encoder is not None:
             self._encoder.shutdown(wait=False, cancel_futures=True)
         self._texture = None
-        if self._context is not None:
+        if self._context is not None and not self._use_port_context:
             if self.timeline is not None:
                 self.timeline.pause()
                 self.timeline.commit()
             self._context.close_stage()
             omni.usd.destroy_context(self._context_name)
             omni.timeline.destroy_timeline(self._context_name)
-            self._context = self.timeline = None
             self._engine = None  # The private context owns the attached Hydra engine.
+        self._context = self.timeline = None
         if self._cache_id is not None:
             UsdUtils.StageCache.Get().Erase(self._cache_id)
             self._cache_id = None
-        self.stage = None
+        self._lens = self._pose = self.stage = None

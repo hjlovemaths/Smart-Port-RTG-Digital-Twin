@@ -17,6 +17,20 @@ PROJECT = Path(__file__).resolve().parents[2]
 DEFAULT = PROJECT / 'omniverse/assets/sts/waigaoqiao_edge_quay.usdc'
 
 
+def _shader_value(attribute):
+    """Use the resolved texture as its identity across differently anchored layers."""
+    value = attribute.Get()
+    if attribute.GetTypeName() not in (Sdf.ValueTypeNames.Asset, Sdf.ValueTypeNames.AssetArray):
+        return value
+    shader = UsdShade.Shader(attribute.GetPrim())
+    if (not shader or shader.GetIdAttr().Get() != 'UsdUVTexture' or attribute.GetName() != 'inputs:file'
+            or not isinstance(value, Sdf.AssetPath)):
+        raise ValueError(f'Unsupported shader asset: {attribute.GetPath()}')
+    if not value.resolvedPath or not Path(value.resolvedPath).is_file():
+        raise ValueError(f'Unresolved texture: {attribute.GetPath()} = {value.path}')
+    return Path(value.resolvedPath).resolve()
+
+
 def material_description(material):
     root = material.GetPath()
     entries = []
@@ -24,19 +38,22 @@ def material_description(material):
         for a in node.GetAuthoredAttributes():
             if a.GetName().startswith(('inputs:', 'outputs:', 'info:')):
                 entries.append((str(node.GetPath().MakeRelativePath(root)), node.GetTypeName(), a.GetName(),
-                                str(a.GetTypeName()), str(a.Get()), [str(p.MakeRelativePath(root)) for p in a.GetConnections()]))
+                                str(a.GetTypeName()), str(_shader_value(a)), a.GetColorSpace(),
+                                [str(p.MakeRelativePath(root)) for p in a.GetConnections()]))
     return sha256(repr(entries).encode()).hexdigest()
 
 
-def copy_material(stage, path, material):
+def copy_material(stage, path, material, output):
     src = material.GetPath()
     for node in Usd.PrimRange(material.GetPrim(), Usd.TraverseInstanceProxies()):
         dst = stage.DefinePrim(node.GetPath().ReplacePrefix(src, path), node.GetTypeName())
         for a in node.GetAuthoredAttributes():
             b = dst.CreateAttribute(a.GetName(), a.GetTypeName(), a.IsCustom(), a.GetVariability())
-            value = a.Get()
-            if isinstance(value, Sdf.AssetPath) and value.path:
-                raise ValueError(f'External texture requires rebasing: {a.GetPath()}')
+            value = _shader_value(a)
+            if isinstance(value, Path):
+                # The destination stage is anonymous until the atomic export.
+                relative = Path(os.path.relpath(value, output.parent.resolve())).as_posix()
+                value = Sdf.AssetPath(relative if relative.startswith('../') else './' + relative)
             if value is not None:
                 b.Set(value)
             if a.HasAuthoredMetadata('colorSpace'):
@@ -97,7 +114,7 @@ class MeshBatch:
         self.color_offset += len(palette)
         self.face_materials.append(material_ids)
 
-    def write(self, stage, materials):
+    def write(self, stage, materials, output):
         root = UsdGeom.Xform.Define(stage, '/' + self.name)
         root.GetPrim().CreateAttribute('iecs:sourceMeshCount', Sdf.ValueTypeNames.Int, custom=True).Set(len(self.points))
         root.GetPrim().CreateAttribute('iecs:bakedBasis', Sdf.ValueTypeNames.Matrix4d, custom=True).Set(
@@ -124,7 +141,7 @@ class MeshBatch:
                 continue
             part = f'Material_{identity:02}'
             target = root.GetPath().AppendPath('Looks/' + part)
-            material = copy_material(stage, target, materials[identity])
+            material = copy_material(stage, target, materials[identity], output)
             faces = Vt.IntArray.FromNumpy(np.flatnonzero(assigned == identity).astype(np.int32))
             subset = UsdGeom.Subset.CreateGeomSubset(mesh, part, 'face', faces, 'materialBind', 'nonOverlapping')
             UsdShade.MaterialBindingAPI.Apply(subset.GetPrim()).Bind(material)
@@ -134,7 +151,9 @@ class MeshBatch:
 def build(source, output):
     stage = Usd.Stage.Open(str(source))
     crane = stage.GetPrimAtPath('/World/ImportedCranes/STS_01')
-    spreader = crane.GetChild('HongKongSpreader').GetChild('spreader')
+    bogie_guards = crane.GetChild('BogieGuards')
+    rig = crane.GetChild('HongKongSpreader')
+    spreader = rig.GetChild('spreader')
     cache = UsdGeom.XformCache()
     trolley = set(crane.GetRelationship('sts:trolleyParts').GetTargets())
     frame = cache.GetLocalToWorldTransform(crane)
@@ -156,6 +175,9 @@ def build(source, output):
         return paths[path]
 
     for prim in Usd.PrimRange(crane, Usd.TraverseInstanceProxies()):
+        # The runtime adds these guards directly to the gantry prototype.
+        if prim == bogie_guards:
+            continue
         if not prim.IsA(UsdGeom.Mesh) or UsdGeom.Imageable(prim).ComputeVisibility() == 'invisible':
             continue
         mesh = UsdGeom.Mesh(prim)
@@ -169,9 +191,14 @@ def build(source, output):
     result = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageUpAxis(result, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(result, 1.)
+    # The renderer replaces the source curves with a point-instanced cable mesh
+    # and deactivates the crane's Looks along with its original CAD.
+    cable_id = binding(rig.GetChild('SuspensionCables'))
+    if cable_id >= 0:
+        copy_material(result, Sdf.Path('/HoistRope'), materials[cable_id], output)
     result.GetRootLayer().customLayerData = {'iecs:calibratedAxes': 'waisi_world', 'iecs:materialCount': len(materials)}
     for group in groups.values():
-        print(group.name, group.write(result, materials), flush=True)
+        print(group.name, group.write(result, materials, output), flush=True)
     # A failed build must leave the previous deployable model intact.
     with tempfile.NamedTemporaryFile(dir=output.parent, suffix='.usdc', delete=False) as handle:
         temporary = Path(handle.name)

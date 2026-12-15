@@ -10,12 +10,16 @@ import math
 import os
 import sys
 import traceback
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
 
 STEP = 1 / 120
 SAMPLE_RATE = 30
+STABLE_S = 0.30
+SWING_LIMIT_M = 0.055
+SWING_SPEED_LIMIT_MPS = 0.05
 GRAVITY = 9.81
 SPREADER_MASS_KG = 5800
 ALIGNMENT_TOLERANCE_M = 0.055
@@ -29,10 +33,13 @@ DEFAULTS = {
     "gantrySpeedMps": (2.3, 0.2, 3),
     "trolleySpeedMps": (2, 0.2, 3),
     "hoistSpeedMps": (1, 0.2, 1),
+    "trolleyAccelMps2": (0.65, 0.2, 1.2),
+    "gustMps": (0, 0, 6),
+    "sensorDelayMs": (80, 0, 300),
 }
 PHASES = {
     "pickLower": "下降对位", "grip": "锁箱", "pickRaise": "起吊提箱",
-    "transfer": "带箱行走", "settle": "停车观摆", "dropLower": "对位落箱",
+    "transfer": "带箱行走", "settle": "落箱判定", "dropLower": "对位落箱",
     "release": "解锁放箱", "clear": "空吊具回升", "complete": "循环完成",
 }
 
@@ -51,9 +58,13 @@ def range_limit(value, low, high):
     return max(low, min(high, value))
 
 
-def wind_components(parameters):
+def wind_components(parameters, transfer_time=None):
     angle = math.radians(parameters["windDirectionDeg"])
     speed = parameters["windSpeedMps"]
+    # Identical event clock in both runs. The gust ends before either parking
+    # observation so that it does not reward a later stop with calmer weather.
+    if transfer_time is not None and 0.5 < transfer_time < 4.5:
+        speed += parameters["gustMps"] * math.sin(math.pi * (transfer_time - 0.5) / 4) ** 2
     return speed * math.cos(angle), speed * math.sin(angle)
 
 
@@ -157,6 +168,66 @@ class Axis:
         return self.position == target and self.velocity == 0
 
 
+class TrolleyControl:
+    """Shape the same drive request, then track position and signed rope swing.
+
+    The reference is a small-angle *controller model*. PhysX alone moves the
+    spreader and load. No body force, damping, or measurement is switched when
+    anti-sway is enabled.
+    """
+
+    def __init__(self, axis, target, length, damping, delay_ms):
+        self.axis, self.target = axis, target
+        self.length, self.damping = length, damping
+        self.omega = math.sqrt(GRAVITY / length)
+        # Damped zero-vibration shaping: the second copy arrives half a
+        # damped cycle later. Both copies use the full drive limits.
+        half = round(math.pi / math.sqrt(self.omega**2 - damping**2) / STEP)
+        decay = math.exp(-damping * half * STEP)
+        self.weight = decay / (1 + decay)
+        self.drive = Axis(axis.position, axis.speed, axis.acceleration)
+        self.history = deque([(axis.position, 0.0)] * half)
+        self.delay = round(delay_ms / 1000 / STEP)
+        self.measurements = deque(maxlen=self.delay + 1)
+        self.ref_q = self.ref_dq = self.ref_speed = 0.0
+        self.last_error = None
+        self.error_rate = 0.0
+
+    def move(self, angle, static_offset):
+        axis = self.axis
+        self.drive.move(self.target)
+        old_position, old_speed = self.history.popleft()
+        self.history.append((self.drive.position, self.drive.velocity))
+        if old_position == self.target and old_speed == 0 and self.drive.arrived(self.target):
+            # The planned stroke has ended. Brake any tracking error through
+            # the same bounded drive, then leave the trolley truly stationary.
+            axis.move(self.target)
+            return
+        position = self.drive.position + self.weight * (old_position - self.drive.position)
+        speed = self.drive.velocity + self.weight * (old_speed - self.drive.velocity)
+        feedforward = (speed - self.ref_speed) / STEP
+
+        # Compare observation and model at the same acquisition time. Smooth
+        # the differentiated angle to avoid amplifying solver/contact jitter.
+        error = self.length * math.sin(angle) - static_offset - self.ref_q
+        if self.last_error is not None:
+            self.error_rate += STEP / (0.065 + STEP) * ((error - self.last_error) / STEP - self.error_rate)
+        self.last_error = error
+        self.measurements.append((error, self.error_rate))
+        q, dq = self.measurements[0] if len(self.measurements) > self.delay else (0.0, 0.0)
+        wn = self.omega
+        # Positive swing-rate feedback drives the suspension point in the
+        # payload's direction. Position feedback prevents a permanent drift.
+        follow = 0.38 * wn**2 * q + 1.25 * wn * dq
+        track = 0.85 * wn**2 * (position - axis.position - (speed + self.ref_speed) * STEP / 2)
+        track += 1.7 * wn * (self.ref_speed - axis.velocity)
+        axis.accelerate(feedforward + track + follow)
+
+        self.ref_dq -= STEP * (wn**2 * self.ref_q + 2 * self.damping * self.ref_dq + feedforward)
+        self.ref_q += STEP * self.ref_dq
+        self.ref_speed = speed
+
+
 class PhysxScene:
     def __init__(self, geometry, parameters):
         import omni.physx
@@ -206,8 +277,8 @@ class PhysxScene:
             limit.CreateHighAttr(-1)
         distance = UsdPhysics.LimitAPI.Apply(rope.GetPrim(), UsdPhysics.Tokens.distance)
         self.rope_length = distance.CreateHighAttr(parameters["ropeLengthM"])
-        self.spreader_force = self.force(self.spreader, parameters["ropeDamping"])
-        self.container_force = self.force(self.container, parameters["ropeDamping"])
+        self.spreader_force = self.force(self.spreader)
+        self.container_force = self.force(self.container)
 
         self.simulation = omni.physx.get_physx_simulation_interface()
         self.native = omni.physx.get_physx_interface()
@@ -237,10 +308,11 @@ class PhysxScene:
             self.physx_schema.PhysxCollisionAPI.Apply(cube.GetPrim()).CreateContactOffsetAttr(0.003)
         return prim
 
-    def force(self, body, damping):
+    def force(self, body):
         settings = self.physx_schema.PhysxRigidBodyAPI(body)
-        settings.CreateLinearDampingAttr(2 * damping)
-        settings.CreateAngularDampingAttr(2 * damping)
+        # Rope damping is applied relative to the moving suspension point.
+        # World-space damping would oppose even a perfectly co-moving load.
+        settings.CreateLinearDampingAttr(0.0)
         force = self.physx_schema.PhysxForceAPI.Apply(body)
         force.CreateModeAttr("force")
         force.CreateWorldFrameEnabledAttr(True)
@@ -280,13 +352,18 @@ def point(position):
 
 
 class GrabCycle:
-    def __init__(self, physics, geometry, parameters):
+    def __init__(self, physics, geometry, parameters, anti_sway=False):
         self.physics, self.geometry, self.parameters = physics, geometry, parameters
         self.x = Axis(geometry.pickup[0], parameters["gantrySpeedMps"], 0.65)
-        self.y = Axis(geometry.pickup[1], parameters["trolleySpeedMps"], 0.65)
+        self.y = Axis(geometry.pickup[1], parameters["trolleySpeedMps"], parameters["trolleyAccelMps2"])
+        self.anti_sway = anti_sway
+        self.controller = None
+        self.stable_steps = 0
+        self.travel_target = None
         self.travel_axes = ((1, self.y),) if geometry.fixed_gantry else ((0, self.x), (1, self.y))
         self.winch = Axis(parameters["ropeLengthM"], parameters["hoistSpeedMps"], 0.8)
         self.wind = wind_components(parameters)
+        self.actual_wind = self.wind
         self.spreader = (self.x.position, self.y.position,
                          geometry.anchor_height - self.winch.position - geometry.spreader[2] / 2)
         self.container = (*geometry.pickup[:2], geometry.pickup[2] + geometry.container[2] / 2)
@@ -311,16 +388,48 @@ class GrabCycle:
     def change_phase(self, phase):
         self.phase = phase
         self.phase_step = self.tick
+        if phase == "transfer":
+            # Both drives park over the load target corrected for mean wind.
+            # Otherwise a constant wind bias can keep the error gate closed forever.
+            self.travel_target = tuple(d - e for d, e in zip(self.geometry.dropoff, self.equilibrium()))
+            if self.anti_sway:
+                self.controller = TrolleyControl(self.y, self.travel_target[1], self.winch.position,
+                                                 self.parameters["ropeDamping"], self.parameters["sensorDelayMs"])
 
-    def align(self, destination):
+    def landing_metrics(self):
+        # Estimate the envelope around the wind-biased equilibrium. A fast
+        # crossing of the target and a momentary turning point must both fail.
+        bias = self.equilibrium()
+        relative = [self.spreader_velocity[i] - axis.velocity for i, axis in enumerate((self.x, self.y))]
+        speed = math.hypot(*relative)
+        residual = [self.spreader[i] - self.anchor[i] - bias[i] for i in range(2)]
+        amplitude = math.hypot(*residual, speed * math.sqrt(self.winch.position / GRAVITY))
+        error = math.dist(self.container[:2], self.geometry.dropoff[:2])
+        return amplitude, speed, error
+
+    def landing_ready(self):
+        amplitude, speed, error = self.landing_metrics()
+        ready = (self.attached and amplitude <= SWING_LIMIT_M and speed <= SWING_SPEED_LIMIT_MPS
+                 and error <= ALIGNMENT_TOLERANCE_M
+                 and math.hypot(*self.container_velocity[:2]) <= SWING_SPEED_LIMIT_MPS)
+        self.stable_steps = self.stable_steps + 1 if ready else 0
+        return self.stable_steps >= round(STABLE_S / STEP)
+
+    def equilibrium(self):
+        """Horizontal deflection at rest in mean wind, excluding transient gusts."""
         spreader_force = wind_force(self.geometry.spreader, self.wind)
         cargo_force = wind_force(self.geometry.container, self.wind) if self.attached else (0, 0)
         mass = SPREADER_MASS_KG + (self.parameters["massKg"] if self.attached else 0)
+        force = tuple(a + b for a, b in zip(spreader_force, cargo_force))
+        tension = math.hypot(*force, mass * GRAVITY)
+        return tuple(self.winch.position * component / tension for component in force)
+
+    def align(self, destination):
+        equilibrium = self.equilibrium()
         payload = self.container if self.attached else self.spreader
         velocity = self.container_velocity if self.attached else self.spreader_velocity
         for i, axis in self.travel_axes:
-            force = spreader_force[i] + cargo_force[i]
-            offset = self.winch.position * math.sin(math.atan2(force, mass * GRAVITY))
+            offset = equilibrium[i]
             sway = payload[i] - axis.position - offset
             sway_speed = velocity[i] - axis.velocity
             target = destination[i] - offset
@@ -379,23 +488,36 @@ class GrabCycle:
                 self.change_phase("complete")
         elif phase == "transfer":
             for i, axis in self.travel_axes:
-                axis.move(dropoff[i])
-            if all(axis.arrived(dropoff[i]) for i, axis in self.travel_axes):
+                if i == 1 and self.controller is not None:
+                    angle = math.atan2(self.rope_end[1] - axis.position, self.anchor[2] - self.rope_end[2])
+                    self.controller.move(angle, self.equilibrium()[1])
+                else:
+                    axis.move(self.travel_target[i])
+            if all(axis.arrived(self.travel_target[i]) for i, axis in self.travel_axes):
                 self.change_phase("settle")
-        elif phase == "settle" and self.phase_elapsed >= 7:
+        elif phase == "settle" and self.landing_ready():
             self.change_phase("dropLower")
 
-        spreader_force = wind_force(self.geometry.spreader, self.wind, self.spreader_velocity)
-        cargo_force = wind_force(self.geometry.container, self.wind, self.container_velocity) if self.attached else (0, 0)
+        self.actual_wind = wind_components(self.parameters, self.phase_elapsed) if self.phase == "transfer" else self.wind
+        spreader_force = self.suspended_force(self.geometry.spreader, SPREADER_MASS_KG, self.spreader_velocity)
+        cargo_force = (self.suspended_force(self.geometry.container, self.parameters["massKg"], self.container_velocity)
+                       if self.attached else (0, 0))
         self.physics.advance(self.anchor, self.winch.position, spreader_force, cargo_force, self.tick * STEP)
         self.spreader, self.spreader_velocity = self.read_body(self.physics.spreader, self.spreader)
         self.container, self.container_velocity = self.read_body(self.physics.container, self.container)
+
+    def suspended_force(self, size, mass, velocity):
+        drag = wind_force(size, self.actual_wind, velocity)
+        damper = 2 * self.parameters["ropeDamping"] * mass
+        return tuple(drag[i] - damper * (velocity[i] - axis.velocity)
+                     for i, axis in enumerate((self.x, self.y)))
 
     def read_body(self, body, previous):
         actual = self.physics.position(body)
         return actual, tuple((new - old) / STEP for new, old in zip(actual, previous))
 
     def snapshot(self):
+        amplitude, speed, error = self.landing_metrics()
         x, y, z = (end - start for end, start in zip(self.rope_end, self.anchor))
         offset = math.hypot(x, y)
         return {
@@ -403,16 +525,19 @@ class GrabCycle:
             "phaseElapsed": self.phase_elapsed, "complete": self.phase == "complete", "attached": self.attached,
             "anchor": point(self.anchor), "ropeEnd": point(self.rope_end), "spreader": point(self.spreader),
             "container": point(self.container), "ropeLength": self.winch.position,
+            "staticOffsetY": self.equilibrium()[1], "windMps": math.hypot(*self.actual_wind),
+            "landing": {"amplitude": amplitude, "speed": speed, "error": error,
+                        "stableS": self.stable_steps * STEP},
             "sway": {"x": x, "y": y, "offset": offset, "angleDeg": math.degrees(math.atan2(offset, -z))},
             "velocity": {"gantry": self.x.velocity, "trolley": self.y.velocity, "hoist": -self.winch.velocity},
         }
 
 
-def solve(parameters, geometry):
+def solve(parameters, geometry, anti_sway=False):
     geometry.validate_fixed_gantry(parameters)
     scene = PhysxScene(geometry, parameters)
     try:
-        cycle = GrabCycle(scene, geometry, parameters)
+        cycle = GrabCycle(scene, geometry, parameters, anti_sway)
         frames = [cycle.snapshot()]
         while cycle.phase != "complete" and cycle.tick * STEP < 300:
             cycle.update()
@@ -420,7 +545,7 @@ def solve(parameters, geometry):
                 frames.append(cycle.snapshot())
         if cycle.phase != "complete":
             raise RuntimeError(f"PhysX grab cycle could not finish within 300 simulation seconds: {cycle.snapshot()}")
-        return {"engine": "PhysX", "sampleRate": SAMPLE_RATE, "frames": frames}
+        return {"engine": "PhysX", "sampleRate": SAMPLE_RATE, "antiSway": anti_sway, "frames": frames}
     finally:
         scene.close()
 
@@ -433,6 +558,9 @@ def main():
     payload = json.loads(args.input.read_text(encoding="utf-8")) if args.input else {}
     parameters = read_parameters(payload.get("parameters", payload))
     geometry = Geometry.read(payload.get("layout", {}), parameters)
+    anti_sway, compare = payload.get("antiSway", False), payload.get("compare", False)
+    if type(anti_sway) is not bool or type(compare) is not bool or (compare and anti_sway):
+        raise ValueError("Use either antiSway or compare with a boolean value")
 
     from isaacsim import AppFramework
 
@@ -446,7 +574,11 @@ def main():
         "--enable", "omni.physx",
     ])
     try:
-        result = solve(parameters, geometry)
+        result = solve(parameters, geometry, anti_sway)
+        result["parameters"] = parameters
+        if compare:
+            # Fresh bodies, joint and solver state for the second trial.
+            result["controlled"] = solve(parameters, geometry, True)
         args.output.write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     except Exception:
         traceback.print_exc(file=sys.__stderr__)

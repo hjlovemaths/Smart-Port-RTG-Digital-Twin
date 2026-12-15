@@ -10,14 +10,30 @@
         }
     }
     defaultPrim = "World"
-    endTimeCode = 1243.75
+    endTimeCode = 1376.75
     framesPerSecond = 30
     metersPerUnit = 1
     startTimeCode = 0
     subLayers = [
+        @sim2real_rtg220_markings.usdc@,
         @sim2real_rtg220_motion.usdc@,
         @sim2real_rtg220_yard_base.usda@
     ]
     timeCodesPerSecond = 30
     upAxis = "Z"
 )
+
+over "World"
+{
+    over "Sim2Real"
+    {
+        over "RTG220"
+        {
+            over "Materials" (
+                prepend references = @./waisi_crane_finishes.usdc@</SurveyYardRTGModel/Materials>
+            )
+            {
+            }
+        }
+    }
+}

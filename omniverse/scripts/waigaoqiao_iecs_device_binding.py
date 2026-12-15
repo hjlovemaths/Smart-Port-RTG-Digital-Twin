@@ -38,7 +38,10 @@ class EdgeEquipmentBinding:
         managed = self.store.list_devices()
         by_scene = {(row['category'], row['scene_id']): row for row in managed}
         cranes = {alias: by_scene[identity] for alias, identity in scene_ids.items() if identity in by_scene}
-        return cranes, self.store.bind_iecs_vehicles(aliases)
+        from port_registered_parking import dispatch_profiles
+        profiles = dispatch_profiles(self.store)
+        profiles.update(self.store.bind_iecs_vehicles({k:v for k,v in aliases.items() if k not in profiles}))
+        return cranes, profiles
 
     def bind(self, aliases):
         new = {alias: kind for alias, kind in aliases.items()
@@ -79,5 +82,5 @@ class EdgeEquipmentBinding:
                             number = current
                             label = prim.GetDisplayName() or label
             bindings[alias] = dict(registry_id=profile['id'], scene_id=profile['scene_id'],
-                                   registry_number=number, display_name=label)
+                                   registry_number=number, display_name=label, vehicle_type=profile.get('vehicle_type',''))
         return bindings

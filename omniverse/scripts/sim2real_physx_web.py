@@ -5,7 +5,10 @@ import json
 from starlette.responses import JSONResponse
 
 from sim2real_physx_process import Sim2RealError, available, isaac_root, solve
-from sim2real_physx_worker import DEFAULTS
+from sim2real_physx_worker import DEFAULTS, read_parameters
+
+
+LEGACY_FIELDS = DEFAULTS.keys() - {'gustMps', 'sensorDelayMs', 'trolleyAccelMps2'}
 
 
 async def read_settings(request):
@@ -18,13 +21,13 @@ async def read_settings(request):
         settings = json.loads(body)
     except (ValueError, UnicodeError) as error:
         raise Sim2RealError('仿真参数须为 JSON。', 400) from error
-    if not isinstance(settings, dict) or settings.keys() != DEFAULTS.keys():
+    if not isinstance(settings, dict) or not LEGACY_FIELDS <= settings.keys() <= DEFAULTS.keys():
         raise Sim2RealError('请填写完整的仿真参数。', 400)
     for name, (_, minimum, maximum) in DEFAULTS.items():
-        value = settings[name]
+        value = settings.get(name, DEFAULTS[name][0])
         if type(value) not in (float, int) or not minimum <= value <= maximum:
             raise Sim2RealError(f'{name} 的有效范围为 {minimum}–{maximum}。', 400)
-    return settings
+    return read_parameters(settings)
 
 
 async def handle(request):

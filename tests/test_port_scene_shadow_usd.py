@@ -76,7 +76,7 @@ def test_admin_names_and_vehicle_plate_update_the_composed_kit_stage(tmp_path, m
         points = dict(zip(map(tuple, uv), roof.GetPointsAttr().Get()))
         right = points[1, 0] - points[0, 0]
         up = points[0, 1] - points[0, 0]
-        assert right[0] > 0 and up[1] > 0 and Gf.Cross(right, up)[2] > 0
+        assert right[0] < 0 and up[1] < 0 and Gf.Cross(right, up)[2] > 0
         assert stage.GetPrimAtPath(base + 'LicensePlate').GetAttribute('smartPort:label').Get() == '沪A12345'
 
         def paint(path, name, faces):

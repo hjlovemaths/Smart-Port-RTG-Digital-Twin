@@ -8,6 +8,43 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'omniverse/scripts'), str(ROOT/'omniverse/extensions/smartport.agent_panel')]
 
 
+def test_quay_texture_rebases_against_the_export_and_rejects_invalid_assets(tmp_path):
+    Usd = pytest.importorskip('pxr.Usd')
+    pytest.importorskip('numpy')
+    from pxr import Sdf, UsdShade
+    from build_waigaoqiao_edge_quay import copy_material, material_description
+
+    image = tmp_path / 'paint.png'
+    image.write_bytes((ROOT/'omniverse/assets/task_truck_lane.png').read_bytes())
+    stage = Usd.Stage.CreateNew(str(tmp_path/'source.usda'))
+    source = UsdShade.Material.Define(stage, '/Source')
+    texture = UsdShade.Shader.Define(stage, '/Source/Paint')
+    texture.CreateIdAttr('UsdUVTexture')
+    file = texture.CreateInput('file', Sdf.ValueTypeNames.Asset)
+    file.Set(Sdf.AssetPath('./paint.png'))
+    file.GetAttr().SetColorSpace('raw')
+    output = tmp_path/'sts'/'model.usdc'
+    output.parent.mkdir()
+    target = Sdf.Path('/Looks/Copy')
+    result = Usd.Stage.CreateInMemory()
+    copy_material(result, target, source, output)
+    assert result.GetRootLayer().Export(str(output))
+    reopened = Usd.Stage.Open(str(output))
+    copied = UsdShade.Material.Get(reopened, target)
+    asset = copied.GetPrim().GetChild('Paint').GetAttribute('inputs:file').Get()
+    assert asset.path == '../paint.png'
+    assert Path(asset.resolvedPath).samefile(image)
+    assert material_description(source) == material_description(copied)
+
+    file.Set(Sdf.AssetPath('./missing.png'))
+    with pytest.raises(ValueError, match='Unresolved texture'):
+        copy_material(result, target, source, output)
+    file.Set(Sdf.AssetPath('./paint.png'))
+    texture.CreateIdAttr().Set('OtherShader')
+    with pytest.raises(ValueError, match='Unsupported shader asset'):
+        copy_material(result, target, source, output)
+
+
 def test_baked_quay_preserves_every_rendered_vertex_face_and_material():
     Usd = pytest.importorskip('pxr.Usd')
     np = pytest.importorskip('numpy')
@@ -19,6 +56,14 @@ def test_baked_quay_preserves_every_rendered_vertex_face_and_material():
     source = Usd.Stage.Open(str(ROOT/'omniverse/scenes/waisi.usda'))
     installed = Usd.Stage.Open(str(BAKED_QUAY))
     assert not installed.GetRootLayer().GetExternalReferences()
+    for node in installed.Traverse():
+        for attr in node.GetAuthoredAttributes():
+            if attr.GetTypeName() == Sdf.ValueTypeNames.Asset:
+                assert node.GetAttribute('info:id').Get() == 'UsdUVTexture'
+                assert attr.GetName() == 'inputs:file'
+                asset = attr.Get()
+                assert asset.path.startswith(('./', '../')) and '\\' not in asset.path
+                assert Path(asset.resolvedPath).samefile(BAKED_QUAY.parent / asset.path)
     meshes = [p for p in installed.Traverse() if p.IsA(UsdGeom.Mesh)]
     assert len(meshes) == 3
     cached_graphs = {}
@@ -51,6 +96,8 @@ def test_baked_quay_preserves_every_rendered_vertex_face_and_material():
     # Evaluate one independent 10x-safe pose using different nonzero values on all three axes.
     name = 'STS_08'
     root = source.GetPrimAtPath('/World/ImportedCranes/' + name)
+    cable_material = graph(root.GetChild('HongKongSpreader').GetChild('SuspensionCables'))
+    assert cable_material
     home = root.GetAttribute('sts:hoistHome').Get()
     axes = dict(gantry=1.25, trolley=3., hoist=home - 1.5)
     session = Sdf.Layer.CreateAnonymous()
@@ -63,6 +110,7 @@ def test_baked_quay_preserves_every_rendered_vertex_face_and_material():
         adapter.finish()
         adapter.flush()
         live = source.GetPrimAtPath('/World/WaigaoqiaoEdgeFleet/Quay')
+        assert graph(live.GetChild('Cables').GetChild('Geometry')) == cable_material
         time = Usd.TimeCode.Default()
         draws = {name: np.asarray(UsdGeom.PointInstancer(live.GetChild(name)).ComputeInstanceTransformsAtTime(time,time)[0])
                  for name in baked}
@@ -72,6 +120,7 @@ def test_baked_quay_preserves_every_rendered_vertex_face_and_material():
         layers.remove(session.identifier)
 
     trolley = set(root.GetRelationship('sts:trolleyParts').GetTargets())
+    bogie_guards = root.GetChild('BogieGuards')
     spreader = root.GetChild('HongKongSpreader').GetChild('spreader')
     controller = imported_sts.Controller(source, name)
     offsets = {name: (0, 0, 0) for name in baked}
@@ -81,6 +130,8 @@ def test_baked_quay_preserves_every_rendered_vertex_face_and_material():
         controller.tick(100.)
         cache = UsdGeom.XformCache()
         for p in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
+            if p == bogie_guards:
+                continue
             if not p.IsA(UsdGeom.Mesh) or UsdGeom.Imageable(p).ComputeVisibility() == 'invisible':
                 continue
             name = ('Hoist' if p.GetPath().HasPrefix(spreader.GetPath()) else

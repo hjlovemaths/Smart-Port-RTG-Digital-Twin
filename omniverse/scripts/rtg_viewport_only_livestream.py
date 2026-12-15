@@ -783,11 +783,20 @@ def _set_viewport_camera(camera_path: str | None = None) -> None:
 
 _QUALITY_OVERRIDES = {
     "omni:rtx:post:aa:op": "dlss",
+    "omni:rtx:post:aa:sharpness": 0.65,
     "omni:rtx:post:dlss:execMode": "quality",
     "omni:rtx:post:motionblur:enabled": False,
     "omni:rtx:post:dof:overrideEnabled": True,
     "omni:rtx:post:dof:enabled": False,
     "omni:rtx:dlss:frameGeneration": False,
+}
+
+# The IECS viewport keeps full-size silhouettes, labels and DLSS Quality.
+# Spend less of each frame on secondary lighting across the entire yard.
+_IECS_QUALITY_OVERRIDES = {
+    "omni:rtx:rt:directLighting:samples": 1,
+    "omni:rtx:rt:indirectdiffuse:maxBounces": 1,
+    "omni:rtx:reflections:halfResolution": True,
 }
 
 
@@ -796,7 +805,7 @@ async def fit_fixed_stream_texture(app: Any, viewport: Any, width: int, height: 
     from pxr import Gf, Usd, UsdRender
 
     if viewport is None:
-        raise RuntimeError("IECS stream viewport is unavailable")
+        raise RuntimeError("WebRTC stream viewport is unavailable")
     requested = (width, height)
     stage = viewport.stage
     original = UsdRender.Product.Get(stage, viewport.render_product_path) if viewport.render_product_path else None
@@ -824,7 +833,7 @@ async def fit_fixed_stream_texture(app: Any, viewport: Any, width: int, height: 
                 attr.Set(Gf.Vec2i(*requested))
         elif viewport.resolution == requested:
             return
-    raise RuntimeError(f"IECS requires {requested}, got texture {viewport.resolution}, RenderProduct {product_size}")
+    raise RuntimeError(f"WebRTC requires {requested}, got texture {viewport.resolution}, RenderProduct {product_size}")
 
 
 def read_stream_render_quality(stage: Any, render_product_path: Any) -> dict:
@@ -838,11 +847,15 @@ def read_stream_render_quality(stage: Any, render_product_path: Any) -> dict:
     definition = prim.GetPrimDefinition()
     values = {name: prim.GetAttribute(name).Get() for name in _QUALITY_OVERRIDES
               if definition.GetAttributeDefinition(name)}
+    for name in _IECS_QUALITY_OVERRIDES:
+        if definition.GetAttributeDefinition(name) and prim.GetAttribute(name).HasAuthoredValueOpinion():
+            values[name] = prim.GetAttribute(name).Get()
     return {"render_product": str(prim.GetPath()), "resolution": list(product.GetResolutionAttr().Get()),
             "settings": values}
 
 
-def apply_balanced_render_profile(stage: Any, render_product_path: Any, *, dlss_mode: str = "balanced") -> bool:
+def apply_balanced_render_profile(stage: Any, render_product_path: Any, *, dlss_mode: str = "balanced",
+                                  iecs_primary: bool = False, edge_jobs: bool = False) -> bool:
     """Reduce RTX work for the shared stream through its USD session layer."""
     from pxr import Sdf, Usd, UsdRender  # type: ignore
 
@@ -865,6 +878,11 @@ def apply_balanced_render_profile(stage: Any, render_product_path: Any, *, dlss_
                     return False
             if not all(prim.GetAttribute(name).Set(value) for name, value in _QUALITY_OVERRIDES.items()):
                 return False
+            if iecs_primary or edge_jobs:
+                # Versions with fewer advanced RTX controls can still use Quality.
+                for name, value in _IECS_QUALITY_OVERRIDES.items():
+                    if definition.GetAttributeDefinition(name):
+                        prim.GetAttribute(name).Set(value)
         overrides = (
             # Stream through newly visible yard/crane materials without blocking
             # a frame for synchronous material loading or MDL warmup.

@@ -18,6 +18,7 @@
     metersPerUnit = 1
     startTimeCode = 1
     subLayers = [
+        @./waisi_crane_finishes.usdc@,
         @./waigaoqiao_reference_facilities.usdc@,
         @./waigaoqiao_sts_cad_placement.usda@,
         @./waigaoqiao_equipment.usda@,

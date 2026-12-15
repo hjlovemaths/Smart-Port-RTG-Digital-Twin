@@ -7,9 +7,7 @@ import time
 from pxr import Gf, Sdf, Tf, Usd, UsdGeom
 from smartport.agent_panel import imported_sts
 from smartport.agent_panel.imported_sts_spreader import LOCK_WIDTH
-
-from waigaoqiao_iecs_vehicles import _hide
-
+from port_container_markings import ship_path, update_stock
 
 HEIGHT = 2.591
 
@@ -20,6 +18,7 @@ class EdgeQuayJobs:
         self.plans = {}
         self.active = {}
         self.axes = {}
+        self.lock_angles = {}
         self.cargo_layer = None
 
     def _axis_reference(self, crane):
@@ -192,6 +191,7 @@ class EdgeQuayJobs:
                 self.plans[command]['stock'] = None
             else:
                 self.scene.cargo_sources[order['container']] = stock + '/Geometry'
+            self.plans[command]['cargo'] = self._cargo(self.plans[command], command)
             timings[command] = total
             yield
 
@@ -199,7 +199,16 @@ class EdgeQuayJobs:
         scene = self.scene
         path = '/World/WaigaoqiaoEdgeFleet/QuayHandoffs/' + Tf.MakeValidIdentifier(command)
         with Usd.EditContext(scene.stage, self.cargo_layer):
+            if plan['stock']:
+                # Create only the attribute spec. The original ship box stays
+                # visible until the spreader reaches the checked pickup pose.
+                stock = UsdGeom.Imageable(scene.stage.GetPrimAtPath(plan['stock']))
+                plan['stock_visibility'] = stock.CreateVisibilityAttr()
+                plan['stencil'] = ship_path(stock.GetPrim()), int(stock.GetPrim().GetAttribute('ship:location').Get())
+                field, slot = plan['stencil']
+                update_stock(scene.stage, field, {slot: plan['order']['container']})
             cargo = UsdGeom.Xform.Define(scene.stage, path)
+            cargo.CreateVisibilityAttr().Set(UsdGeom.Tokens.invisible)
             scene.bind_cargo_model(cargo, plan['order']['container'])
             cargo.GetPrim().SetDisplayName(plan['order']['container'])
             op = cargo.AddTransformOp()
@@ -239,33 +248,48 @@ class EdgeQuayJobs:
         prior = previous[0] if previous else 0.
         for boundary, floor in ((4, plan['source']), (9, plan['target'])):
             if prior < times[boundary] <= progress:
-                crane.set_axes(*poses[boundary])
+                with Sdf.ChangeBlock():
+                    crane.set_axes(*poses[boundary])
                 self._verify_contact(crane, floor, plan['yaw'])
-        cargo, op = previous[1:] if previous else self._cargo(plan, command)
+        cargo, op = previous[1:] if previous else plan['cargo']
         index = min(bisect_right(times, progress) - 1, len(times) - 2)
         fraction = (progress - times[index]) / (times[index + 1] - times[index])
         axes = tuple(a + (b-a)*fraction for a, b in zip(poses[index], poses[index+1]))
-        crane.set_axes(*axes)
-        self.axes[key] = axes
         lock = 90. * (fraction if index == 3 else 1. - fraction if index == 8 else int(4 <= index < 8))
-        crane.spreader.apply(lock, 20)
+        # The 20 ft gear inherits hoist motion. Its local transforms change
+        # only while turning the locks. Publish before reading roof points.
+        with Sdf.ChangeBlock():
+            crane.set_axes(*axes)
+            if not previous or self.lock_angles.get(key) != lock:
+                crane.spreader.apply(lock, 20)
+                self.lock_angles[key] = lock
+        self.axes[key] = axes
         live = times[4] <= progress < times[9]
+        picked = prior < times[4] <= progress
+        released = prior < times[9] <= progress
+        place = plan['loading'] and released
         if live:
             locks = crane.spreader.roof_points()
             floor = sum(locks, Gf.Vec3d(0.)) / len(locks) - Gf.Vec3d(0., 0., HEIGHT)
-        else:
-            floor = plan['source'] if progress < times[4] else plan['target']
+        elif place:
+            floor = plan['target']
         show = live or (plan['loading'] and progress >= times[9])
-        with Usd.EditContext(scene.stage, self.cargo_layer):
-            if plan['stock'] and prior < times[4] <= progress:
-                _hide(scene.stage, plan['stock'])
-            if show:
-                op.Set(Gf.Matrix4d(1.).SetRotate(Gf.Rotation(Gf.Vec3d.ZAxis(), math.degrees(plan['yaw']) + 90.)) *
-                       Gf.Matrix4d(1.).SetTranslate(floor))
-            cargo.CreateVisibilityAttr().Set(UsdGeom.Tokens.inherited if show else UsdGeom.Tokens.invisible)
-        if plan['loading'] and prior < times[4] <= progress:
+        was_visible = times[4] <= prior and (plan['loading'] or prior < times[9])
+        if live or picked or released or show != was_visible:
+            visibility = cargo.GetVisibilityAttr()
+            with Usd.EditContext(scene.stage, self.cargo_layer), Sdf.ChangeBlock():
+                if plan['stock'] and picked:
+                    plan['stock_visibility'].Set(UsdGeom.Tokens.invisible)
+                    field, slot = plan['stencil']
+                    update_stock(scene.stage, field, {slot: ''})
+                if live or place:
+                    op.Set(Gf.Matrix4d(1.).SetRotate(Gf.Rotation(Gf.Vec3d.ZAxis(), math.degrees(plan['yaw']) + 90.)) *
+                           Gf.Matrix4d(1.).SetTranslate(floor))
+                if show != was_visible:
+                    visibility.Set(UsdGeom.Tokens.inherited if show else UsdGeom.Tokens.invisible)
+        if plan['loading'] and picked:
             scene.show_load(plan['vehicle'], None)
-        if not plan['loading'] and prior < times[9] <= progress:
+        if not plan['loading'] and released:
             scene.show_load(plan['vehicle'], plan['order']['container'])
         self.active[command] = progress, cargo, op
         return progress, 1

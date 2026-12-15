@@ -125,6 +125,10 @@ async def test_sim2real_account_uses_only_its_workbench_and_assets(server, monke
     import sim2real_physx_web
 
     native_endpoint = "/api/sim2real/physx"
+    scan_endpoint = "/api/sim2real/ship-scan"
+    frame_endpoint = "/api/sim2real/ship-frame"
+    yard_scan = "/api/sim2real/yard-scan"
+    yard_stream = "/api/sim2real/yard-stream"
     monkeypatch.setattr(sim2real_physx_web, "available", lambda _: True)
     solved = {"engine": "PhysX", "frames": [{"time": 0}, {"time": 1, "complete": True}]}
     monkeypatch.setattr(sim2real_physx_web, "solve", lambda _, settings: solved)
@@ -134,14 +138,27 @@ async def test_sim2real_account_uses_only_its_workbench_and_assets(server, monke
             "/static/smartport-sim2real.css", "/static/smartport-sim2real.js",
             "/static/smartport-sim2real-physics.js", "/static/smartport-sim2real-view.js",
             "/static/smartport-sim2real-rtg220.bin",
+            "/static/smartport-ship-scan.css", "/static/smartport-ship-scan-view.js",
+            "/static/smartport-ship-scan.js",
+            "/static/smartport-ship-usd.js", "/static/smartport-ship-usd.bin",
+            "/static/smartport-yard-scan.css", "/static/smartport-yard-scan.js",
         )
         assert (await sim2real.get(destination)).headers["location"] == "/login"
         assert (await sim2real.get(native_endpoint)).status_code == 401
         assert (await sim2real.get("/api/sim2real/stream")).status_code == 401
+        assert (await sim2real.post(scan_endpoint)).status_code == 401
+        assert (await sim2real.post(frame_endpoint)).status_code == 401
+        assert (await sim2real.post(yard_scan)).status_code == 401
+        assert (await sim2real.get(yard_stream)).status_code == 401
         await login(viewer, "viewer", VIEWER_PASSWORD, "/?spectator=1")
         assert (await viewer.get(destination)).headers["location"] == "/?spectator=1"
-        assert (await viewer.get(assets[0])).status_code == 403
+        for asset in assets:
+            assert (await viewer.get(asset)).status_code == 403
         assert (await viewer.post(native_endpoint, json={})).status_code == 403
+        assert (await viewer.post(scan_endpoint)).status_code == 403
+        assert (await viewer.post(frame_endpoint)).status_code == 403
+        assert (await viewer.post(yard_scan)).status_code == 403
+        assert (await viewer.get(yard_stream)).status_code == 403
         assert (await viewer.get("/api/sim2real/frame")).status_code == 403
         assert (await viewer.post("/api/sim2real/command", json={"action": "open"})).status_code == 403
 
@@ -151,12 +168,27 @@ async def test_sim2real_account_uses_only_its_workbench_and_assets(server, monke
                                         password=DRIVER_PASSWORD), "sim2real")
         assert DRIVER_PASSWORD.encode() not in server.accounts.path.read_bytes()
         assert (await admin.get(destination)).status_code == 200
+        assert (await admin.post(scan_endpoint)).status_code == 200
+        assert (await admin.post(frame_endpoint)).status_code == 200
+        assert (await admin.post(yard_scan)).status_code == 200
+        assert (await admin.get(yard_stream)).status_code == 200
 
         await login(sim2real, "sim2real", DRIVER_PASSWORD, destination)
         assert (await sim2real.get("/auth/me")).json()["role"] == "sim2real"
         assert (await sim2real.get(destination)).status_code == 200
         assert (await sim2real.get("/api/sim2real/state")).status_code == 200
         assert (await sim2real.get("/api/sim2real/command")).status_code == 405
+        assert (await sim2real.get(scan_endpoint)).status_code == 405
+        assert (await sim2real.post(scan_endpoint)).status_code == 200
+        assert (await sim2real.post(scan_endpoint, headers={"origin": "http://other"})).status_code == 403
+        assert (await sim2real.get(frame_endpoint)).status_code == 405
+        assert (await sim2real.post(frame_endpoint)).status_code == 200
+        assert (await sim2real.post(frame_endpoint, headers={"origin": "http://other"})).status_code == 403
+        assert (await sim2real.post(yard_scan)).status_code == 200
+        assert (await sim2real.get(yard_stream)).status_code == 200
+        assert (await sim2real.get(yard_scan)).status_code == 405
+        assert (await sim2real.post(yard_stream)).status_code == 405
+        assert (await sim2real.post(yard_scan, headers={"origin": "http://other"})).status_code == 403
         assert (await sim2real.get("/")).headers["location"] == destination
         assert (await sim2real.get("/sim?spectator=1")).headers["location"] == destination
         for asset in assets:

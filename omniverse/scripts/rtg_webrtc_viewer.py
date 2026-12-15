@@ -87,7 +87,7 @@ VIEWER_HEAD = """
 <link rel="stylesheet" href="/static/smartport-agent.css?v=36">
 <script type="module" src="/static/smartport-session.js?v=8"></script>
 <link rel="stylesheet" href="/static/smartport-iecs.css?v=9">
-<script type="module" src="/static/smartport-iecs.js?v=19"></script>
+<script type="module" src="/static/smartport-iecs.js?v=20"></script>
 <link rel="stylesheet" href="/static/smartport-sim.css?v=4">
 <script type="module" src="/static/smartport-sim.js?v=19"></script>
 <script type="module" src="/static/smartport-agent.js?v=30"></script>

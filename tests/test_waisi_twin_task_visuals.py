@@ -269,6 +269,8 @@ class WaisiTwinTaskVisuals(unittest.TestCase):
         mesh = UsdGeom.Mesh.Get(self.stage, path)
         self.assertEqual(mesh.GetPrim().GetAttribute("smartPort:label").Get(), "H307")
         self.assertTrue(all(point[1] > high[1] for point in mesh.GetPointsAttr().Get()))
+        points = mesh.GetPointsAttr().Get()
+        self.assertGreater(points[3][2], points[0][2])  # glyph tops face the cab nose (+Z)
         before = UsdGeom.XformCache().GetLocalToWorldTransform(mesh.GetPrim()).ExtractTranslation()
         truck.tick(.25)
         after = UsdGeom.XformCache().GetLocalToWorldTransform(mesh.GetPrim()).ExtractTranslation()
@@ -283,6 +285,12 @@ class WaisiTwinTaskVisuals(unittest.TestCase):
         self.assertTrue(all(point[2] > high[2] for point in mesh.GetPointsAttr().Get()))
         texture = self.stage.GetPrimAtPath(str(path) + "_Material/Texture").GetAttribute("inputs:file").Get()
         self.assertTrue(Path(texture.path).is_file())
+
+        numbered = dict(task, containerNo="TCNU1086961")
+        self.receive(numbered, guide, currentBay=41)
+        self.receive(task, guide, currentBay=41)
+        stencil = truck.cargo.GetChild("Box").GetChild("ContainerNumber")
+        self.assertEqual(stencil.GetAttribute("smartPort:label").Get(), "TCNU1086961")
 
     def test_short_box_uses_the_matching_front_or_rear_seat_and_lines_up_with_the_bay(self):
         front = dict(taskId="29533383", workType="UNLOAD", startPos="3C2362", bayMap="424432")
@@ -455,6 +463,8 @@ class WaisiTwinTaskVisuals(unittest.TestCase):
         self.receive(task, currentBay=23, trolleyMeter=6.519, hoistMeter=5.184, lockState=1, unlockState=0)
         self.assertNotIn(2352, self.ids())
         self.assertEqual(self.stage.GetPrimAtPath(SWITCH_CARGO).GetDisplayName(), "HPCU2854663")
+        stencil = self.stage.GetPrimAtPath(SWITCH_CARGO + "/Box/ContainerNumber")
+        self.assertEqual(stencil.GetAttribute("smartPort:label").Get(), "HPCU2854663")
 
         self.receive(task, currentBay=23, trolleyMeter=4.5, hoistMeter=8., lockState=1, unlockState=0)
         cargo = self.stage.GetPrimAtPath(SWITCH_CARGO)
@@ -467,6 +477,7 @@ class WaisiTwinTaskVisuals(unittest.TestCase):
         self.assertFalse(self.stage.GetPrimAtPath(SWITCH_CARGO))
         self.assertNotIn(2352, self.ids())
         self.assertIn(2362, self.ids())
+        self.assertEqual(self.driver.task_visuals.stock.number(("3C", 23, 6, 2)), "HPCU2854663")
 
         self.receive(task, currentBay=23)
         self.receive(dict(task, operationState="COMPLETED"), currentBay=23)

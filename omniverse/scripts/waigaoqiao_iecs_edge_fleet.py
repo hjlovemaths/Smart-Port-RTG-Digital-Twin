@@ -9,7 +9,7 @@ from pxr import Gf, Sdf, UsdGeom
 from smartport.agent_panel import imported_sts
 
 from build_waigaoqiao_ground import east_north
-from iecs_motion_fleet import MotionFleet
+from iecs_motion_fleet import MotionFleet, motion_time
 from waigaoqiao_arrows import line_distances, line_point
 from waigaoqiao_driving import SurveyPavement
 from waigaoqiao_iecs_routes import _load_lanes
@@ -106,7 +106,9 @@ class EdgeMotionScene:
             self.paths[key] = self.yard_instances.mount(key, site)
             yield
         self.yard_instances.ready()
-        self.trucks = SurveyFleet(self.stage, self.layer, root=ROOT, hide_original=False)
+        # Keep the surveyed Truck_01 prim for deck calibration. The edge
+        # fleet supplies its own visible trucks.
+        self.trucks = SurveyFleet(self.stage, self.layer, root=ROOT)
         yield from self.prepare_trucks()
 
     def prepare_trucks(self):
@@ -161,10 +163,14 @@ class EdgeMotionScene:
         return changed
 
     def close(self):
+        paths = self.stage.GetSessionLayer().subLayerPaths
+        if self.layer.identifier not in paths:
+            return
+        yard = getattr(self, 'yard_instances', None)
+        if yard is not None:
+            yard.retire()
         with Sdf.ChangeBlock():
-            paths = self.stage.GetSessionLayer().subLayerPaths
-            if self.layer.identifier in paths:
-                paths.remove(self.layer.identifier)
+            paths.remove(self.layer.identifier)
 
 
 class EdgeStatus:
@@ -361,11 +367,11 @@ class SurveyEdgeFleetRuntime:
             self.publish_at = 0.
         state = self.fleet.snapshot()
         if self.protocol_jobs or state['status'] in ('running', 'paused', 'stopped'):
-            start = time.monotonic()
+            start = motion_time()
             changed = self._apply_readback(state)
             # Timestamp after Sdf.ChangeBlock releases and synchronous notice
             # handlers return. Video encode and presentation run downstream.
-            end = time.monotonic()
+            end = motion_time()
             self.frame_samples.append((end, (end-start)*1000., changed))
             while len(self.frame_samples) > 2 and self.frame_samples[1][0] < end - 2.:
                 self.frame_samples.popleft()

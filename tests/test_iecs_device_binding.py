@@ -55,7 +55,7 @@ def test_managed_edge_roof_renders_one_registry_label_after_movement(tmp_path, m
         for _ in scene.prepare():
             pass
         overlay.refresh()
-        path = scene.paths['AIV01']
+        path = scene.paths['AIV21']
         actor = stage.GetPrimAtPath(path)
         assert actor.GetAttribute('smartPort:deviceId').Get() == 'AIV001'
         assert not stage.GetPrimAtPath(path + '/IECSTruckNumber')
@@ -64,25 +64,66 @@ def test_managed_edge_roof_renders_one_registry_label_after_movement(tmp_path, m
         assert not light or not light.IsActive()
         body = stage.GetPrimAtPath(path + '/Body')
         assert body.IsInstance()
+        parked = stage.GetPrimAtPath('/World/SoutheastParking/TruckFleet/T001/Body')
+        cache = UsdGeom.XformCache()
+        for i in range(1, 31):
+            live = stage.GetPrimAtPath(scene.paths[f'AIV{i:02}'] + '/Body')
+            name = f'TruckFleet/T{i:03}' if i <= 20 else f'AGVFleet/AGV{i-20:03}'
+            original = stage.GetPrimAtPath(f'/World/SoutheastParking/{name}/Body')
+            assert live.GetPrototype() == original.GetPrototype()
+            assert (live.GetPrototype() == parked.GetPrototype()) == (i <= 20)
+            assert Gf.IsClose(cache.GetLocalToWorldTransform(live),
+                              cache.GetLocalToWorldTransform(original), 1e-8 if i <= 12 else .00001)
+            assert UsdGeom.Imageable(original).ComputeVisibility() == 'invisible'
+            assert UsdGeom.Imageable(live).ComputeVisibility() == 'inherited'
         number_path = path + '/SmartPortEquipmentLabels/VehicleNumber'
         plate = stage.GetPrimAtPath(number_path)
         assert plate.GetAttribute('smartPort:label').Get() == 'AIV001\n一号调度车'
-        record = stage.GetPrimAtPath('/World/PortMapData/Equipment/AIV01')
+        record = stage.GetPrimAtPath('/World/PortMapData/Equipment/AIV21')
         assert record.GetAttribute('smartPort:deviceId').Get() == 'AIV001'
         assert UsdGeom.Imageable(stage.GetPrimAtPath('/World/SoutheastParking/AGVFleet/AGV001')).ComputeVisibility() == 'invisible'
         position = UsdGeom.XformCache().GetLocalToWorldTransform(plate)
-        home = scene.trucks.vehicles['AIV01']
-        scene.trucks.move('AIV01', home['floor'] + Gf.Vec3d(17,0,0), home['heading'])
+        home = scene.trucks.vehicles['AIV21']
+        scene.trucks.move('AIV21', home['floor'] + Gf.Vec3d(17,0,0), home['heading'])
         overlay.refresh()
         assert stage.GetPrimAtPath(number_path) == plate
         new_position = UsdGeom.XformCache().GetLocalToWorldTransform(plate)
         assert (new_position.ExtractTranslation() - position.ExtractTranslation() - Gf.Vec3d(17,0,0)).GetLength() < 1e-8
-        assert scene.registry.state(scene.paths)['AIV01']['display_name'] == '一号调度车'
-        managed = scene.registry.state(scene.paths)['AIV01']['registry_id']
+        assert scene.registry.state(scene.paths)['AIV21']['display_name'] == '一号调度车'
+        managed = scene.registry.state(scene.paths)['AIV21']['registry_id']
         store.update(managed, dict(number='AIV001', name='港区一号'))
         overlay.refresh()
         assert stage.GetPrimAtPath(number_path).GetAttribute('smartPort:label').Get() == 'AIV001\n港区一号'
-        assert scene.registry.state(scene.paths)['AIV01']['display_name'] == '港区一号'
+        assert scene.registry.state(scene.paths)['AIV21']['display_name'] == '港区一号'
     finally:
         scene.close()
         overlay.close()
+
+
+def test_pid_names_round_trip_without_rewriting_cargo_or_routing():
+    from iecs_edge_identity import translate
+    registry = {
+        'STS01': dict(display_name='H101', registry_number='STS_01'),
+        'RTG28': dict(display_name='', registry_number='RTG_21'),
+        'AIV01': dict(display_name='场内一号', registry_number='ITT01', vehicle_type='internal_truck'),
+        'AIV22': dict(display_name='AAA02', registry_number='AIV002', vehicle_type='aiv'),
+    }
+    row = dict(soaStsId='STS01', soatgId='RTG28', soaTruckHb='AIV01', vehicleNo='AIV01',
+               soaTruckType='AIV', qcNo='STS01', targetDeviceNo='RTG28', containerNo='AIV01')
+    packet = dict(machNo='RTG28', machType='RTG', taskList=[row])
+    out = translate(packet, registry)
+    assert out['machNo'] == 'RTG_21'
+    assert out['taskList'] == [dict(soaStsId='H101', soatgId='RTG_21', soaTruckHb='场内一号',
+                                   vehicleNo='场内一号', soaTruckType='ITK', qcNo='H101',
+                                   targetDeviceNo='RTG_21', containerNo='AIV01')]
+    assert translate(out, registry, incoming=True)['taskList'][0]['vehicleNo'] == 'AIV01'
+    assert row['soaTruckType'] == 'AIV'
+    for slot, name, kind in [('AIV01','场内一号','ITK'), ('AIV22','AAA02','AIV')]:
+        for pid in (412, 413, 414, 417):
+            raw = dict(machNo=slot, machType='AIV', pid=pid, taskId='RTG28')
+            wire = translate(raw, registry)
+            assert wire == dict(raw, machNo=name, machType=kind)
+            assert translate(wire, registry, incoming=True) == raw
+    registry['STS01']['display_name'] = 'RTG_21'
+    with pytest.raises(ValueError, match='重复'):
+        translate({}, registry, incoming=True)

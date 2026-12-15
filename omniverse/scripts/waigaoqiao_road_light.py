@@ -70,6 +70,18 @@ def _head(batch, reach, height):
         batch.box(JOINT, (x, 0), height - 0.079, 0.022, 0.22, fin_height)
 
 
+def road_light_arm(parts, height, reach):
+    """Attach the swept arm and LED head to a mast ending at height - 0.88."""
+    _tube(parts, GALVANIZED, [
+        (0, 0, height - 0.93, 0.056), (0.025, 0, height - 0.65, 0.055),
+        (0.11, 0, height - 0.51, 0.053), (0.26, 0, height - 0.409, 0.050),
+        (reach - 0.43, 0, height - 0.167, 0.044),
+    ])
+    _tube(parts, JOINT, [(reach - 0.55, 0, height - 0.19, 0.058),
+                         (reach - 0.40, 0, height - 0.163, 0.058)])
+    _head(parts, reach, height)
+
+
 def build_road_light(scene, path, height=10.0, reach=1.8):
     """Build geometry only. Origin is the foot, height is survey grade to tip.
 
@@ -94,12 +106,5 @@ def build_road_light(scene, path, height=10.0, reach=1.8):
     parts.box(JOINT, (0, -shaft_radius + 0.005), 0.70, 0.122, 0.027, 0.39)
     parts.box(GALVANIZED, (0, -shaft_radius - 0.009), 0.718, 0.096, 0.014, 0.355)
     parts.box(GASKET, (0, -shaft_radius - 0.020), 1.016, 0.022, 0.009, 0.038)
-    _tube(parts, GALVANIZED, [
-        (0, 0, height - 0.93, 0.056), (0.025, 0, height - 0.65, 0.055),
-        (0.11, 0, height - 0.51, 0.053), (0.26, 0, height - 0.409, 0.050),
-        (reach - 0.43, 0, height - 0.167, 0.044),
-    ])
-    _tube(parts, JOINT, [(reach - 0.55, 0, height - 0.19, 0.058),
-                         (reach - 0.40, 0, height - 0.163, 0.058)])
-    _head(parts, reach, height)
+    road_light_arm(parts, height, reach)
     parts.write(scene, path)

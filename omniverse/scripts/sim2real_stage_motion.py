@@ -80,6 +80,8 @@ def make_motion_layer(stage, trajectory):
     offset = root.CreateAttribute('sim2real:swayOffset', Sdf.ValueTypeNames.Double)
     angle = root.CreateAttribute('sim2real:swayAngle', Sdf.ValueTypeNames.Double)
     rope_length = root.CreateAttribute('sim2real:ropeLength', Sdf.ValueTypeNames.Double)
+    landing = {key: root.CreateAttribute('sim2real:landing:' + key, Sdf.ValueTypeNames.Double)
+               for key in frames[0].get('landing', {})}
     rope_points = ropes.CreatePointsAttr()
     rope_extent = ropes.CreateExtentAttr()
     ropes.GetNormalsAttr().Block()
@@ -102,6 +104,7 @@ def make_motion_layer(stage, trajectory):
                 (rope_points, updated), (rope_extent, UsdGeom.PointBased.ComputeExtent(updated)),
                 (phase, sample['phase']), (offset, sample['sway']['offset']),
                 (angle, sample['sway']['angleDeg']), (rope_length, sample['ropeLength']),
+                *((attr, sample['landing'][key]) for key, attr in landing.items()),
             )
             for attr, value in values:
                 if index == 0:

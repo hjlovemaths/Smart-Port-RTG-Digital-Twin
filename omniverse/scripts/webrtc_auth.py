@@ -21,6 +21,9 @@ SIM2REAL_ASSETS=frozenset('/static/' + name for name in (
     'smartport-sim2real.css', 'smartport-sim2real.js',
     'smartport-sim2real-physics.js', 'smartport-sim2real-view.js',
     'smartport-sim2real-rtg220.bin',
+    'smartport-ship-scan.css', 'smartport-ship-scan-view.js', 'smartport-ship-scan.js',
+    'smartport-ship-usd.js', 'smartport-ship-usd.bin',
+    'smartport-yard-scan.css', 'smartport-yard-scan.js',
 ))
 HOME={'admin':'/','viewer':'/?spectator=1','driver':'/driver','rtg_driver':'/rtg-driver',
       'rtg06_driver':'/rtg06-driver','sts_driver':'/sts-driver','iecs':'/iecs?spectator=1','sim':'/sim?spectator=1',

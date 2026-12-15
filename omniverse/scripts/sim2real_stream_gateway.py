@@ -1,6 +1,5 @@
 """Lifecycle and authenticated HTTP transport for the private Sim2Real RTX viewport."""
 
-import asyncio
 import json
 import logging
 import threading
@@ -10,12 +9,15 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from sim2real_physx_process import Sim2RealError
 from sim2real_physx_worker import read_parameters
+from sim2real_ship_frames import ShipFrames
 
 
 LOGGER = logging.getLogger(__name__)
 PREFIX = '/api/sim2real'
 METHODS = {f'{PREFIX}/{endpoint}': method for endpoint, method in (
     ('state', 'GET'), ('frame', 'GET'), ('stream', 'GET'), ('command', 'POST'),
+    ('ship-scan', 'POST'), ('ship-frame', 'POST'),
+    ('yard-scan', 'POST'), ('yard-stream', 'GET'),
 )}
 NO_CACHE = {'Cache-Control': 'private, no-store'}
 VIEW_IDLE_SECONDS = 90
@@ -37,6 +39,7 @@ def _session_active(session):
 def _empty_state(status='closed', message=''):
     return {
         'status': status, 'streamReady': False, 'camera': 'overview', 'time': 0, 'duration': 0,
+        'capabilities': {'antiSway': True}, 'antiSway': False, 'comparison': None,
         'phase': '', 'phaseLabel': '', 'sway': {'x': 0, 'y': 0, 'offset': 0, 'angleDeg': 0},
         'ropeLength': 0, 'velocity': {'gantry': 0, 'trolley': 0, 'hoist': 0}, 'attached': False,
         'parameters': read_parameters({}), 'message': message,
@@ -44,9 +47,13 @@ def _empty_state(status='closed', message=''):
 
 
 class Sim2RealStream:
-    """One RTG take, one controller, and bounded latest-frame fan-out to authorized viewers."""
+    """One RTG viewport, one controller, and bounded latest-frame fan-out to authorized viewers."""
 
     def __init__(self, view_factory=None, simulation_factory=None):
+        from sim2real_yard_scan import YardStream
+
+        self.ship_frames = ShipFrames()
+        self.yard = YardStream()
         self._view_factory = view_factory
         self._simulation_factory = simulation_factory
         self._view = self._simulation = None
@@ -109,7 +116,7 @@ class Sim2RealStream:
             self._view = factory()
         except Exception as error:
             LOGGER.exception('Opening the private Sim2Real RTX viewport failed')
-            self.close()
+            self._close_grab()
             self._publish(_empty_state('error', 'Omniverse 视口启动失败。'))
             raise StreamCommandError('Omniverse 视口启动失败。', 503) from error
 
@@ -117,6 +124,7 @@ class Sim2RealStream:
         """Run on the Kit main thread. Every state change advances in a single order."""
         if not _session_active(session):
             raise StreamCommandError('登录已过期。', 401)
+        _validate_command(payload)
         action = payload['action']
         now = time.monotonic()
         with self._guard:
@@ -153,22 +161,25 @@ class Sim2RealStream:
         state = self._simulation.state() if self._simulation is not None else _empty_state('opening')
         stats = self._view.stats()
         frame = self._view.jpeg_frame
-        resolution = stats.get('resolution', (960, 600))
+        resolution = stats.get('resolution', (1600, 1000))
         state = dict(state, camera=self._camera, streamReady=bool(frame),
                      render={'width': resolution[0], 'height': resolution[1],
-                             'fps': stats.get('target_fps', 12), 'renderer': 'Omniverse RTX'})
+                             'fps': stats.get('target_fps', 24), 'captureFps': stats.get('capture_fps'),
+                             'renderer': 'Omniverse RTX'})
         if not frame and state['status'] not in ('solving', 'error'):
             state.update(status='opening', message='正在等待 Omniverse RTX 首帧。')
         self._publish(state, frame)
 
     def tick(self):
+        self.ship_frames.tick()
+        self.yard.tick()
         if self._view is None:
             return
         now = time.monotonic()
         with self._guard:
             idle = now - self._last_access >= VIEW_IDLE_SECONDS
         if idle:
-            self.close()
+            self._close_grab()
             return
         try:
             if self._simulation is None and self._view.stage is not None:
@@ -189,10 +200,15 @@ class Sim2RealStream:
             self._publish_view()
         except Exception:
             LOGGER.exception('The Sim2Real RTX viewport stopped')
-            self.close()
+            self._close_grab()
             self._publish(_empty_state('error', 'Omniverse 画面暂不可用，可点击重连。'))
 
     def close(self):
+        self.ship_frames.close()
+        self.yard.close()
+        self._close_grab()
+
+    def _close_grab(self):
         simulation, view = self._simulation, self._view
         self._simulation = self._view = None
         for resource in (simulation, view):
@@ -207,7 +223,7 @@ class Sim2RealStream:
         self._publish(_empty_state())
 
 
-async def read_command(request):
+async def read_command(request, validate=None):
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > 4096:
@@ -215,17 +231,32 @@ async def read_command(request):
         body.extend(chunk)
     try:
         data = json.loads(body)
-    except (ValueError, UnicodeError) as error:
+    except (ValueError, UnicodeError, RecursionError) as error:
         raise StreamCommandError('请输入有效的仿真命令。') from error
+    return (validate or _validate_command)(data)
+
+
+def _validate_command(data):
     if not isinstance(data, dict):
         raise StreamCommandError('请输入有效的仿真命令。')
     action = data.get('action')
     if action in ('open', 'release', 'play', 'pause', 'reset') and data.keys() == {'action'}:
         return data
-    if action == 'run' and data.keys() == {'action', 'parameters'}:
-        parameters = data['parameters']
-        if isinstance(parameters, dict) and parameters.keys() <= PARAMETERS:
+    if action in ('run', 'compare'):
+        keys = {'action', 'parameters'}
+        if action == 'run' and 'antiSway' in data:
+            keys.add('antiSway')
+        parameters = data.get('parameters')
+        if (data.keys() == keys and type(data.get('antiSway', False)) is bool
+                and isinstance(parameters, dict) and parameters.keys() <= PARAMETERS):
+            try:
+                read_parameters(parameters)
+            except ValueError as error:
+                raise StreamCommandError('仿真参数必须为允许范围内的数值。') from error
             return data
+    if (action == 'replay' and data.keys() == {'action', 'antiSway', 'fromStop'}
+            and type(data['antiSway']) is bool and type(data['fromStop']) is bool):
+        return data
     if action == 'camera' and data.keys() == {'action', 'camera'} and data['camera'] in ('overview', 'sway'):
         return data
     raise StreamCommandError('请输入有效的仿真命令。')
@@ -243,30 +274,48 @@ def install_routes(app, gateway, execute):
             return JSONResponse({'detail': 'Omniverse 画面尚未就绪。'}, 503, headers=NO_CACHE)
         return Response(jpeg, media_type='image/jpeg', headers=NO_CACHE)
 
-    async def stream(request):
+    async def stream(request, *, yard=False):
         token = request.scope['smartport_session_token']
         session = request.scope['smartport_session']
-        if not gateway.running():
+        view_id = request.query_params.get('view')
+        if not (gateway.yard.matches(token, view_id) if yard else gateway.running()):
             return JSONResponse({'detail': '请先打开 Omniverse 画面。'}, 503, headers=NO_CACHE)
 
         async def frames():
+            # Kit's HTTP event loop shares the render thread. Waiting for the
+            # next update lets it finish a tick even under sustained traffic.
+            import omni.kit.app
+            app = omni.kit.app.get_app()
             last = -1
-            while _session_active(session) and gateway.running():
-                revision, jpeg = gateway.frame_for(token)
+            while _session_active(session):
+                if yard:
+                    revision, jpeg = gateway.yard.frame_for(token, view_id)
+                    if revision is None:
+                        break
+                elif gateway.running():
+                    revision, jpeg = gateway.frame_for(token)
+                else:
+                    break
                 if jpeg is not None and revision != last:
                     header = f'--rtg220\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n'.encode()
                     yield header + jpeg + b'\r\n'
                     last = revision
-                await asyncio.sleep(1 / 20)
+                await app.next_update_async()
         return StreamingResponse(frames(), media_type='multipart/x-mixed-replace; boundary=rtg220',
                                  headers={**NO_CACHE, 'X-Accel-Buffering': 'no'})
 
-    async def command(request):
+    async def yard_stream(request):
+        return await stream(request, yard=True)
+
+    async def yard_scan(request):
+        return await command(request, yard=True)
+
+    async def command(request, *, yard=False):
         try:
-            payload = await read_command(request)
+            payload = await read_command(request, gateway.yard.validate if yard else None)
         except StreamCommandError as error:
             return JSONResponse({'detail': str(error)}, error.status, headers=NO_CACHE)
-        result = await execute('sim2real_stream_command', {
+        result = await execute('sim2real_yard_scan' if yard else 'sim2real_stream_command', {
             'token': request.scope['smartport_session_token'],
             'session': request.scope['smartport_session'], 'payload': payload,
         })
@@ -274,6 +323,14 @@ def install_routes(app, gateway, execute):
             return JSONResponse({'detail': result['error']}, result['statusCode'], headers=NO_CACHE)
         return JSONResponse(result, headers=NO_CACHE)
 
-    for endpoint in (state, frame, stream, command):
-        path = f'{PREFIX}/{endpoint.__name__}'
+    async def ship_scan(request):
+        from sim2real_ship_scan import handle
+
+        return await handle(request, gateway.ship_frames)
+
+    async def ship_frame(request):
+        return await gateway.ship_frames.handle(request)
+
+    for endpoint in (state, frame, stream, command, ship_scan, ship_frame, yard_scan, yard_stream):
+        path = f'{PREFIX}/{endpoint.__name__.replace("_", "-")}'
         app.router.routes.insert(0, Route(path, endpoint, methods=[METHODS[path]]))

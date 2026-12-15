@@ -58,6 +58,38 @@ def test_detour_preserves_progress_and_swept_clearance(monkeypatch):
     assert detour_module.blocked_quay_detour(roads, original, distance, original.samples[-1],
                                             (-1., 10.), poses, 'truck') is None
 
+    # A clear bypass that skips the assigned bridge must also be rejected.
+    original.bridge_holds = ()
+    original.bridge_x = 100.
+    del poses['other']
+    assert detour_module.blocked_quay_detour(roads, original, distance, original.samples[-1],
+                                            (-1., 10.), poses, 'truck') is None
+
+
+@pytest.mark.parametrize('distance,blocked,accepted', [
+    (10., {'old'}, True), (13., {'old'}, False),
+    (10., set(), False), (10., {'old', 'new'}, False),
+])
+def test_worker_result_rechecks_merge_and_live_queue(monkeypatch, distance, blocked, accepted):
+    pytest.importorskip('pxr.Usd')
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    import waigaoqiao_iecs_edge_jobs as jobs
+
+    future = Future()
+    route = SimpleNamespace(name='old')
+    candidate = SimpleNamespace(original=route, join=12., name='new')
+    scene = SimpleNamespace(pending_detours={'return': future}, detour_retry={'return': (2., None)})
+    command = SimpleNamespace(token='return', route=route)
+    state = SimpleNamespace(distance=distance)
+    monkeypatch.setattr(jobs, 'quay_blocked', lambda leg, *args: leg.name in blocked)
+    args = scene, 'AIV14', command, state, None, (740., 762.), {}, 1.
+    assert jobs.EdgeJobScene._quay_bypass(*args) is None
+    assert scene.pending_detours['return'] is future
+    future.set_result(candidate)
+    assert jobs.EdgeJobScene._quay_bypass(*args) is (candidate if accepted else None)
+    assert not scene.pending_detours
+
 
 def test_detour_reservation_segments_keep_valid_geometry():
     pytest.importorskip('pxr.Usd')

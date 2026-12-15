@@ -1,4 +1,5 @@
 """Collision-aware advancement for the protocol fleet's measured road legs."""
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from itertools import combinations
@@ -108,6 +109,8 @@ class RoadReservations:
             self.return_legs[route] = ((_route_segment(route, route.samples[:index + 1]),
                                         _route_segment(route, route.samples[index:]))
                                        if clear else None)
+            if clear and hasattr(route, 'bridge_holds'):
+                self.return_legs[route][0].bridge_holds = route.bridge_holds
         return self.return_legs[route]
 
     def distance_to_exit(self, route):
@@ -117,24 +120,37 @@ class RoadReservations:
                 route.length)
         return self.exit_distances[route]
 
-    def work_lane_egresses(self, route):
-        if route not in self.egress_legs:
+    def work_lane_egresses(self, route, start=0.):
+        # A quay detour keeps the part already driven. Its holding points
+        # must be measured from the current position, including on a return
+        # approach whose geometry no longer carries the detour metadata.
+        key = (route, start) if start else route
+        if key not in self.egress_legs:
             options = []
-            for distance in (2 * FOLLOW_DISTANCE, FOLLOW_DISTANCE, 3 * FOLLOW_DISTANCE):
-                index = next((i for i, s in enumerate(route.distances) if s >= distance), len(route.samples))
-                if index >= len(route.samples) - 1:
+            # A bend at the nominal stop need not block the entire departure.
+            # Keep at most one straight stop in each of three short intervals.
+            # Reserve through the nearest bridge even when a remote yard
+            # crossing or parking aisle cannot yet be claimed.
+            bridges = getattr(route, 'bridge_holds', ())
+            for distance in (*bridges, *(start + m * FOLLOW_DISTANCE for m in (2, 1, 3))):
+                if distance < start + FOLLOW_DISTANCE:
                     continue
-                stop = route.distances[index]
-                if stop + BODY_REACH >= route.length:
-                    continue
-                # Stop on a straight segment, away from a turning sweep.
-                before, center, after = (truck_envelope(route.pose(stop + offset))
-                                         for offset in (-BODY_REACH, 0., BODY_REACH))
-                if _like_heading(before, center) and _like_heading(center, after):
-                    options.append((_route_segment(route, route.samples[:index + 1]),
-                                    _route_segment(route, route.samples[index:])))
-            self.egress_legs[route] = options
-        return self.egress_legs[route]
+                first = bisect_left(route.distances, distance)
+                for index in range(first, len(route.samples) - 1):
+                    stop = route.distances[index]
+                    if stop >= distance + FOLLOW_DISTANCE or stop + BODY_REACH >= route.length:
+                        break
+                    before, center, after = (truck_envelope(route.pose(stop + offset))
+                                             for offset in (-BODY_REACH, 0., BODY_REACH))
+                    if not (_like_heading(before, center) and _like_heading(center, after)):
+                        continue
+                    prefix = _route_segment(route, route.samples[:index + 1])
+                    if distance in bridges:
+                        prefix.to_bridge = True
+                    options.append((prefix, _route_segment(route, route.samples[index:])))
+                    break
+            self.egress_legs[key] = options
+        return self.egress_legs[key]
 
     def parallel_exits(self, route, other):
         key = route, other
@@ -191,13 +207,25 @@ class RoadReservations:
                         break
                     if d >= CROSSING_LOOKAHEAD:
                         yield d, truck_envelope(p)
-            leading = list(exit_samples(leader))
+            # Check the last conflicting pose in each nearby cell first. A
+            # leader can double back, so one match doesn't clear other cells.
+            leading = defaultdict(list)
+            for distance, body in exit_samples(leader):
+                leading[floor(body[0] / FOLLOW_DISTANCE), floor(body[1] / FOLLOW_DISTANCE)].append((distance, body))
             conflicts = []
             for s, a in exit_samples(route):
-                last = max((t for t, b in leading if hypot(a[0]-b[0], a[1]-b[1]) < FOLLOW_DISTANCE
-                            and (_overlap(a, b) or _too_close_ahead(a, b) or _too_close_ahead(b, a))),
-                           default=None)
-                if last is not None:
+                ix, iy = floor(a[0] / FOLLOW_DISTANCE), floor(a[1] / FOLLOW_DISTANCE)
+                last = -1.
+                for i in range(ix - 1, ix + 2):
+                    for j in range(iy - 1, iy + 2):
+                        for t, b in reversed(leading.get((i, j), ())):
+                            if t <= last:
+                                break
+                            if (hypot(a[0]-b[0], a[1]-b[1]) < FOLLOW_DISTANCE
+                                    and (_overlap(a, b) or _too_close_ahead(a, b) or _too_close_ahead(b, a))):
+                                last = t
+                                break
+                if last >= 0.:
                     conflicts.append((max(0., s - 2 * CROSSING_STRIDE), last + 2 * CROSSING_STRIDE))
             self.exit_turns[key] = conflicts
         return next((s for s, last in self.exit_turns[key] if last >= leader_distance), float('inf'))
@@ -252,11 +280,19 @@ class RoadReservations:
                             body = truck_envelope(pose)
                             cells[floor(body[0] / LANE_CELL), floor(body[1] / LANE_CELL)].append(
                                 (*body, distance, False, True))
+            for cell, samples in cells.items():
+                # The swept pass above visits adjacent turn endpoints twice.
+                # Keep the turn flag when a road vertex is also a swept pose.
+                # Distinct visits to the same point have different distances.
+                if not parking:
+                    samples = {p[:6]: p for p in samples}.values()
+                cells[cell] = sorted(samples, key=lambda p: p[4], reverse=True)
             self.lane_cells[key] = cells
         return self.lane_cells[key]
 
-    def _clashes(self, first, second, second_distance=0., *, parking=False, local_crossings=False):
-        key = first, second, parking, local_crossings
+    def _clashes(self, first, second, second_distance=0., *, parking=False, local_crossings=False,
+                 bridge_merge=False):
+        key = first, second, parking, local_crossings, bridge_merge
         if key not in self.lane_conflicts:
             a, b = self._cells(first, parking=parking), self._cells(second, parking=parking)
             inverted = len(a) > len(b)
@@ -264,37 +300,58 @@ class RoadReservations:
                 a, b = b, a
             # Straight crossings can yield locally. A turn sweeping across
             # another movement needs its exit clear before either leg is admitted.
-            heading_limit = -.25 if local_crossings and not parking else .90
-            overlaps = (
-                (s, t)
-                for (ix, iy), samples in a.items()
-                for i in range(ix - 1, ix + 2) for j in range(iy - 1, iy + 2)
-                for u, v, bx, by, t, back_b, turn_b in b.get((i, j), ())
-                for x, y, ax, ay, s, back_a, turn_a in samples
-                if (not parking or not local_crossings or min(s, t) < CROSSING_LOOKAHEAD)
-                and (back_a or back_b or ax * bx + ay * by < heading_limit)
-                and hypot(x - u, y - v) < 2 * BODY_REACH
-                and _overlap((x, y, ax, ay), (u, v, bx, by))
-            )
-            end_a = end_b = -float('inf')
-            for s, t in overlaps:
-                end_a, end_b = max(end_a, s), max(end_b, t)
+            heading_limit = -.94 if bridge_merge else -.25 if local_crossings and not parking else .90
+            def last_conflict(left, right):
+                # Only the furthest conflicting distance on each leg matters.
+                # A route may revisit a cell, so prune by distance even when
+                # inspecting cells in reverse insertion order.
+                latest = -float('inf')
+                for (ix, iy), samples in reversed(left.items()):
+                    if samples[0][4] <= latest:
+                        continue
+                    for i in range(ix - 1, ix + 2):
+                        for j in range(iy - 1, iy + 2):
+                            near = right.get((i, j))
+                            if not near:
+                                continue
+                            for x, y, ax, ay, s, back_a, _ in samples:
+                                if s <= latest:
+                                    break
+                                for u, v, bx, by, t, back_b, _ in near:
+                                    if (parking and local_crossings and min(s, t) >= CROSSING_LOOKAHEAD):
+                                        continue
+                                    if (back_a or back_b or ax * bx + ay * by < heading_limit) and (
+                                            hypot(x - u, y - v) < 2 * BODY_REACH
+                                            and _overlap((x, y, ax, ay), (u, v, bx, by))):
+                                        latest = s
+                                        break
+                return latest
+
+            end_a = last_conflict(a, b)
+            end_b = last_conflict(b, a) if end_a >= 0. else end_a
             first_end, second_end = (end_b, end_a) if inverted else (end_a, end_b)
             self.lane_conflicts[key] = second_end
-            self.lane_conflicts[second, first, parking, local_crossings] = first_end
+            self.lane_conflicts[second, first, parking, local_crossings, bridge_merge] = first_end
         return self.lane_conflicts[key] + 2 * BODY_REACH >= second_distance
 
-    def _near_dock_segments(self, route, dock):
+    def index_stops(self, route):
+        """Index immutable deck segments before an approaching truck needs them."""
         if route not in self.stop_segments:
             cells = defaultdict(list)
             for index, (a, b) in enumerate(zip(route.samples, route.samples[1:])):
-                x1, x2 = sorted((floor(a[0] / LANE_CELL), floor(b[0] / LANE_CELL)))
-                y1, y2 = sorted((floor(a[1] / LANE_CELL), floor(b[1] / LANE_CELL)))
-                for i in range(x1, x2 + 1):
-                    for j in range(y1, y2 + 1):
+                x1, x2 = floor(a[0] / LANE_CELL), floor(b[0] / LANE_CELL)
+                y1, y2 = floor(a[1] / LANE_CELL), floor(b[1] / LANE_CELL)
+                if x1 == x2 and y1 == y2:
+                    cells[x1, y1].append(index)
+                    continue
+                for i in range(min(x1, x2), max(x1, x2) + 1):
+                    for j in range(min(y1, y2), max(y1, y2) + 1):
                         cells[i, j].append(index)
             self.stop_segments[route] = cells
-        cells = self.stop_segments[route]
+        return self.stop_segments[route]
+
+    def _near_dock_segments(self, route, dock):
+        cells = self.index_stops(route)
         x, y = floor(dock[0] / LANE_CELL), floor(dock[1] / LANE_CELL)
         return {n for i in range(x - 2, x + 3) for j in range(y - 2, y + 3)
                 for n in cells.get((i, j), ())}
@@ -302,33 +359,57 @@ class RoadReservations:
     def turn_zones(self, first, second):
         """Paired distance intervals where distinct turning movements interfere."""
         key = first, second
-        if key in self.turn_windows:
-            return self.turn_windows[key]
-        a, b = self._cells(first), self._cells(second)
-        shared, buckets = {}, {}
-        def follows(cells, side, distance, x, y, ax, ay):
-            token = side, distance
-            if token not in shared:
-                ix, iy = floor(x / LANE_CELL), floor(y / LANE_CELL)
-                shared[token] = any(
-                    tx * ax + ty * ay > .998 and abs((u-x)*ay - (v-y)*ax) < .3
-                    and abs((u-x)*ax + (v-y)*ay) <= CROSSING_STRIDE
-                    for i in range(ix-1, ix+2) for j in range(iy-1, iy+2)
-                    for u, v, tx, ty, *_ in cells.get((i, j), ()))
-            return shared[token]
+        if key not in self.turn_windows:
+            self.store_turns(first, second, self.compute_turns(self._cells(first), self._cells(second)))
+        return self.turn_windows[key]
+
+    def store_turns(self, first, second, zones):
+        self.turn_windows[first, second] = zones
+        self.turn_windows[second, first] = [(r,v,p,q) for p,q,r,v in zones]
+
+    @staticmethod
+    def compute_turns(a, b):
+        # Only read the immutable lane geometry. Never touch live progress or USD.
+        def follows(cells, point):
+            x, y, ax, ay = point[:4]
+            ix, iy = floor(x / LANE_CELL), floor(y / LANE_CELL)
+            for i in (ix, ix - 1, ix + 1):
+                for j in (iy, iy - 1, iy + 1):
+                    for u, v, tx, ty, _, _, _ in cells.get((i, j), ()):
+                        if (tx * ax + ty * ay > .998 and abs((u-x)*ay - (v-y)*ax) < .3
+                                and abs((u-x)*ax + (v-y)*ay) <= CROSSING_STRIDE):
+                            return True
+            return False
+
+        # A pair of shared-lane poses cannot create a turn conflict. Classify
+        # each pose once, before comparing dense sweeps along a common bend.
+        buckets, filtered = {}, {}
+        turning = {key for key, points in b.items() if any(p[-1] for p in points)}
         for (ix, iy), samples in a.items():
+            has_turn = any(p[-1] for p in samples)
+            different = None
             for i in range(ix-1, ix+2):
                 for j in range(iy-1, iy+2):
-                    for u, v, bx, by, t, _, turn_b in b.get((i, j), ()):
-                        for x, y, ax, ay, s, _, turn_a in samples:
+                    key = i, j
+                    if key not in b or not (has_turn or key in turning):
+                        continue
+                    if key not in filtered:
+                        filtered[key] = [(p, follows(a, p)) for p in b[key]]
+                    for (u, v, bx, by, t, _, turn_b), shared in filtered[key]:
+                        if shared and different is None:
+                            different = [p for p in samples if not follows(b, p)]
+                        other_cell = floor(t / FOLLOW_DISTANCE)
+                        for x, y, ax, ay, s, _, turn_a in (different if shared else samples):
                             if not (turn_a or turn_b) or ax*bx + ay*by >= .98:
+                                continue
+                            cell = floor(s / FOLLOW_DISTANCE), other_cell
+                            bounds = buckets.get(cell)
+                            # Interior pairs cannot extend either interval.
+                            if bounds and bounds[0] <= s <= bounds[1] and bounds[2] <= t <= bounds[3]:
                                 continue
                             if hypot(x-u, y-v) >= 2*BODY_REACH or not _overlap((x,y,ax,ay), (u,v,bx,by)):
                                 continue
-                            if follows(b, 0, s, x,y,ax,ay) and follows(a, 1, t, u,v,bx,by):
-                                continue
-                            cell = floor(s / FOLLOW_DISTANCE), floor(t / FOLLOW_DISTANCE)
-                            lo, hi, other_lo, other_hi = buckets.get(cell, (s, s, t, t))
+                            lo, hi, other_lo, other_hi = bounds or (s, s, t, t)
                             buckets[cell] = min(lo,s), max(hi,s), min(other_lo,t), max(other_hi,t)
         zones = []
         while buckets:
@@ -345,8 +426,6 @@ class RoadReservations:
                             other_lo, other_hi = min(other_lo,r), max(other_hi,v)
                             pending.append((i,j))
             zones.append((lo, hi, other_lo, other_hi))
-        self.turn_windows[key] = zones
-        self.turn_windows[second, first] = [(r,v,p,q) for p,q,r,v in zones]
         return zones
 
     def _blocks_remaining(self, route, distance, dock, *, keep_gap=False):
@@ -388,14 +467,20 @@ class RoadReservations:
                       or any(self._clashes(a, b) for a in first_legs for b in second_legs))
             yield first, second, shared
 
-    def claim(self, key, command, live, poses, departures, *, parallel_with=None):
+    def claim(self, key, command, live, poses, departures, *, parallel_with=None, envelopes=None):
         """Reserve a road leg without blocking another vehicle's work-lane exit."""
         route = command.route
         if not route:
             return ''
         dock = route.samples[-1]
-        for other, pose in poses.items():
-            if other != key and not can_place(dock, (truck_envelope(pose),)):
+        # All admissions in one tick inspect the same pre-move poses. Compute
+        # the dock once per claim and keep the original first-blocker order.
+        if envelopes is None:
+            envelopes = {name: truck_envelope(pose) for name, pose in poses.items()}
+        body = truck_envelope(dock)
+        for other, obstacle in envelopes.items():
+            if (other != key and hypot(body[0] - obstacle[0], body[1] - obstacle[1]) < 2 * BODY_REACH
+                    and _overlap(body, obstacle)):
                 return f'等待交接车道放行（{other}）'
         for other in departures:
             if other == key or other in live or other not in poses:
@@ -417,15 +502,23 @@ class RoadReservations:
             if (other_key != parallel_with and command.parking and other.parking and self._clashes(
                     route, other.route, distance, parking=True, local_crossings=outbound_pair)):
                 return f'等待停车场交叉或倒车区放行（{other_key}）'
-            if (self._clashes(route, other.route, distance, local_crossings=outbound_pair or return_pair or gate_departure)
+            # Quay exits have no reversing moves. Cross traffic can yield
+            # locally under the same turn, crossing and sweep checks as two
+            # returns. Still reserve opposing lanes and both handoff points.
+            bridge = getattr(route, 'to_bridge', False)
+            other_bridge = getattr(other.route, 'to_bridge', False)
+            if (self._clashes(route, other.route, distance,
+                              local_crossings=outbound_pair or return_pair or gate_departure,
+                              bridge_merge=bridge or other_bridge)
                     or (command.parking == 'approach' and other.parking == 'leave'
                         and self._blocks_remaining(other.route, distance, dock, keep_gap=True))
                     or (other.parking == 'approach' and command.parking == 'leave'
                         and self._blocks_remaining(route, 0., other.route.samples[-1], keep_gap=True))
                     or (other.handoff and self._blocks_remaining(route, 0., other.route.samples[-1], keep_gap=True))
                     or (command.handoff and self._blocks_remaining(other.route, distance, dock, keep_gap=True))
-                    or (command.handoff and other.next_route and self._blocks_remaining(other.next_route, 0., dock))
-                    or (other.handoff and command.next_route
+                    or (command.handoff and not bridge and other.next_route
+                        and self._blocks_remaining(other.next_route, 0., dock))
+                    or (other.handoff and not other_bridge and command.next_route
                         and self._blocks_remaining(command.next_route, 0., other.route.samples[-1]))):
                 return f'等待道路区段放行（{other_key}）'
         if command.handoff:
@@ -552,30 +645,63 @@ def _crossing_limits(commands, progress, owners=None, *, travel_limits=None):
 
 
 class EdgeRoadTraffic:
-    def __init__(self, parking_contains=None, *, reserve_legs=False):
+    def __init__(self, parking_contains=None, *, reserve_legs=False, planner=None):
         self.progress = {}
         self.crossing_owners = {}
         self.turn_owners = {}
         self.reservations = RoadReservations(parking_contains or (lambda pose: False)) if reserve_legs else None
+        self.planner = planner
+        self.pending_turns = None
         self.moving = set()
 
     def _hold_turns(self, ready, travel_limits):
         # Decide before either truck enters a turn. The bounds cover the
         # complete swept movement, including its merge into the exit lane.
         owners = {}
+        roads = self.reservations
+        if self.pending_turns:
+            source, first, second, task = self.pending_turns
+            if source is not roads:
+                task.cancel()
+                self.pending_turns = None
+            elif task.done():
+                self.pending_turns = None
+                if (first, second) not in roads.turn_windows and not task.cancelled():
+                    roads.store_turns(first, second, task.result())
+        upcoming = None
         active = [key for key in sorted(ready) if ready[key].route and self.progress[key].admitted
                   and self.progress[key].fraction < 1.]
+        if len(active) < 2:
+            self.turn_owners = owners
+            return
+        # Only the admitted portion can own a turn. Do not use the yielding
+        # limits added by earlier pairs to decide which later pairs to check.
+        admitted_until = travel_limits.copy()
+        poses = {key: ready[key].route.pose(self.progress[key].distance) for key in active}
         for a, b in combinations(active, 2):
             ac, bc = ready[a], ready[b]
             sa, sb = self.progress[a], self.progress[b]
             da, db = sa.distance, sb.distance
-            pa, pb = ac.route.pose(da), bc.route.pose(db)
+            pa, pb = poses[a], poses[b]
             horizon = 4 * FOLLOW_DISTANCE
-            if hypot(pa[0]-pb[0], pa[1]-pb[1]) > 2*horizon + 2*BODY_REACH:
+            separation = hypot(pa[0]-pb[0], pa[1]-pb[1])
+            if separation > 2*horizon + 2*BODY_REACH:
+                # Warm one nearby pair at a time before reaching the braking
+                # horizon. Never queue a whole fleet ahead of a live bypass.
+                if (self.planner and not self.pending_turns and separation < 4*horizon
+                        and (not upcoming or separation < upcoming[0])
+                        and (ac.route, bc.route) not in roads.turn_windows
+                        and (ac.route, False) in roads.lane_cells and (bc.route, False) in roads.lane_cells):
+                    upcoming = separation, ac.route, bc.route
                 continue
             if self.reservations.parking_contains(pa) and self.reservations.parking_contains(pb):
                 continue
-            for lo, hi, other_lo, other_hi in self.reservations.turn_zones(ac.route, bc.route):
+            # If the worker is late, check synchronously as before. A missing
+            # result never grants a right of way.
+            for lo, hi, other_lo, other_hi in roads.turn_zones(ac.route, bc.route):
+                if (lo > admitted_until.get(a, ac.route.length) + BODY_REACH
+                        or other_lo > admitted_until.get(b, bc.route.length) + BODY_REACH):
+                    continue
                 if (da < lo-horizon or db < other_lo-horizon or
                         da > hi+FOLLOW_DISTANCE or db > other_hi+FOLLOW_DISTANCE):
                     continue
@@ -586,15 +712,24 @@ class EdgeRoadTraffic:
                     continue
                 gate = ac.token, bc.token, lo, other_lo
                 leader = self.turn_owners.get(gate)
-                if leader is None:
+                # A truck queued at an earlier junction must not keep a
+                # distant merge ahead of a nearer truck. Priority becomes
+                # binding as soon as either truck crosses its yield line.
+                stop_a = max(0., lo - BODY_REACH - CROSSING_STRIDE)
+                stop_b = max(0., other_lo - BODY_REACH - CROSSING_STRIDE)
+                if leader is None or (da <= stop_a + 1e-7 and db <= stop_b + 1e-7):
                     leader = a if (lo-da, a) < (other_lo-db, b) else b
                 owners[gate] = leader
-                wait, stop = (b, other_lo) if leader == a else (a, lo)
-                limit = max(0., stop - BODY_REACH - CROSSING_STRIDE)
+                wait, limit = (b, stop_b) if leader == a else (a, stop_a)
                 travel_limits[wait] = min(travel_limits.get(wait, limit), limit)
                 if self.progress[wait].distance >= limit - 1e-7:
                     self.progress[wait].waiting = f'等待转弯车辆驶出并道区（{leader}）'
         self.turn_owners = owners
+        if upcoming:
+            _, first, second = upcoming
+            task = self.planner.submit(roads.compute_turns, roads.lane_cells[first, False],
+                                       roads.lane_cells[second, False])
+            self.pending_turns = roads, first, second, task
 
     def step(self, commands, poses, seconds, departures=None):
         """Approve only swept, clear travel in this simulation interval."""
@@ -603,16 +738,20 @@ class EdgeRoadTraffic:
             previous = self.progress.get(key)
             if previous is None or previous.token != command.token:
                 self.progress[key] = RoadProgress(command.token)
-        ready = self._admit(commands, poses, departures or {})
+        ready = self._admit(commands, poses, departures or {}, envelopes)
         travel_limits = {}
-        for key in ready:
+        for key, command in ready.items():
             state = self.progress[key]
+            # An existing truck can use this tick after a successful claim.
+            # Include it in both turn and crossing arbitration before motion.
+            if not state.admitted and command.egress and command.route and key in poses:
+                state.admitted = True
+                state.waiting = ''
             if state.exit_ahead:
                 state.exit_ahead = tuple((other, token) for other, token in state.exit_ahead
                     if other in commands and commands[other].token == token and self.progress[other].fraction < 1.
                     and (self.progress[other].distance <= self.reservations.merge_end(commands[other].route)
                          or state.distance <= self.reservations.merge_end(ready[key].route)))
-            command = ready[key]
             if state.egress:
                 travel_limits[key] = state.egress[0].length
             elif self.reservations and command.route and command.parking == 'arrive' and not state.parking_entry:
@@ -680,7 +819,7 @@ class EdgeRoadTraffic:
                 break
         return {key: self.progress[key] for key in commands}
 
-    def _admit(self, commands, poses, departures):
+    def _admit(self, commands, poses, departures, envelopes):
         if self.reservations is None:
             return commands
         claims = {}
@@ -721,7 +860,21 @@ class EdgeRoadTraffic:
                 if state.distance >= prefix.length - 1e-7:
                     claim = replace(command, route=onward)
                     held = live.pop(key)
-                    reason = self.reservations.claim(key, claim, live, poses, departures)
+                    reason = self.reservations.claim(key, claim, live, poses, departures, envelopes=envelopes)
+                    if reason and getattr(command.route, 'bridge_holds', ()):
+                        # A short pull-out may have been the only opening at
+                        # dispatch. Retry the bridge independently of the yard.
+                        for longer, tail in self.reservations.work_lane_egresses(command.route):
+                            if not getattr(longer, 'to_bridge', False) or longer.length <= prefix.length + 1e-7:
+                                continue
+                            pullout = replace(command, route=longer, handoff=True, next_route=None)
+                            if not self.reservations.claim(key, pullout, live, poses, departures, envelopes=envelopes):
+                                state.egress = longer, tail
+                                live[key] = pullout, distance
+                                ready[key] = commands[key]
+                                break
+                        if key in ready:
+                            continue
                     if reason:
                         state.waiting = f'已离开作业位，{reason}'
                         live[key] = held
@@ -732,8 +885,7 @@ class EdgeRoadTraffic:
                 if key in approaching:
                     command, distance = approaching[key], 0.
                     live.pop(key, None)
-                if key not in poses and command.route and not can_place(
-                        command.route.samples[0], (truck_envelope(p) for p in poses.values())):
+                if key not in poses and command.route and not can_place(command.route.samples[0], envelopes.values()):
                     state.waiting = '等待入口车道放行'
                     continue
                 parallel_with = None
@@ -742,11 +894,12 @@ class EdgeRoadTraffic:
                         if trip.parking == 'leave' and distance <= SWEEP_STEP
                         and not self.progress[other].paired_exit
                         and self.reservations.parallel_exits(command.route, trip.route)), None)
-                reason = self.reservations.claim(key, command, live, poses, departures, parallel_with=parallel_with)
+                reason = self.reservations.claim(key, command, live, poses, departures,
+                                                 parallel_with=parallel_with, envelopes=envelopes)
                 if reason and command.egress and not state.admitted:
-                    for prefix, onward in self.reservations.work_lane_egresses(command.route):
+                    for prefix, onward in self.reservations.work_lane_egresses(command.route, state.distance):
                         pullout = replace(command, route=prefix, handoff=True, next_route=None)
-                        if not self.reservations.claim(key, pullout, live, poses, departures):
+                        if not self.reservations.claim(key, pullout, live, poses, departures, envelopes=envelopes):
                             command = pullout
                             state.egress = prefix, onward
                             reason = ''

@@ -27,6 +27,12 @@ READBACK_INTERVAL = 1.
 READBACK_TIMEOUT = 1.
 
 
+def motion_time():
+    # Kit's Windows Python 3.12 monotonic clock advances in ~15.6 ms steps.
+    # Use the same fine-grained time base for encoder samples and interpolation.
+    return time.perf_counter()
+
+
 def motion_values(role, period, elapsed):
     def position(cycle):
         return .5 - .5 * math.cos(math.tau * (elapsed % cycle) / cycle)
@@ -117,7 +123,7 @@ class MotionDevice:
             speed = validate_speed(packet['speed']) if 'speed' in packet else None
             if action == 'speed' and speed is None:
                 raise ValueError('缺少速度')
-            self.clock.apply(action, time.monotonic(), speed, uuid4().hex if action == 'start' else self.clock.run_id)
+            self.clock.apply(action, motion_time(), speed, uuid4().hex if action == 'start' else self.clock.run_id)
             return {'accepted': True, 'id': self.name, 'commands': self.clock.commands}
 
     def sample(self, at):
@@ -182,7 +188,7 @@ class MotionHandler(BaseHTTPRequestHandler):
         device = self.server.device
         if device and not device.online:
             return self.reply(503, {'error': f'{device.name} 反馈未就绪'})
-        data = device.sample(time.monotonic()) if device else self.server.fleet.snapshot()
+        data = device.sample(motion_time()) if device else self.server.fleet.snapshot()
         self.reply(200, data)
 
     def authorized_packet(self, packet):
@@ -406,7 +412,7 @@ class MotionFleet:
 
     def snapshot(self):
         with self.state_lock:
-            at = time.monotonic()
+            at = motion_time()
             running = self.resources is not None
             feedback = self.feedback
             state = dict(mode=MODE, status=self.clock.status, run_id=self.clock.run_id, speed=self.clock.speed,
@@ -450,7 +456,7 @@ class MotionFleet:
                     if error is not None:
                         raise error
                 with self.state_lock:
-                    at = time.monotonic()
+                    at = motion_time()
                     self.clock.apply(action, at, speed, batch.run_id)
                     batch.committed_at = at
             except BaseException:
@@ -469,7 +475,7 @@ class MotionFleet:
                 self.stop_sampling.set()
                 self.sampler.join()
                 with self.state_lock:
-                    at = time.monotonic()
+                    at = motion_time()
                     self.clock.apply('stop', at, None, self.clock.run_id)
                     for device in self.devices:
                         with device.lock:

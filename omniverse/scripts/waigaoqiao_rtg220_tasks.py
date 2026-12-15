@@ -8,6 +8,7 @@ import time
 from pxr import Gf, Sdf, Usd, UsdGeom
 
 from port_equipment_labels import MARKER, label_task_truck
+from port_container_markings import number_box
 from rtg_twin_state_receiver import (
     OmniverseRtgTwinDriver, _as_int, _requested_spreader_size_ft, _task_bay_slot_heights_m,
     _runinfo_field_value, _runinfo_message_text, _runinfo_truck_type_from_message,
@@ -78,7 +79,9 @@ def _define_task_box(stage, path, task, feet, height, identity=0):
     shell = UsdGeom.Xform.Define(stage, cargo.GetPath().AppendChild('Box'))
     shell.AddScaleOp().Set(Gf.Vec3f(1., 1., height / HEIGHT))
     mesh = stage.DefinePrim(shell.GetPath().AppendChild('Model'), 'Mesh')
-    mesh.GetReferences().AddInternalReference(choices[identity % len(choices)].GetPath())
+    model = choices[identity % len(choices)]
+    mesh.GetReferences().AddInternalReference(model.GetPath())
+    number_box(stage, shell.GetPath(), task.get('containerNo') or '', feet, model.GetName(), height)
     return cargo
 
 
@@ -129,6 +132,12 @@ class SurveyTaskTruck:
         self.update_cargo()
 
     def sync_number(self, task, runinfo):
+        box_number = str(task.get('containerNo') or '').strip()
+        if box_number and box_number != self.cargo.GetDisplayName():
+            with Usd.EditContext(self.stage, self.layer):
+                self.cargo.SetDisplayName(box_number)
+                number_box(self.stage, self.cargo.GetChild('Box').GetPath(), box_number,
+                           self.size_ft, 'weathered_blue', self.height)
         number = str(task.get('carNo') or '').strip()
         vehicle_type = str(task.get('carType') or '').strip().upper()
         if not number or not vehicle_type:
@@ -312,6 +321,16 @@ class RTG220TaskVisuals:
         if kind == 'LOAD':
             bay_map = task.get('targetBayMap') or bay_map
         self._bay_snapshot(bay, task, bay_map)
+        if bay and not terminal and bay.row in range(1, 7) and bay.tier in range(1, 7):
+            slot = bay.slot
+            if kind == 'SWITCH' and (levels := self.stock.stack_heights(slot)):
+                slot = (*slot[:3], len(levels))
+            same_switch = self.switch and self.switch.key[0] == str(task['taskId'])
+            if kind in ('SWITCH', 'UNLOAD') and not (same_switch and self.switch.phase != 'waiting'):
+                self.stock.identify(slot, str(task.get('containerNo') or '').strip())
+            if not str(task.get('containerNo') or '').strip():
+                current = self.truck and self.truck.key[0] == str(task['taskId'])
+                task = dict(task, containerNo=self.truck.cargo.GetDisplayName() if current else self.stock.number(slot))
         if kind == 'SWITCH' and target and bay and (target.area, target.number) != (bay.area, bay.number):
             self._bay_snapshot(target, task, task.get('targetBayMap'))
         self._sync_switch(task, bay if kind == 'SWITCH' else None, target, pose, terminal)
@@ -369,7 +388,7 @@ class RTG220TaskVisuals:
         floor = self._aligned_slot_floor(bay.slot, pose, contact, contact[2] - truck.height)
         if floor is None:
             return
-        self.stock.land_box(bay.slot, truck.size_ft, truck.height, floor)
+        self.stock.land_box(bay.slot, truck.size_ft, truck.height, floor, truck.cargo.GetDisplayName())
         truck.landed_slot = bay.slot
         truck.finish(carry_on_truck=False)
 

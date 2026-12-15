@@ -121,8 +121,10 @@ def main() -> int:
     if min(args.width, args.height, args.fps) <= 0 or args.width % 2 or args.height % 2:
         parser.error("Width and height must be positive even numbers; FPS must be positive")
     if (args.start_edge_fleet or args.start_edge_jobs) and (
-            not args.iecs_primary or args.live_twin or args.stage.name.casefold() != 'waisi.usda'):
-        parser.error("76-device modes require --iecs-primary and the waisi.usda stage without --live-twin")
+            args.live_twin or args.stage.name.casefold() != 'waisi.usda'):
+        parser.error("76-device modes require the waisi.usda stage without --live-twin")
+    if args.start_edge_fleet and not args.iecs_primary:
+        parser.error("The automatic motion test requires --iecs-primary")
     if any(not 1 <= port <= 65535 for port in (args.http_port, args.signal_port, args.stream_port)):
         parser.error("Ports must be between 1 and 65535")
     command = build_command(args.kit_root.resolve(), args.width, args.height, args.fps,
@@ -133,10 +135,11 @@ def main() -> int:
             parser.error(f"Required file does not exist: {path}")
     stage_name = args.stage.name.casefold()
     default_vehicle_type = "ITK" if stage_name in {"waigaoqiao_kit.usda", "waisi.usda"} else "AIV"
-    # The isolated IECS primary session drives articulated instances every frame.
+    # A fleet session drives articulated instances every frame, including
+    # when admin watches the primary stream and IECS uses a spectator stream.
     # Set both Composer settings before loading its scene, without persisting them
     # to the desktop application's preferences. An explicit USD override wins.
-    fleet_renderer = (args.iecs_primary and stage_name == "waisi.usda"
+    fleet_renderer = ((args.iecs_primary or args.start_edge_jobs) and stage_name == "waisi.usda"
                       and not args.live_twin and not args.usd_scene_delegate)
     usd_scene_delegate = args.usd_scene_delegate or (stage_name == "waisi.usda" and not fleet_renderer)
     if fleet_renderer:

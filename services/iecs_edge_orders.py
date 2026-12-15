@@ -14,6 +14,7 @@ import time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from iecs_edge_identity import translate, wire_name
 from iecs_edge_order_plan import WIRE, batch_orders, default_manifest, task_packet
 from iecs_external_http import IECSHTTPServer
 
@@ -148,6 +149,8 @@ def request(port, path, packet=None, token=""):
         reply = conn.getresponse()
         raw = reply.read()
         data = json.loads(raw) if raw else {}
+        if not isinstance(data, dict):
+            raise HTTPError(reply.status, "IECS 应答必须是 JSON 对象")
         if (
             not 200 <= reply.status < 300
             or data.get("success") is False
@@ -240,6 +243,7 @@ class OrderDispatcher:
         run_id=None,
     ):
         self.ports = port_map(devices)
+        self.registry = devices.get("registry_devices", {}) if isinstance(devices, dict) else {}
         if not 1 <= workers <= 76 or not 0 < timeout <= 3600:
             raise ValueError("并发数或工步超时无效")
         self.run_id = run_id or uuid4().hex
@@ -261,9 +265,11 @@ class OrderDispatcher:
         self.revision = 0
         self.navigation = {}
         self.travel_times = {}
+        self.return_timings = {}
         self.staged_times = {}
         self.traffic_conflicts = {}
         self.scene_routes = False
+        self.truck_clearances = False
         self.layout_pending = bool(gateway_port)
         self.layout_scene_status = None
         self.layout_ready_after_s = None
@@ -378,7 +384,7 @@ class OrderDispatcher:
     def receive(self, body):
         with self.cv:
             issued, step, notices = self._match(body)
-            _, _, ack, terminal, _ = WIRE[issued["machNo"][:3]]
+            _, _, ack, terminal, _ = WIRE[step["device"][:3]]
             pid = body.get("pid")
             if pid not in (ack, terminal):
                 raise ValueError("回执 PID 与工步不符")
@@ -421,7 +427,7 @@ class OrderDispatcher:
                 raise ValueError("工步未开放回执")
             notices[notice_key] = dict(body)
             if pid == ack:
-                self.stats[issued["machNo"]]["accepted"] += 1
+                self.stats[step["device"]]["accepted"] += 1
                 step["status"] = "accepted"
             step["callbacks"].append(pid)
             step["reports"].append(report_fields(body))
@@ -452,18 +458,23 @@ class OrderDispatcher:
                              for key, row in state.get("gate_motions", {}).items()))
         return devices, gates
 
-    def _wait_notice(self, notices, pid, deadline, *, device=None, task=None):
+    def _wait_notice(self, notices, pid, deadline, *, device=None, task=None, on_clearance=None):
         last_progress, last_motion = 0., None
         last_reason = ""
         while True:
             with self.cv:
                 remaining = deadline - time.monotonic()
                 interval = min(5., max(0., remaining)) if device else max(0., remaining)
-                self.cv.wait_for(lambda: pid in notices or self.halt.is_set(), interval)
+                self.cv.wait_for(lambda: pid in notices or self.halt.is_set()
+                                 or (on_clearance is not None and "cleared" in notices), interval)
                 if self.halt.is_set():
                     raise RuntimeError("批次已停止")
                 if pid in notices:
                     return notices[pid]
+                if on_clearance is not None and "cleared" in notices and time.monotonic() < deadline:
+                    on_clearance()
+                    on_clearance = None
+                    continue
             now = time.monotonic()
             if device and now >= deadline - 15.:
                 try:
@@ -483,14 +494,31 @@ class OrderDispatcher:
                 detail = f"（{last_reason}，已走 {last_progress:.0%}）" if last_reason else ""
                 raise TimeoutError(f"等待设备 PID {pid} 超时{detail}")
 
-    def _execute_step(self, job, step, index):
+    def _select_return_lane(self, step):
+        """Assign a surveyed return path while holding the dispatch condition."""
+        options = self.return_timings.get(step["command_id"])
+        if not options:
+            return "direct"
+        # Keep simultaneous releases on different lanes. One queued truck
+        # costs roughly a five-second headway at the approach turn.
+        load = {name: 0 for name in options}
+        for order in self.orders:
+            other = order["steps"][-1]
+            name = other.get("return_lane")
+            if name in load and other["status"] in ("sent", "accepted"):
+                load[name] += 1
+        lane = min(options, key=lambda name: options[name] + 5. * load[name])
+        step["return_lane"] = lane
+        return lane
+
+    def _execute_step(self, job, step, index, *, on_clearance=None):
         key = step["command_id"]
-        packet = task_packet(job, step, index, self.run_id, key, self.callback_port)
+        packet = translate(task_packet(job, step, index, self.run_id, key, self.callback_port), self.registry)
+        if packet["target"] in self.registry:
+            packet["target"] = wire_name(self.registry[packet["target"]])
         paths = self.navigation.get(key, {})
         route = paths.get("staged") if job.get("stage_departure") == "released" else None
         route = route or paths.get("direct")
-        if route:
-            packet["taskList"][0].update(roadPlanning=route, taskEnd=route[-1]["coordinate"])
         device = step["device"]
         _, issue, ack, terminal, confirm = WIRE[device[:3]]
         duration = self.travel_times.get(key, 0.)
@@ -498,9 +526,15 @@ class OrderDispatcher:
             duration = self.staged_times.get(key, duration)
         notices = {}
         with self.cv:
-            job["phase"] = f"{device} {PHASE_LABELS[step['operation']]}"
+            if step["operation"] == "return" and key in self.return_timings:
+                lane = self._select_return_lane(step)
+                route = paths[lane]
+                duration = self.return_timings[key][lane]
+            if route:
+                packet["taskList"][0].update(roadPlanning=route, taskEnd=route[-1]["coordinate"])
+            job["phase"] = f"{packet['machNo']} {PHASE_LABELS[step['operation']]}"
             step.update(
-                status="sent",
+                machNo=packet["machNo"], machType=packet["machType"], status="sent",
                 pid=issue,
                 callbacks=[],
                 reports=[],
@@ -525,7 +559,7 @@ class OrderDispatcher:
                 received = self._wait_notice(notices, pid, time.monotonic() + self.timeout)
             elif self.scene_routes and key in self.travel_times:
                 received = self._wait_notice(notices, pid, max(deadline, time.monotonic() + self.timeout),
-                                             device=device, task=key)
+                                             device=device, task=key, on_clearance=on_clearance)
             else:
                 received = self._wait_notice(notices, pid, deadline)
             receipt = {
@@ -591,7 +625,36 @@ class OrderDispatcher:
                 raise TimeoutError("等待外车到达超时" + detail)
             motion, last_motion = updated, signature
 
-    def _execute(self, job):
+    def _depart(self, job):
+        with self.cv:
+            if self.halt.is_set():
+                raise RuntimeError("批次已停止")
+            job["departure_started_at"] = time.time()
+            if "external_vehicle" in job:
+                job.update(phase="外集卡驶向东南出口", external_status="exiting")
+            self.revision += 1
+        if "external_vehicle" in job:
+            self._drive_external(job, "exit")
+            with self.cv:
+                self._gate(job, "gate_exit", "exited")
+        else:
+            self._execute_step(job, job["steps"][-1], len(job["steps"]))
+        with self.cv:
+            if job["location"] == job["target_device"]:
+                job["phase"] = f'{job["target_device"]} 落箱交接'
+            self.revision += 1
+
+    def _execute(self, job, departures):
+        departure = None
+
+        def release_truck():
+            # Invoked once under the condition lock after the crane's receipt
+            # was confirmed. The crane still owns the box and its target slot.
+            nonlocal departure
+            job.update(location=job["target_device"], truck_cleared_at=time.time())
+            departure = departures.submit(self._depart, job)
+            self.revision += 1
+
         try:
             if "external_vehicle" in job:
                 with self.cv:
@@ -601,23 +664,26 @@ class OrderDispatcher:
                 self._drive_external(job, "entry")
                 with self.cv:
                     self._gate(job, "yard_arrival", "at_yard")
-            for idx, step in enumerate(job["steps"], 1):
-                if self.halt.is_set():
-                    raise RuntimeError("批次已停止")
-                if step["status"] == "skipped":
-                    continue
-                if step["operation"] == "approach" and job.get("stage_departure") == "staging":
-                    self._release_staged_job(job)
-                self._execute_step(job, step, idx)
-            if "external_vehicle" in job:
-                with self.cv:
-                    job["phase"] = "外集卡驶向东南出口"
-                    job["external_status"] = "exiting"
-                    self.revision += 1
-                self._drive_external(job, "exit")
+            try:
+                for idx, step in enumerate(job["steps"], 1):
+                    if self.halt.is_set():
+                        raise RuntimeError("批次已停止")
+                    if step["status"] == "skipped":
+                        continue
+                    if step["operation"] == "return":
+                        break  # _depart owns both the serial and overlapped return.
+                    if step["operation"] == "approach" and job.get("stage_departure") == "staging":
+                        self._release_staged_job(job)
+                    self._execute_step(job, step, idx, on_clearance=(
+                        release_truck if self.truck_clearances and step["operation"] == "place" else None))
+            finally:
+                # Even on a crane fault, finish handling the already-issued
+                # vehicle command before releasing or quarantining resources.
+                if departure is not None:
+                    departure.result()
+            if departure is None:
+                self._depart(job)
             with self.cv:
-                if "external_vehicle" in job:
-                    self._gate(job, "gate_exit", "exited")
                 job.update(status="completed", phase="已完成", location=job["target"])
         except Exception as exc:
             with self.cv:
@@ -712,8 +778,15 @@ class OrderDispatcher:
             if layout.get("run_id") != self.run_id:
                 raise RuntimeError("工作台的路线计划与本批次不匹配")
             if layout["status"] == "ready":
+                self.truck_clearances = layout.get("truck_clearances") is True
                 self.navigation = layout.get("navigation", {})
+                self.registry = state.get("registry_devices", self.registry)
+                if self.registry:
+                    translate({}, self.registry, incoming=True)
+                    for name, stats in self.stats.items():
+                        stats['machNo'] = wire_name(self.registry[name])
                 self.travel_times = layout.get("timings", {})
+                self.return_timings = layout.get("return_timings", {})
                 self.staged_times = layout.get("staged_timings", {})
                 for job in self.orders:
                     if lane := layout.get("quay_lanes", {}).get(job["id"]):
@@ -736,11 +809,37 @@ class OrderDispatcher:
                                    layout_message(state.get('scene_status'), 300.))
             self.halt.wait(.3)
 
+    def _poll_clearances(self):
+        # One small read per batch, only while at least one crane is lifting.
+        # Older gateways and missing approvals keep the serial handoff.
+        with self.cv:
+            pending = {key: notices for key, (_, step, notices) in self.commands.items()
+                       if step["operation"] == "place" and step["status"] == "accepted"
+                       and "cleared" not in notices and WIRE[step["device"][:3]][3] not in notices}
+        if not pending or self.halt.is_set():
+            return
+        try:
+            state = request(self.gateway_port, "/jobs/clearances", token=self.token)
+        except (OSError, HTTPException, HTTPError, ValueError):
+            return
+        if state.get("run_id") != self.run_id or not isinstance(state.get("cleared_trucks"), list):
+            return
+        cleared = pending.keys() & {key for key in state["cleared_trucks"] if isinstance(key, str)}
+        if not cleared:
+            return
+        with self.cv:
+            for key in cleared:
+                pending[key]["cleared"] = True
+            self.cv.notify_all()
+
     def _run(self):
         try:
             self._wait_layout()
-            with ThreadPoolExecutor(max_workers=self.workers) as pool:
-                last, revision = 0.0, -1
+            # A full set of crane workers may all be awaiting return receipts.
+            # Separate capacity prevents those workers from blocking the exits.
+            with (ThreadPoolExecutor(max_workers=self.workers) as departures,
+                  ThreadPoolExecutor(max_workers=self.workers) as pool):
+                last, revision, next_poll = 0.0, -1, 0.
                 while True:
                     with self.cv:
                         active = [job for job in self.orders if job["status"] == "running"]
@@ -780,7 +879,7 @@ class OrderDispatcher:
                                     busy.update(required)
                                 active.append(job)
                                 active_ids.add(job["id"])
-                                pool.submit(self._execute, job)
+                                pool.submit(self._execute, job, departures)
                                 self.revision += 1
                             else:
                                 overlaps = required & (busy | staged_work)
@@ -802,6 +901,9 @@ class OrderDispatcher:
                         if not active:
                             break
                         current = self.revision
+                    if self.truck_clearances and time.monotonic() >= next_poll:
+                        self._poll_clearances()
+                        next_poll = time.monotonic() + .1
                     if time.monotonic() - last >= 0.4 and current != revision:
                         try:
                             self._publish("/jobs/progress")

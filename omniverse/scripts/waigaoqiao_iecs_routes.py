@@ -10,7 +10,7 @@ from pxr import Gf, UsdGeom
 from build_waigaoqiao_ground import MAP_ROOT, ORIGIN, QUAY_ANGLE, ROAD_Z, east_north, quay_coordinates
 from build_waigaoqiao_parking import (
     HEADING as PARKING_HEADING, PARKING_PATH, ROWS, STALL_ANGLE, STALL_COUNT, STALL_PITCH, STALL_START,
-    world_point as parking_world,
+    world_point as parking_world, extra_truck_stalls,
 )
 from waigaoqiao_arrows import line_distances, line_point
 from waigaoqiao_driving import CELL, SurveyPavement
@@ -37,6 +37,13 @@ QUAY_MARKINGS = '/World/QuayLaneMarkings'
 QUAY_JOIN_M = 22.
 BERTH_APPROACH_M = 60.
 PARKING_ENTRY = '1030000663541483031'
+# Three eastbound lanes past 3M/3N. Each has its own surveyed left-turn
+# connector into the northbound approach to the parking driveway.
+PARKING_RETURN_LANES = {
+    'direct': '1030000657111595121',
+    'middle': '1030000659381597121',
+    'outer': '1030000661671600121',
+}
 PARKING_EXIT = '1030000819151454211'
 # Second southbound vector on the same road, 3.75 m from the curb lane.
 PARKING_EXIT_INNER = '1030000822621453211'
@@ -317,6 +324,7 @@ class SurveyRoads:
         node_network[turn.end].append('east-apron-inbound')
         self.distances = {key: line_distances(lane.points) for key, lane in self.lanes.items()}
         self.next = {}
+        self.return_forks = set()
         self._lane_cells = defaultdict(set)
         pavement_cells = set()
         for key, lane in self.lanes.items():
@@ -328,6 +336,7 @@ class SurveyRoads:
                 if gap <= .55 and angle <= math.radians(43):
                     links.append((other, gap + 5. * angle + (35. if successor.turn == '32' else 0.)))
             self.next[key] = tuple(links)
+            self.return_forks.update((key, other) for other, _ in links if other in PARKING_RETURN_LANES.values())
             for i, (a, b) in enumerate(zip(lane.points, lane.points[1:])):
                 if lane.turn == '1':
                     for x in range(math.floor(min(a[0], b[0]) / LANE_INDEX_CELL),
@@ -457,6 +466,8 @@ class SurveyRoads:
         matrix = UsdGeom.XformCache()
         homes = []
         for prim in sorted(fleet.GetChildren(), key=lambda p: p.GetName()):
+            if prim.GetAttribute('parking:edgeReserve').Get():
+                continue
             transform = matrix.GetLocalToWorldTransform(prim)
             x, y, ground = transform.ExtractTranslation()
             local = _parking_local((x, y))
@@ -473,28 +484,16 @@ class SurveyRoads:
         if not self.homes:
             raise ValueError('外高桥停车场缺少已标定车位')
         homes = list(self.homes[:count])
-        for row in (row for row in ROWS if row.group == 'Truck'):
-            if len(homes) == count:
-                break
-            heading = -STALL_ANGLE if row.faces_south else math.pi - STALL_ANGLE
-            y = (row.bottom + row.top) / 2
-            available = [index for index in range(STALL_COUNT) if index not in row.occupied]
-            needed = min(count - len(homes), len(available))
-            # The north-facing departures swing farther past their neighbours.
-            # Space the new vehicles across the entire empty row.
-            for index in (available[i * len(available) // needed] for i in range(needed)):
-                # The striped stall centers locate the vehicle body. Route
-                # waypoints locate the trailer deck center behind it.
-                center = STALL_START + (index + .5) * STALL_PITCH
-                deck = (center - PARKING_DECK_OFFSET * math.cos(heading),
-                        y - PARKING_DECK_OFFSET * math.sin(heading))
-                x, y_world = parking_world(*deck)
-                ground = self.pavement.height(x, y_world)
-                if ground is None:
-                    raise ValueError('停车场标线车位缺少铺装路面')
-                pose = (x, y_world, ground, math.remainder(heading + PARKING_HEADING, math.tau))
-                self._homes[pose] = deck
-                homes.append((None, pose))
+        for center, y, heading in extra_truck_stalls(count - len(homes)):
+            deck = (center - PARKING_DECK_OFFSET * math.cos(heading),
+                    y - PARKING_DECK_OFFSET * math.sin(heading))
+            x, y_world = parking_world(*deck)
+            ground = self.pavement.height(x, y_world)
+            if ground is None:
+                raise ValueError('停车场标线车位缺少铺装路面')
+            pose = (x, y_world, ground, math.remainder(heading + PARKING_HEADING, math.tau))
+            self._homes[pose] = deck
+            homes.append((None, pose))
         if len(homes) != count:
             raise ValueError(f'外高桥停车场只有 {len(homes)} 个可用集卡车位')
         # The two painted rows leave a 17 m eastbound circulation strip.
@@ -703,35 +702,52 @@ class SurveyRoads:
             return False
         return True
 
-    def route(self, start, end):
+    def uses_return_lane(self, samples, lane):
+        """Check the actual paved path at mid-block, not just the graph nodes."""
+        point, heading = self._lane_position(lane, self.lanes[lane].length / 2)
+        x, y = east_north(point)
+        yaw = heading + QUAY_ANGLE
+        dx, dy = math.cos(yaw), math.sin(yaw)
+        for a, b, _, angle in reversed(samples):
+            if (abs((a-x)*dx + (b-y)*dy) <= self.sample_m
+                    and abs((b-y)*dx - (a-x)*dy) < 1.4 and _angle_delta(yaw, angle) < .15):
+                return True
+        return False
+
+    def route(self, start, end, *, return_lane=None):
         """Return cached world XY, pavement Z, and truck yaw between two site poses."""
         start, end = tuple(map(float, start)), tuple(map(float, end))
         if any(len(pose) != 4 or not all(map(math.isfinite, pose)) for pose in (start, end)):
             raise ValueError('外高桥车位需要有限的 X、Y、地面高程和行驶朝向')
         if start == end:
             return (start,)
-        if (start, end) not in self._routes:
+        key = (start, end, return_lane) if return_lane else (start, end)
+        if key not in self._routes:
             def endpoint(pose):
                 link = self._gate_links.get(pose)
                 return (self._homes.get(pose), self._parking_lanes.get(pose), self._quay_docks.get(pose),
                         (link.lane, link.distance, link.points, link.cost) if link else None)
             descriptor = (start, end, endpoint(start), endpoint(end), self.stay_on_lane)
+            if return_lane:
+                descriptor += (return_lane,)
             samples = self.route_cache.get(descriptor, start, end)
             if samples is None:
-                samples = self._build_route(start, end)
+                samples = self._build_route(start, end, return_lane=return_lane)
                 self.route_cache.put(descriptor, samples)
-            self._routes[start, end] = samples
-        return self._routes[start, end]
+            self._routes[key] = samples
+        return self._routes[key]
 
     def flush_cached_routes(self):
         self.route_cache.flush()
 
-    def _build_route(self, start, end, *, starts=None):
+    def _build_route(self, start, end, *, starts=None, return_lane=None):
         starts = self._road_options(start, True) if starts is None else starts
         ends = self._road_options(end, False)
-        avoid = set()
+        avoid = ({link for link in self.return_forks if link[1] != return_lane} if return_lane else set())
         for attempt in range(20):
             entry, exit, keys = self._route_chain(starts, ends, avoid)
+            if return_lane and return_lane not in keys:
+                raise ValueError('此作业位无法接入指定的停车场返程车道')
             sections = []
             for i, key in enumerate(keys):
                 first = entry.distance if i == 0 else 0.

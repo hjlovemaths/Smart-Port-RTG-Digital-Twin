@@ -153,19 +153,97 @@ def add_stock(stage, source, stock, relative):
     return sites[index]
 
 
+def add_surroundings(stage):
+    sky = stage.GetPrimAtPath('/World/YardLighting/DayHarborSky')
+    sky.GetAttribute('inputs:color').Set(Gf.Vec3f(.24, .48, .80))
+    sky.GetAttribute('inputs:intensity').Set(800.)
+    # Extend the cropped site beyond the working area for both camera angles.
+    path = f'{SITE}/Background'
+    UsdGeom.Xform.Define(stage, path)
+    apron = UsdGeom.Cube.Define(stage, path + '/Apron')
+    apron.CreateSizeAttr(1.)
+    apron.AddTranslateOp().Set(Gf.Vec3d(0, 0, -.29))
+    apron.AddScaleOp().Set(Gf.Vec3f(500, 500, .2))
+    apron.CreateDisplayColorAttr([Gf.Vec3f(.095, .125, .155)])
+    # Mirror every second section so even the surveyed lane's small skew
+    # meets the next section exactly. Only repeat static geometry.
+    for column in range(-1, 2):
+        for section in range(-4, 5):
+            if column == section == 0:
+                continue
+            tile = UsdGeom.Xform.Define(stage, path + f'/Yard_{column+1}_{section+4}')
+            tile.AddTranslateOp().Set(Gf.Vec3d(column * 2 * HALF_WIDTH, section * 2 * HALF_LENGTH, 0))
+            if section % 2:
+                tile.AddScaleOp().Set(Gf.Vec3f(1, -1, 1))
+            yard = stage.DefinePrim(tile.GetPath().AppendChild('Pavement'))
+            yard.GetReferences().AddInternalReference(f'{SITE}/Yard')
+            yard.SetInstanceable(True)
+
+
+def place_itt(stage, source, deck, road_z):
+    """Use the IECS parking prototype and the same local body frame as T010."""
+    from waigaoqiao_pavement_font import lettering
+
+    root = f'{SITE}/Truck'
+    truck = UsdGeom.Xform.Define(stage, root)
+    truck.GetPrim().CreateAttribute('vehicle:number', Sdf.ValueTypeNames.String, custom=True).Set('WQ-ITT-10')
+    parked = source.GetPrimAtPath('/World/SoutheastParking/TruckFleet/T010/Body')
+    frame = UsdGeom.Xformable(parked).GetLocalTransformation()
+    body = UsdGeom.Xform.Define(stage, root + '/Body')
+    body.GetPrim().GetReferences().AddReference('./waisi_parking_detail.usdc', '/World/WaisiParking/TruckModel')
+    body.AddTransformOp().Set(frame)
+    # Park with the front pair of 20 ft crossbars under the fixed-bay hoist.
+    # Local -Y faces the cab; the 180 degree turn reverses it in the yard.
+    front_seat_center = (-4.47 + 1.40) / 2
+    # Fit only the vertical axis from the tyres to the raised lock pads.
+    pads = UsdGeom.Mesh.Get(stage, root + '/Body/Components/Iron')
+    height = frame.Transform(Gf.Vec3d(pads.GetExtentAttr().Get()[1]))[2]
+    truck.AddTranslateOp().Set(Gf.Vec3d(deck[0], deck[1] + front_seat_center, road_z))
+    truck.AddRotateZOp().Set(180.)
+    truck.AddScaleOp().Set(Gf.Vec3f(1., 1., (deck[2] - road_z) / height))
+
+    # Static local display only, without registering an active vehicle on IECS.
+    bar = UsdGeom.Cube.Define(stage, root + '/DispatchBeacon')
+    bar.CreateSizeAttr(1.)
+    bar.AddTranslateOp().Set(Gf.Vec3d(0, -5.12, 2.425))
+    bar.AddScaleOp().Set(Gf.Vec3f(1.12, .30, .21))
+    light = UsdShade.Material.Define(stage, root + '/Cyan')
+    shader = UsdShade.Shader.Define(stage, root + '/Cyan/Surface')
+    shader.CreateIdAttr('UsdPreviewSurface')
+    shader.CreateInput('diffuseColor', Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(.02, .8, .65))
+    shader.CreateInput('emissiveColor', Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(.025, 2.0, 1.55))
+    shader.CreateOutput('surface', Sdf.ValueTypeNames.Token)
+    light.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), 'surface')
+    UsdShade.MaterialBindingAPI.Apply(bar.GetPrim()).Bind(light)
+
+    # The glyph tops point to the nose in the truck's local -Y direction.
+    faces = []
+    for text, center in (('WQ', -.55), ('ITT', 0.), ('10', .55)):
+        for quad in lettering(text, .215):
+            faces.append([Gf.Vec3f(-center - x, -6.23 - y, 2.214) for x, y in quad])
+    for x in (-.315, .315):
+        faces.append([Gf.Vec3f(x + dx, -6.23 + dy, 2.214)
+                      for dx, dy in ((-.04, -.012), (.04, -.012), (.04, .012), (-.04, .012))])
+    label = UsdGeom.Mesh.Define(stage, root + '/VehicleNumber')
+    label.CreatePointsAttr([point for face in faces for point in face])
+    label.CreateFaceVertexCountsAttr([4] * len(faces))
+    label.CreateFaceVertexIndicesAttr(list(range(4 * len(faces))))
+    label.CreateSubdivisionSchemeAttr('none')
+    label.CreateDoubleSidedAttr(True)
+    label.CreateDisplayColorAttr([Gf.Vec3f(.015, .025, .032)])
+
+
 def add_truck(stage, source, guide):
     original = source.GetPrimAtPath(TRUCK)
-    truck = UsdGeom.Xform.Define(stage, f'{SITE}/Truck')
-    reference(truck.GetPrim(), original)
     scale = original.GetAttribute('xformOp:scale').Get()
     data = source.GetPrimAtPath(TRUCK_RECORD)
     road = data.GetAttribute('smartPort:siteAnchor').Get()[2]
     base_offset = original.GetAttribute('xformOp:translate').Get()[2] - road
-    parked = Gf.Vec3d(guide.truck_x, 0., guide.truck_road_z - guide.origin[2] + base_offset)
-    truck.GetPrim().GetAttribute('xformOp:translate').Set(parked)
-    truck.GetPrim().GetAttribute('xformOp:rotateZ').Set(0.)
+    road_z = guide.truck_road_z - guide.origin[2]
     deck = data.GetAttribute('vehicle:deckCenterLocal').Get()
-    return parked + Gf.Vec3d(*(scale[i] * deck[i] for i in range(3)))
+    target = Gf.Vec3d(guide.truck_x, 0., road_z + base_offset + scale[2] * deck[2])
+    place_itt(stage, source, target, road_z)
+    return target
 
 
 def fit_twenty_foot_spreader(rig):
@@ -255,9 +333,10 @@ def build():
     prim.CreateAttribute('sim2real:sourceBay', Sdf.ValueTypeNames.String, custom=True).Set('4C / 015 / R03')
     prim.CreateAttribute('sim2real:truckLaneId', Sdf.ValueTypeNames.Int64, custom=True).Set(1030000673711278301)
     reference(UsdGeom.Xform.Define(stage, '/World/YardLighting').GetPrim(), source.GetPrimAtPath('/World/KitDaylight'))
+    add_surroundings(stage)
     UsdGeom.Xform.Define(stage, f'{SITE}/Cameras')
     camera(stage, 'Overview', (-31., 42., 34.), (-1., 0., 8.5), 35.)
-    camera(stage, 'Sway', (-7., 39., 14.), (-6.5, 0., 10.7), 34.)
+    camera(stage, 'Sway', (-7., 39., 14.), (-3.5, 0., 9.8), 31.)
     stage.GetRootLayer().customLayerData = {'cameraSettings': {'boundCamera': f'{SITE}/Cameras/Overview'}}
     stage.GetRootLayer().Save()
     print(json.dumps(layout, indent=2))

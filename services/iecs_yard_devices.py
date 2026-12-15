@@ -10,8 +10,9 @@ import os
 import threading
 import time
 
+from iecs_edge_identity import translate, wire_name, vehicle_kind
 from iecs_edge_device import device_kind
-from iecs_motion_fleet import HOST, MotionDevice, MotionFleet, MotionHandler, validate_speed
+from iecs_motion_fleet import HOST, MotionDevice, MotionFleet, MotionHandler, motion_time, validate_speed
 
 
 # Interface manuals QC 1.163, RTG 2.117 and AIV 1.179. Each device owns a
@@ -113,10 +114,13 @@ class YardDevice(MotionDevice):
                       target=context.get('target') or packet.get('target') or target or '')
         if self.kind == 'AIV' and context.get('navigation'):
             route = row.get('roadPlanning')
-            if (not route or route not in context['navigation'].values() or row.get('taskEnd') != route[-1]['coordinate']
+            path = next((name for name, points in context['navigation'].items() if points == route), None)
+            if (not route or not path or row.get('taskEnd') != route[-1]['coordinate']
                     or row.get('curWorkPosition') != 1
                     or (context.get('qc_lane') is not None and row.get('qcWorkLaneNo') != context['qc_lane'])):
                 raise ValueError('AIV 任务的路径、作业车道或前箱位置与已校验布局不一致')
+            if operation == 'return' and path in context.get('return_timings', {}):
+                fields['return_lane'] = path
         if self.kind == 'RTG':
             fields['yard_slot'] = (source if operation == 'pick' else target) or fields['source' if operation == 'pick' else 'target']
         elif self.kind == 'QC':
@@ -132,7 +136,8 @@ class YardDevice(MotionDevice):
             if k in context or k in row or k in packet:
                 fields[k] = context.get(k, row.get(k, packet.get(k)))
         if 'travel_seconds' in context:
-            fields['travel_seconds'] = context['travel_seconds']
+            fields['travel_seconds'] = context.get('return_timings', {}).get(
+                fields.get('return_lane'), context['travel_seconds'])
             fields['scene_controlled'] = True
         if 'staged_seconds' in context:
             fields['staged_seconds'] = context['staged_seconds']
@@ -200,6 +205,7 @@ class YardDevice(MotionDevice):
             if batch is None:
                 raise ValueError('边缘设备通过 PID 报文接收工步')
             return super().accept(packet, batch)
+        packet = translate(packet, self.fleet.registry_devices, incoming=True)
         decoded = self._decode(packet)
         with self.lock:
             if not self.online:
@@ -225,7 +231,7 @@ class YardDevice(MotionDevice):
                         and previous_fields['orderId'] == fields['orderId']
                         and previous_fields['runId'] == fields['runId']):
                     duration = fields['staged_seconds']
-            cmd = dict(fields=fields, port=port, start=self.clock.elapsed(time.monotonic()),
+            cmd = dict(fields=fields, port=port, start=self.clock.elapsed(motion_time()),
                        duration=duration,
                        issued_at=str(packet.get('curTime', '')),
                        done=False, reports={}, confirmed=set(), arrived=False, arrival_confirmed=False, landing='pending' if
@@ -247,7 +253,12 @@ class YardDevice(MotionDevice):
         requested = self._requested_progress(at)
         if self.command and self.command['fields'].get('scene_controlled'):
             task = self.command['fields']['commandId']
-            return min(requested, self.fleet.scene_progress.get(task, 0.))
+            approved = self.fleet.scene_progress.get(task, 0.)
+            # RTG layout times cover the longest possible approach. Only the
+            # scene knows when this actual lift, placement and retraction end.
+            if self.kind == 'RTG' and approved == 1.:
+                return 1.
+            return min(requested, approved)
         return requested
 
     def tick_reports(self, at, pool):
@@ -303,6 +314,8 @@ class YardDevice(MotionDevice):
                        elapsed_s=self.clock.elapsed(at), speed=self.clock.speed, status=status,
                        phase=phase,
                        progress=self._progress(at), duration_s=cmd['duration'] if cmd else 0., fault=self.fault)
+            if profile := self.fleet.registry_devices.get(self.name):
+                row.update(machNo=wire_name(profile), machType=vehicle_kind(profile) or self.kind)
             if cmd and cmd['fields'].get('scene_controlled'):
                 row['requested_progress'] = self._requested_progress(at)
                 row['progress_limit'] = .7 if cmd['landing'] in ('pending', 'waiting_landing') else 1.
@@ -320,11 +333,15 @@ class YardHandler(MotionHandler):
         return 'pid' not in packet or self.token_valid()
 
     def do_GET(self):
-        if self.server.device or self.path not in ('/jobs/layout', '/jobs/activity'):
+        if self.server.device or self.path not in ('/jobs/layout', '/jobs/activity', '/jobs/clearances'):
             return super().do_GET()
         if not self.token_valid():
             return self.reply(403, {'error': 'IECS 令牌无效'})
         fleet = self.server.fleet
+        if self.path == '/jobs/clearances':
+            with fleet.state_lock:
+                state = dict(run_id=fleet.owner, cleared_trucks=sorted(fleet.cleared_trucks))
+            return self.reply(200, state)
         if self.path == '/jobs/activity':
             # Omit the order manifest and accumulated receipt history from
             # the status line polled by the CLI during a running batch.
@@ -340,7 +357,7 @@ class YardHandler(MotionHandler):
                 first_aiv=state['job_layout'].get('first_aiv')))
             return
         with fleet.state_lock:
-            state = dict(scene_routes=fleet.layout_required, job_layout=dict(fleet.layout, navigation=fleet.navigation) if fleet.layout.get("status") == "ready" else fleet.layout,
+            state = dict(scene_routes=fleet.layout_required, registry_devices=fleet.registry_devices, job_layout=dict(fleet.layout, navigation=fleet.navigation) if fleet.layout.get("status") == "ready" else fleet.layout,
                          scene_status=fleet._scene_status())
         self.reply(200, state)
 
@@ -383,6 +400,7 @@ class YardDeviceFleet(MotionFleet):
         self.job_batch = {}
         self.navigation = {}
         self.planned = {}
+        self.registry_devices = {}
         self.layout_required = False
         self.staging_stops = ()
         self.layout = {}
@@ -394,6 +412,7 @@ class YardDeviceFleet(MotionFleet):
         self.gates = {}
         self.gate_durations = {}
         self.scene_progress = {}
+        self.cleared_trucks = set()
         self.gate_progress = {}
         self.traffic_wait = {}
         self.traffic_moving = self.peak_traffic_moving = 0
@@ -437,7 +456,8 @@ class YardDeviceFleet(MotionFleet):
         return planned
 
     def finish_layout(self, run, timings, gate_durations, error='', *,
-                      traffic_conflicts=None, quay_lanes=None, staged_timings=None, stage_assignments=None, navigation=None):
+                      traffic_conflicts=None, quay_lanes=None, staged_timings=None, stage_assignments=None,
+                      navigation=None, return_timings=None):
         with self.state_lock:
             if self.owner != run:
                 return
@@ -446,6 +466,8 @@ class YardDeviceFleet(MotionFleet):
                     self.planned[key]['travel_seconds'] = seconds
                 for key, seconds in (staged_timings or {}).items():
                     self.planned[key]['staged_seconds'] = seconds
+                for key, options in (return_timings or {}).items():
+                    self.planned[key]['return_timings'] = options
                 for key, stand in (stage_assignments or {}).items():
                     self.planned[key].update(target=stand, targetDevice=stand)
                 self.gate_durations = gate_durations
@@ -454,6 +476,7 @@ class YardDeviceFleet(MotionFleet):
                 self.planned[key]['navigation'] = options
                 self.planned[key]['qc_lane'] = (quay_lanes or {}).get(self.planned[key]['order'])
             self.layout = dict(run_id=run, status='failed' if error else 'ready',
+                               truck_clearances=True, return_timings=return_timings or {},
                                error=error, timings=timings if not error else {},
                                traffic_conflicts=traffic_conflicts or {}, quay_lanes=quay_lanes or {},
                                staged_timings=staged_timings or {}, stage_assignments=stage_assignments or {})
@@ -477,11 +500,14 @@ class YardDeviceFleet(MotionFleet):
             return None
         return dict(self.scene_status, age_s=round(max(0., time.monotonic() - self.scene_status_at), 1))
 
-    def acknowledge_scene(self, run, tasks, gates, *, waits=None, moving=0, moving_ids=()):
+    def acknowledge_scene(self, run, tasks, gates, *, waits=None, moving=0, moving_ids=(), cleared_trucks=(),
+                          quay_returns=None):
         with self.state_lock:
             if not run or run != self.owner:
                 return
             self.traffic_wait = dict(waits or {})
+            if quay_returns and self.layout.get('quay_returns') != quay_returns:
+                self.layout = dict(self.layout, quay_returns={k: v.copy() for k, v in quay_returns.items()})
             self.traffic_moving = moving
             self.peak_traffic_moving = max(self.peak_traffic_moving, moving)
             if moving and self.registered_at is not None and 'first_motion_s' not in self.layout:
@@ -497,6 +523,12 @@ class YardDeviceFleet(MotionFleet):
             for key, progress in tasks.items():
                 if key in self.layout.get('timings', {}) and 0. <= progress <= 1.:
                     self.scene_progress[key] = max(progress, self.scene_progress.get(key, 0.))
+            # Latch only a scene-certified lift off a truck, never a clock
+            # estimate, a pick onto a truck, or a previous batch's command.
+            for key in cleared_trucks:
+                if (self.planned.get(key, {}).get('operation') == 'place'
+                        and self.scene_progress.get(key, 0.) > 0.):
+                    self.cleared_trucks.add(key)
             for (order, leg), progress in gates.items():
                 if order in self.gates and self.gates[order]['leg'] == leg and 0. <= progress <= 1.:
                     key = order, leg
@@ -512,7 +544,7 @@ class YardDeviceFleet(MotionFleet):
         order, leg = packet.get('order_id'), packet.get('leg')
         if leg not in ('entry', 'exit') or order not in self.gate_durations:
             raise ValueError('未找到已标定的外车进出场路线')
-        now = time.monotonic()
+        now = motion_time()
         previous = self.gates.get(order)
         if previous and previous['leg'] == leg:
             return self._gate_state(previous, now)
@@ -554,6 +586,7 @@ class YardDeviceFleet(MotionFleet):
                     self.gates = {}
                     self.gate_durations = {}
                     self.scene_progress = {}
+                    self.cleared_trucks.clear()
                     self.gate_progress = {}
                     self.traffic_wait = {}
                     self.traffic_moving = self.peak_traffic_moving = 0
@@ -567,6 +600,7 @@ class YardDeviceFleet(MotionFleet):
                         raise ValueError('需要完成、失败或取消的最终状态')
                     self.closed_runs.append(run)
                     self.owner = self.job_port = None
+                    self.cleared_trucks.clear()
                     self.traffic_wait = {}
                     self.traffic_moving = 0
                 elif not self.planned:
@@ -576,7 +610,7 @@ class YardDeviceFleet(MotionFleet):
         return {'success': True, 'run_id': run}
 
     def deliver(self, port, packet):
-        raw = json.dumps(packet, ensure_ascii=False).encode()
+        raw = json.dumps(translate(packet, self.registry_devices), ensure_ascii=False).encode()
         error = ''
         for attempt in range(3):
             if self.end_reports.is_set():
@@ -609,7 +643,7 @@ class YardDeviceFleet(MotionFleet):
         with ThreadPoolExecutor(max_workers=12, thread_name_prefix='IECS yard reports') as pool:
             while not self.end_reports.is_set():
                 self.wakeup.clear()
-                at = time.monotonic()
+                at = motion_time()
                 for device in self.devices:
                     device.tick_reports(at, pool)
                 self.wakeup.wait(.04)
@@ -663,8 +697,8 @@ class YardDeviceFleet(MotionFleet):
     def snapshot(self):
         state = super().snapshot()
         with self.state_lock:
-            now = time.monotonic()
-            state.update(mode='yard_protocol_fleet', job_batch=self.job_batch,
+            now = state['sample_time']
+            state.update(mode='yard_protocol_fleet', registry_devices=self.registry_devices, job_batch=self.job_batch,
                          job_layout=self.layout, scene_routes=self.layout_required,
                          scene_status=self._scene_status(),
                          staging_stops=self.staging_stops,

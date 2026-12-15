@@ -9,11 +9,13 @@ from smartport.agent_panel import imported_sts
 
 from build_parked_yard_trucks import MODEL as TRUCK_MODEL, add_roof_digits
 from build_waigaoqiao_ground import east_north, quay_coordinates
+from build_waigaoqiao_parking import PARKING_PATH
+from port_container_markings import number_box, ship_path, update_stock
 from rtg_driver_cargo import world
 from ship_transfer_plan import solve
 from sts_control import STSController
 from usd_motion_properties import attribute_spec
-from waigaoqiao_iecs_routes import QUAY_MARKINGS
+from waigaoqiao_iecs_routes import PARKING_DECK_OFFSET, QUAY_MARKINGS
 from waigaoqiao_kit_population import HEIGHT
 from waigaoqiao_rtg06_motion import BOX, survey_axes
 from waigaoqiao_sts_operations import BERTH_LOCALS, CARGO_ROOT, CRANE_PATH, SHIP_TRANSFER_Z
@@ -22,6 +24,8 @@ from waigaoqiao_sts_operations import BERTH_LOCALS, CARGO_ROOT, CRANE_PATH, SHIP
 ROOT = "/World/WaigaoqiaoIECS"
 TRUCK = "/World/ParkedYardTrucks/Group1_Bay01"
 TRUCK_RECORD = "/World/PortMapData/Equipment/Truck_01"
+AIV_MODEL = "/ParkingVehicleAssets/AGV"
+PARKING_MODEL = "/ParkingVehicleAssets/Truck"
 HOIST = CRANE_PATH + "/Gantry/Trolley/Hoist"
 FITTINGS = "/UpperFittings/TopCornerCastings"
 CONTACT_TOLERANCE = .035
@@ -63,6 +67,9 @@ def _hide(stage, path):
     prim = stage.GetPrimAtPath(path)
     if prim:
         UsdGeom.Imageable(prim).CreateVisibilityAttr().Set(UsdGeom.Tokens.invisible)
+        slot = prim.GetAttribute('ship:location').Get()
+        if slot and slot.isdigit():
+            update_stock(stage, ship_path(prim), {int(slot): ''})
 
 
 def world_floor(prim):
@@ -132,6 +139,23 @@ class SurveyFleet:
         self.deck_height = self.yard_deck[2] - record.GetAttribute("smartPort:siteAnchor").Get()[2]
         self.vehicles = {}
         self.managed_body = None
+        # Waisi overrides the parking prototype with a detailed tractor.
+        # Keep the surveyed deck frame for motion, cargo, and route clearance.
+        self.parking_frame = None
+        self.aiv_frame = None
+        if stage.GetPrimAtPath(AIV_MODEL):
+            from port_registered_parking import aiv_frame
+            self.aiv_frame = aiv_frame(stage)
+        self.beacon_mount = None
+        parked = stage.GetPrimAtPath(PARKING_PATH + "/TruckFleet/T001/Body")
+        if parked and stage.GetPrimAtPath(PARKING_MODEL):
+            deck = self._pose(Gf.Vec3d(0., PARKING_DECK_OFFSET, self.deck_height), -math.pi / 2)
+            self.parking_frame = UsdGeom.Xformable(parked).GetLocalTransformation() * deck.GetInverse()
+            if roof := UsdGeom.Mesh.Get(stage, PARKING_MODEL + "/Components/Roof"):
+                low, high = roof.GetExtentAttr().Get()
+                center = (low + high) * .5
+                center[2] = high[2]
+                self.beacon_mount = self.parking_frame.Transform(Gf.Vec3d(center))
         self._batch_stage = None
         if hide_original:
             with Usd.EditContext(stage, layer):
@@ -148,6 +172,10 @@ class SurveyFleet:
         # placeholder keeps internal truck references valid until it is mounted
         # over the real stage, without publishing an opinion on the parked car.
         UsdGeom.Xform.Define(self._batch_stage, TRUCK)
+        if self.parking_frame is not None:
+            UsdGeom.Xform.Define(self._batch_stage, PARKING_MODEL)
+        if self.aiv_frame is not None:
+            UsdGeom.Xform.Define(self._batch_stage, AIV_MODEL)
         self.layer = Sdf.Layer.CreateAnonymous('iecs_trucks.usda')
         self._batch_stage.GetRootLayer().subLayerPaths.insert(0, self.layer.identifier)
         self.stage = self._batch_stage
@@ -181,7 +209,22 @@ class SurveyFleet:
             scene_id = registry_profile["scene_id"] if registry_profile else vehicle_id
             if instance_body:
                 body = UsdGeom.Xform.Define(self.stage, path + "/Body")
-                if registry_profile:
+                body.SetXformOpOrder([])
+                if registry_profile and registry_profile['vehicle_type'] == 'aiv' and self.aiv_frame is not None:
+                    deck = self._pose(Gf.Vec3d(0., 0., self.deck_height), -math.pi / 2)
+                    body.GetPrim().GetReferences().AddInternalReference(AIV_MODEL)
+                    body.AddTransformOp(opSuffix='aivFrame').Set(self.aiv_frame * deck.GetInverse())
+                    mount = deck.GetInverse().Transform(Gf.Vec3d(0., -6.2, self.deck_height + .33))
+                    prim.CreateAttribute('vehicle:beaconMountLocal', Sdf.ValueTypeNames.Double3).Set(mount)
+                elif self.parking_frame is not None:
+                    # Reference the same clean prototype as the parked trucks.
+                    # Numbers, cargo, and status lights remain per vehicle.
+                    body.GetPrim().GetReferences().AddInternalReference(PARKING_MODEL)
+                    body.AddTransformOp(opSuffix="parkingFrame").Set(self.parking_frame)
+                    if self.beacon_mount is not None:
+                        prim.CreateAttribute("vehicle:beaconMountLocal", Sdf.ValueTypeNames.Double3,
+                                             custom=True).Set(self.beacon_mount)
+                elif registry_profile:
                     # Reference the clean asset, not Truck_01 with its session
                     # decals. The manager authors the only roof label.
                     if self.managed_body is None:
@@ -193,7 +236,6 @@ class SurveyFleet:
                     body.GetPrim().GetReferences().AddInternalReference(self.managed_body)
                 else:
                     body.GetPrim().GetReferences().AddInternalReference(TRUCK)
-                body.SetXformOpOrder([])
                 body.CreateVisibilityAttr().Set(UsdGeom.Tokens.inherited)
                 body.GetPrim().SetInstanceable(True)
                 prim.CreateAttribute("smartPort:deviceId", Sdf.ValueTypeNames.String, custom=True).Set(scene_id)
@@ -207,7 +249,15 @@ class SurveyFleet:
             UsdGeom.Imageable(prim).CreateVisibilityAttr().Set(UsdGeom.Tokens.inherited)
             number = re.search(r"\d+$", vehicle_id)
             if number and not registry_profile:
-                add_roof_digits(self.stage, path + "/IECSTruckNumber", number.group())
+                if instance_body and self.parking_frame is not None:
+                    from port_equipment_labels import _panel, tractor_panels
+
+                    roof, plate = tractor_panels(self.parking_frame, self.beacon_mount is not None)
+                    external = vehicle_id.startswith('EXT')
+                    _panel(self.stage, path + "/IECSTruckNumber", vehicle_id,
+                           'plate' if external else 'roof', plate if external else roof)
+                else:
+                    add_roof_digits(self.stage, path + "/IECSTruckNumber", number.group())
             map_record = UsdGeom.Xform.Define(self.stage, "/World/PortMapData/Equipment/" + name).GetPrim()
             map_record.CreateAttribute("smartPort:deviceId", Sdf.ValueTypeNames.String, custom=True).Set(scene_id)
             map_record.CreateRelationship("smartPort:geometry", custom=True).SetTargets([prim.GetPath()])
@@ -215,13 +265,16 @@ class SurveyFleet:
         self.move(vehicle_id, deck_floor_xyz, heading_rad)
         return prim
 
+    def _pose(self, floor, heading_rad):
+        return (self.original_pose * _translate(-self.yard_deck)
+                * _rotate(heading_rad - self.yard_heading) * _translate(floor))
+
     def move(self, vehicle_id, deck_floor_xyz, heading_rad):
         truck = self.vehicles[vehicle_id]
         floor = Gf.Vec3d(deck_floor_xyz)
         if truck.get("floor") == floor and truck.get("heading") == heading_rad:
             return
-        pose = (self.original_pose * _translate(-self.yard_deck)
-                * _rotate(heading_rad - self.yard_heading) * _translate(floor))
+        pose = self._pose(floor, heading_rad)
         with Sdf.ChangeBlock():
             truck["pose_spec"].default = pose
             if truck["cargo"]:
@@ -256,6 +309,7 @@ class SurveyFleet:
             cargo.GetReferences().AddInternalReference(BOX)
             cargo.SetInstanceable(False)
             cargo.SetDisplayName(cargo_id)
+            number_box(self.stage, cargo.GetPath().AppendChild('UpperFittings'), cargo_id, 40, 'blue')
             UsdGeom.Imageable(cargo).CreateVisibilityAttr().Set(UsdGeom.Tokens.inherited)
         place_floor(self.stage, self.layer, cargo, floor_xyz, heading_rad)
         return cargo

@@ -13,9 +13,8 @@ FACES = (0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5,
          2, 3, 7, 6, 3, 0, 4, 7)
 
 
-def _bar_points(bottom, top, lower, upper):
-    y = -2.338
-    return [Gf.Vec3f(sign_x * width, y + sign_y * depth, z)
+def _bar_points(mount, bottom, top, lower, upper):
+    return [Gf.Vec3f(mount[0] + sign_x * width, mount[1] + sign_y * depth, mount[2] + z)
             for z, (width, depth) in ((bottom, lower), (top, upper))
             for sign_x, sign_y in ((-1., -1.), (1., -1.), (1., 1.), (-1., 1.))]
 
@@ -92,10 +91,13 @@ class TruckBeacons:
             if not self.materials:
                 self._create_materials()
             mesh = UsdGeom.Mesh.Define(self.stage, truck.GetPath().AppendChild('DispatchBeacon'))
-            # The survey cab roof is at z=1.06 in truck-model space. The rear
-            # roof strip keeps the fixed registry decal (-2.88..-2.48) clear.
-            points = (_bar_points(1.060, 1.099, (.32, .099), (.32, .099)) +
-                      _bar_points(1.099, 1.195, (.302, .083), (.267, .062)))
+            # The detailed tractor has a raised rear mounting rail. Older
+            # scenes mount directly on the cab, behind the registry decal.
+            anchor = truck.GetAttribute('vehicle:beaconMountLocal')
+            mount = anchor.Get() if anchor else (0., -2.338, 1.060)
+            depth = .055 if anchor else .099
+            points = (_bar_points(mount, 0., .039, (.30, depth), (.30, depth)) +
+                      _bar_points(mount, .039, .135, (.29, depth * .84), (.26, depth * .63)))
             mesh.CreatePointsAttr(points)
             mesh.CreateExtentAttr(UsdGeom.PointBased.ComputeExtent(points))
             mesh.CreateFaceVertexCountsAttr([4] * 12)

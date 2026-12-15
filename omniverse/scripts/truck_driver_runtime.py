@@ -16,9 +16,18 @@ COLLISION_GEOMETRY_PROPERTIES={
 }
 
 
+# The driver traverses these roots before their descendants. Never index the
+# combined bounding box of a visual point instancer as one solid obstacle.
+WAISI_SCENERY = frozenset({
+    '/World/WaisiEnvironment', '/World/WaisiQuayDetail', '/World/WaisiBridgeDetail', '/World/WaisiRiver',
+    '/World/WaisiWest', '/World/WaisiParking', '/World/WaisiSouth', '/World/WaisiFacades',
+})
+
+
 def helper_geometry(prim):
-    """Survey/preview glyphs are visible, but are not physical obstacles."""
+    """Exclude survey glyphs and display-only scenery from the driver index."""
     path=str(prim.GetPath());name=prim.GetName()
+    if path in WAISI_SCENERY:return True
     if path.startswith(('/World/RTG_LIDAR_POSITION_MARKERS','/World/ParkedTruckNumbers')):return True
     if '/RTG_CAMERA_MARKERS_ROOT' in path:return True
     if re.search(r'(?:^|_)C\d{1,2}(?:$|_(?:green_sphere|label))',name):return True

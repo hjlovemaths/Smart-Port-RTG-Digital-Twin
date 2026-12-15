@@ -4,11 +4,12 @@ import asyncio
 import logging
 import math
 
-from pxr import Gf, Sdf
+from pxr import Gf, Sdf, Usd
 
+from sim2real_comparison import summarize_comparison
 from sim2real_physx_process import Sim2RealError, available, isaac_root, solve
 from sim2real_physx_worker import DEFAULTS, PHASES, Geometry, read_parameters
-from sim2real_stage_motion import RIG, ROOT, get_layout, make_motion_layer
+from sim2real_stage_motion import BASE, RIG, ROOT, get_layout, make_motion_layer
 
 
 LOGGER = logging.getLogger(__name__)
@@ -17,7 +18,22 @@ PARAMETER_LABELS = {
     'massKg': '箱重', 'ropeLengthM': '转运绳长', 'ropeDamping': '绳索阻尼',
     'windSpeedMps': '风速', 'windDirectionDeg': '风向', 'gantrySpeedMps': '大车速度',
     'trolleySpeedMps': '小车速度', 'hoistSpeedMps': '吊具速度',
+    'trolleyAccelMps2': '小车加速度', 'gustMps': '阵风幅值', 'sensorDelayMs': '传感器延迟',
 }
+
+
+def _solve_replays(install, request):
+    """Build detached layers off-thread. Never access the live viewport from here."""
+    trajectory = solve(install, request)
+    base = Usd.Stage.Open(str(BASE))
+    if base is None or get_layout(base) != request['layout']:
+        raise ValueError('当前抓箱场景与原始箱位和车道不一致。')
+    if not request['compare']:
+        return {request['antiSway']: make_motion_layer(base, trajectory)}, None
+    comparison = summarize_comparison(trajectory, request['parameters']['ropeLengthM'])
+    layers = {False: make_motion_layer(base, trajectory),
+              True: make_motion_layer(base, trajectory['controlled'])}
+    return layers, comparison
 
 
 class Simulation:
@@ -35,8 +51,11 @@ class Simulation:
                                 self._session.endTimeCode if self._session.HasEndTimeCode() else None)
         self._parameters = read_parameters({})
         self._layer = None
+        self._layers = {}
+        self._comparison = None
+        self._anti_sway = self._auto_next = False
         self._job = None
-        self._requested_parameters = None
+        self._request = None
         self._status = 'ready'
         self._message = ''
         self._current_time = self._peak_sway = 0.0
@@ -94,9 +113,12 @@ class Simulation:
                 hoist_velocity = (rope.Get(left) - rope.Get(right)) / elapsed
         return {
             'status': self._status, 'message': self._message, 'engine': 'PhysX', 'fixedGantry': True,
+            'capabilities': {'antiSway': True}, 'antiSway': self._anti_sway, 'comparison': self._comparison,
             'time': self._current_time, 'duration': self._duration, 'peakSway': self._peak_sway,
             'phase': phase, 'phaseLabel': PHASES.get(phase, phase), 'attached': phase in ATTACHED_PHASES,
             'ropeLength': rope_length,
+            'landing': {key: sample('landing:' + key, None)
+                        for key in ('amplitude', 'speed', 'error', 'stableS')},
             'sway': {'x': sway_x, 'y': sway_y, 'offset': sample('swayOffset', 0.0), 'angleDeg': sample('swayAngle', 0.0)},
             'velocity': {'gantry': 0.0, 'trolley': trolley_velocity, 'hoist': hoist_velocity},
             'parameters': dict(self._parameters),
@@ -108,8 +130,20 @@ class Simulation:
         if not isinstance(payload, dict):
             raise ValueError('仿真指令须为 JSON 对象。')
         action = payload.get('action')
-        if action == 'run':
-            self._start_solve(payload.get('parameters', {}))
+        if action in ('run', 'compare'):
+            allowed = {'action', 'parameters'} if action == 'compare' else {'action', 'parameters', 'antiSway'}
+            if payload.keys() - allowed or type(payload.get('antiSway', False)) is not bool:
+                raise ValueError('请选择有效的防摇模式。')
+            self._start_solve(payload.get('parameters', {}), payload.get('antiSway', False), action == 'compare')
+        elif action == 'replay':
+            if (payload.keys() != {'action', 'antiSway', 'fromStop'}
+                    or type(payload['antiSway']) is not bool or type(payload['fromStop']) is not bool):
+                raise ValueError('请选择有效的对比回放模式。')
+            if self._status == 'solving':
+                raise Sim2RealError('PhysX 正在求解，请等待轨迹生成。', 409)
+            if self._comparison is None:
+                raise Sim2RealError('请先求解防摇对比轨迹。', 409)
+            self._play_take(payload['antiSway'], payload['fromStop'])
         elif action in ('play', 'resume'):
             if self._status == 'solving':
                 raise Sim2RealError('PhysX 正在求解，请等待轨迹生成。', 409)
@@ -122,22 +156,23 @@ class Simulation:
             if self._status == 'playing':
                 self._status = 'paused'
         elif action == 'reset':
-            self._requested_parameters = None
+            self._request = None
             self._reset()
         else:
             raise ValueError('请选择有效的抓箱仿真指令。')
         return self.state()
 
     def _reset(self):
+        self._auto_next = False
         self._peak_sway = 0.0
         self._seek(0.0)
         self._status, self._message = 'ready', ''
 
-    def _start_solve(self, updates):
+    def _start_solve(self, updates, anti_sway, compare):
         self._collect_job()
         if self._job is not None:
             raise Sim2RealError('PhysX 正在求解，请稍后再试。', 409)
-        if not isinstance(updates, dict) or updates.keys() - DEFAULTS.keys():
+        if not isinstance(updates, dict) or updates.keys() - DEFAULTS.keys() or 'gantrySpeedMps' in updates:
             raise ValueError('仿真参数须为已支持的数值字段。')
         for key, value in updates.items():
             _, minimum, maximum = DEFAULTS[key]
@@ -153,34 +188,48 @@ class Simulation:
         install = isaac_root()
         if not available(install):
             raise Sim2RealError('本机 Isaac Sim 运行环境未就绪。', 503)
-        request = {'parameters': parameters, 'layout': self._layout}
-        self._job = asyncio.ensure_future(asyncio.to_thread(solve, install, request))
-        self._requested_parameters = parameters
-        self._status, self._message = 'solving', 'PhysX 正在计算抓放轨迹。'
+        self._request = {'parameters': parameters, 'layout': self._layout, 'antiSway': anti_sway, 'compare': compare}
+        self._job = asyncio.ensure_future(asyncio.to_thread(_solve_replays, install, self._request))
+        self._auto_next = False
+        self._status = 'solving'
+        self._message = 'PhysX 正在计算两组防摇对比轨迹。' if compare else 'PhysX 正在计算抓放轨迹。'
 
     def _collect_job(self):
         if self._job is None or not self._job.done():
             return False
         job, self._job = self._job, None
-        parameters, self._requested_parameters = self._requested_parameters, None
+        request, self._request = self._request, None
         try:
-            trajectory = job.result()
-            if parameters is None:
+            layers, comparison = job.result()
+            if request is None:
                 return False
-            self._replace_layer(make_motion_layer(self.stage, trajectory))
-            self._parameters = parameters
-            self._reset()
-            self._status = 'playing'
+            if get_layout(self.stage) != request['layout']:
+                raise ValueError('求解期间抓箱场景已变化，请重新求解。')
+            self._layers, self._comparison = layers, comparison
+            self._parameters = request['parameters']
+            self._play_take(request['antiSway'])
+            self._auto_next = request['compare']
         except asyncio.CancelledError:
             pass
         except (Sim2RealError, ValueError) as error:
-            if parameters is not None:
+            if request is not None:
                 self._status, self._message = 'error', str(error)
         except Exception:
-            if parameters is not None:
+            if request is not None:
                 LOGGER.exception('Could not install the Sim2Real stream replay')
                 self._status, self._message = 'error', '未能载入抓箱轨迹，请查看应用控制台。'
         return True
+
+    def _play_take(self, anti_sway, from_stop=False):
+        layer = self._layers[anti_sway]
+        if layer is not self._layer:
+            self._replace_layer(layer)
+        self._anti_sway = anti_sway
+        self._auto_next = False
+        self._current_time = self._peak_sway = 0.0
+        start = max(0., self._comparison['on' if anti_sway else 'off']['stopS'] - 2.) if from_stop else 0.
+        self._seek(start)
+        self._status, self._message = 'playing', ''
 
     def _replace_layer(self, layer):
         with Sdf.ChangeBlock():
@@ -200,7 +249,10 @@ class Simulation:
             return
         self._seek(min(self._duration, self._current_time + dt))
         if self._current_time >= self._duration:
-            self._status = 'complete'
+            if self._auto_next:
+                self._play_take(True)
+            else:
+                self._status = 'complete'
 
     def close(self):
         if self._status == 'closed':
@@ -212,7 +264,9 @@ class Simulation:
                     self._job.exception()
             else:
                 self._job.cancel()
-            self._job = self._requested_parameters = None
+            self._job = self._request = None
+        self._layers.clear()
+        self._comparison = None
         if self._layer is None:
             return
         start, end = self._original_range

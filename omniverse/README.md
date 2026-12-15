@@ -18,6 +18,30 @@ Rebuild the site layers with `scripts/build_waigaoqiao_kit.py` using a Python en
 
 The full-size CAD comparison scenes are in `scenes/waigaoqiao_cad_review/`. Open `waigaoqiao_survey_operational.usda` for six 20-foot containers in 1C/45 or `waigaoqiao_cad_1c46.usda` for one 40-foot container in 1C/46. Both use the surveyed bay boundaries. The 20-foot pose preserves the supplied CAD spreader assembly. The 40-foot pose translates the two telescoping ends by 3.066 m each as a static comparison. The four original lock-shaped parts hover 0.25 m above the box for inspection.
 
+## Waisi environment
+
+Open `scenes/waisi.usda` to see the populated site, river, bridges, quay fittings, weathered yard pavement and shoreline. Four additional layers cover the H and T blocks (`waisi_west`), southern stacks and inspection apron (`waisi_south`), parking south of 4J (`waisi_parking_detail`) and buildings (`waisi_facades`). The decorative stacks, parked trailers, quay fixtures and river traffic are static scenery. The operating inventory and surveyed truck lanes remain in the underlying site layers.
+
+The root layer sets daylight and distance haze for the main Kit viewport. The dome uses [Sunflowers (Pure Sky)](https://polyhaven.com/a/sunflowers_puresky) by Sergej Majboroda and Jarod Guest (Poly Haven, CC0). Keep the original `scenes/waisi_environment/sunflowers_puresky_4k.hdr` with the scene. Its sun provides the direct lighting, so the separate daytime sun is disabled.
+
+To regenerate the visual layers after updating `outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda`, run these commands in order from the project root with OpenUSD (`pxr`), NumPy and Pillow. The south builder also requires Shapely 2.1 or newer for constrained triangulation. The west layer references trees in the environment layer. Both stack builders reuse the yard wear materials. Keep these dependencies enabled when viewing the detailed blocks.
+
+The final builder reads the current Waisi inventory and the RTG220 yard crop. Run it again after changing either layout. It writes the door geometry, painted numbers and yellow corner lines to `waisi_markings.usdc` and `sim2real_rtg220_markings.usdc`. Both use `waisi_stencils.png`. SPTU numbers and door capacity tables are illustrative. Job numbers supersede the simulated numbers during transfers.
+
+```powershell
+python omniverse/scripts/build_waisi_environment.py
+python omniverse/scripts/build_waisi_yard_wear.py
+python omniverse/scripts/build_waisi_bridges.py
+python omniverse/scripts/build_waisi_quay_detail.py
+python omniverse/scripts/build_waisi_river.py
+python omniverse/scripts/build_waisi_west.py
+python omniverse/scripts/build_waisi_south.py
+python omniverse/scripts/build_waisi_parking_detail.py
+python omniverse/scripts/build_waisi_facades.py
+python omniverse/scripts/build_waisi_markings.py
+python -m pytest tests/test_waisi_environment_usd.py tests/test_waisi_markings.py
+```
+
 ## Agent panel
 
 The Smart Port Composer app and `scripts/launch_isaac_sim_project.py` load

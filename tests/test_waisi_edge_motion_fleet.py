@@ -22,6 +22,101 @@ def test_scene_timing_counts_only_updates_with_new_poses():
                                         samples=4, last_changed=75)
 
 
+def test_parked_and_job_cranes_share_thicker_wire_and_bogie_details():
+    Usd = pytest.importorskip('pxr.Usd')
+    from pxr import Sdf, UsdGeom
+    from waigaoqiao_iecs_edge_rtgs import EdgeYardInstances
+    from waisi_crane_detail import RTG_DIAMETER_M, STS_DIAMETER_M
+
+    stage = Usd.Stage.Open(str(ROOT/'omniverse/scenes/waisi.usda'))
+    for crane in stage.GetPrimAtPath('/World/ImportedCranes').GetChildren():
+        assert crane.GetChild('BogieGuards').IsDefined()
+        cable = crane.GetChild('HongKongSpreader').GetChild('SuspensionCables')
+        assert cable.GetAttribute('widths').Get()[0] == pytest.approx(STS_DIAMETER_M * 1000)
+    operating = '/World/SurveyYardRTGs/RTG_4C/Operating'
+    for parent in ('/SurveyYardCompactRTGModel', '/SurveyYardRTGModel', operating):
+        structure = stage.GetPrimAtPath(parent+'/Structure')
+        assert structure.GetChild('BogieGuards').IsDefined() or structure.GetChild('BogieGuards').IsAbstract()
+    wire = stage.GetPrimAtPath(operating+'/Ropes').GetAttribute('points').Get()
+    for start in range(0, len(wire), 6):
+        assert (wire[start]-wire[start+3]).GetLength() == pytest.approx(RTG_DIAMETER_M, abs=.00001)
+    fleet = EdgeYardInstances(stage, Sdf.Layer.CreateAnonymous(), '/World/WaigaoqiaoEdgeFleet', iso20=True)
+    gears = fleet.authoring.GetPrimAtPath(fleet.path.AppendPath('Frame/BogieGuards'))
+    assert gears.IsDefined() and not gears.IsAbstract() and gears.IsA(UsdGeom.Mesh)
+    for i in range(len(fleet.cable_ends)):
+        mesh = fleet.authoring.GetPrimAtPath(fleet.path.AppendPath(f'Cables{i+1}/Ropes'))
+        assert mesh.GetAttribute('points').Get() == wire
+
+
+@pytest.mark.parametrize('iso20', [True, False])
+def test_rtg_reeving_terminates_on_actual_sheaves_and_trolley_at_full_stroke(iso20):
+    Usd = pytest.importorskip('pxr.Usd')
+    from pxr import Gf, Sdf, UsdGeom
+    from types import SimpleNamespace
+    from waigaoqiao_iecs_edge_rtgs import EdgeYardInstances
+    from rtg_cad_telescope import LOCK_PITCH
+
+    stage = Usd.Stage.Open(str(ROOT/'omniverse/scenes/waisi.usda'))
+    fleet = EdgeYardInstances(stage, stage.GetSessionLayer(), '/World/WaigaoqiaoEdgeFleet', iso20=iso20)
+    site = SimpleNamespace(rig=Sdf.Path('/World/SurveyYardRTGs/RTG_4C'), station=1.)
+    fleet.mount('yard', site)
+    fleet.ready()
+    root = stage.GetPrimAtPath(fleet.path)
+    trolley = UsdGeom.Mesh(root.GetChild('Trolley').GetChild('Trolley'))
+    body = root.GetChild('Spreader').GetChild('Spreader').GetChild('Body')
+    sheaves = [Gf.Vec3d(p) for p in body.GetAttribute('points').Get() if p[2] > 15.45]
+    assert max(abs(p[1]-fleet.datum[1]) for p in sheaves) == pytest.approx(2.169, abs=.001)
+    if iso20:
+        seats = [seat[1] for _, seat, _ in fleet.lock_heads]
+        assert max(seats) - min(seats) == pytest.approx(LOCK_PITCH[20], abs=.002)
+
+    # The drum cable exits lie inside the CAD faces, not at their vertices.
+    # Project to the actual triangle fan to obtain fixed upper anchors.
+    vertices = [Gf.Vec3d(p) for p in trolley.GetPointsAttr().Get()]
+    indices = trolley.GetFaceVertexIndicesAttr().Get()
+    faces = []
+    start = 0
+    for count in trolley.GetFaceVertexCountsAttr().Get():
+        face = indices[start:start+count]
+        if count >= 3 and max(vertices[i][2] for i in face) > 19.6:
+            faces.extend((vertices[face[0]], vertices[face[i]], vertices[face[i+1]])
+                         for i in range(1, count-1))
+        start += count
+
+    def drum_anchor(point):
+        for a, b, c in faces:
+            u, v, w = b-a, c-a, point-a
+            n = Gf.Cross(u, v)
+            area = Gf.Dot(n, n)
+            if area < 1e-14 or abs(Gf.Dot(w, n)) > .0001 * area**.5:
+                continue
+            x = Gf.Dot(Gf.Cross(w, v), n)/area
+            y = Gf.Dot(Gf.Cross(u, w), n)/area
+            if min(x, y, 1.-x-y) >= -.0001:
+                return a + x*u + y*v
+        pytest.fail(f'Missing trolley attachment at {point}')
+
+    anchors = []
+    for i in range(len(fleet.cable_ends)):
+        mesh = UsdGeom.Mesh(root.GetChild(f'Cables{i+1}').GetChild('Ropes'))
+        points = mesh.GetPointsAttr().Get()
+        # Each prototype draws only the indexed ropes for its winch height.
+        for offset in sorted({idx//12 * 12 for idx in mesh.GetFaceVertexIndicesAttr().Get()}):
+            top, bottom = [sum((Gf.Vec3d(p) for p in points[j:j+6]), Gf.Vec3d(0.))/6.
+                           for j in (offset, offset+6)]
+            wheel = min(sheaves, key=lambda p: (p-bottom).GetLength())
+            anchors.append((3+i, top, bottom, drum_anchor(top), wheel))
+    assert len(anchors) == 8
+    t = Usd.TimeCode.Default()
+    for shift, cross, lift in ((0., 0., 0.), (-40., -10.5, -13.), (40., 7.8, 2.)):
+        fleet.move_metres('yard', shift, cross, lift, 90.)
+        fleet.flush()
+        matrices = fleet.inst.ComputeInstanceTransformsAtTime(t, t)
+        for index, top, bottom, drum, wheel in anchors:
+            assert Gf.IsClose(matrices[index].Transform(top), matrices[1].Transform(drum), .0005)
+            assert Gf.IsClose(matrices[index].Transform(bottom), matrices[2].Transform(wheel), .0005)
+
+
 def test_detailed_quay_fleet_copies_complete_cached_gear_with_materials():
     Usd = pytest.importorskip('pxr.Usd')
     from pxr import Gf, Sdf, Tf, UsdGeom, UsdShade
@@ -80,6 +175,11 @@ def test_detailed_quay_fleet_copies_complete_cached_gear_with_materials():
                                   actor.ends[index * 2] + cart + raised, .0002)
                 assert Gf.IsClose(transform.Transform(Gf.Vec3d(0., 0., 1.)),
                                   actor.ends[index * 2 + 1] + cart, .0002)
+        actors[0].set_axes(*[v + d for v, d in zip(actors[0].last_axes, (0., 1., 0.))])
+        assert not fleet.groups['Cables'].shape_dirty
+        assert {k for k, v in fleet.groups.items() if v.pose_dirty} == {'Trolley', 'Cables'}
+        fleet.flush()
+        assert not any(g.pose_dirty or g.shape_dirty for g in fleet.groups.values())
     finally:
         listener.Revoke()
         EdgeMotionScene.close(SimpleNamespace(stage=stage, layer=layer))
@@ -154,7 +254,7 @@ def test_every_quay_render_group_matches_its_device_anchors_and_suspension_ends(
         points = prototype.GetPointsAttr().Get()
         assert len(points) == 16 and len(prototype.GetFaceVertexCountsAttr().Get()) == 8
         assert {p[2] for p in points} == {0., 1.}
-        assert max(abs(p[0]) for p in points) > 0
+        assert max(abs(p[0]) for p in points) == pytest.approx(.040)
         for group, index, local, expected in anchors:
             base = fleet.parts.library.GetAttributeAtPath('/'+group+'.iecs:bakedBasis').default
             observed = local * base * draws[group][index]
