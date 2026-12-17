@@ -127,7 +127,9 @@ def bake(trajectory_file=None):
     if not motion.Export(str(MOTION)):
         raise RuntimeError(f'Unable to write {MOTION}')
     stage = Sdf.Layer.FindOrOpen(str(SCENE)) if SCENE.exists() else Sdf.Layer.CreateNew(str(SCENE))
-    stage.subLayerPaths = [MOTION.name, BASE.name]
+    # Rebaking the aligned landing must preserve the independent markings layer.
+    overlays = [name for name in stage.subLayerPaths if name not in (MOTION.name, BASE.name)]
+    stage.subLayerPaths = [*overlays, MOTION.name, BASE.name]
     stage.defaultPrim = 'World'
     stage.startTimeCode = 0
     stage.endTimeCode = motion.endTimeCode

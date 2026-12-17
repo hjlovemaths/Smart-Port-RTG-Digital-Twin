@@ -300,6 +300,10 @@ class EquipmentLabels:
         """Yield between USD actors so a registry pass can span render ticks."""
         actors, found = [], {}
         for key, category, prim, record in equipment(self.stage):
+            if category == 'vehicle' and attribute(prim, 'smartPort:simulated'):
+                # A replay owns its temporary numbers. Do not add them to the
+                # permanent mixed fleet or create duplicate parking actors.
+                continue
             actors.append((key, category, prim, record))
             if key not in self.registered:
                 item = dict(scene_id=key, number=key, category=category)

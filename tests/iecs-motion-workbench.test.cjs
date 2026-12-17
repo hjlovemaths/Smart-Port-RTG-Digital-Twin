@@ -35,19 +35,21 @@ function installFixture() {
   const active = {...idle, running:true, speed:10,
     external:{mode:'edge_motion_fleet', role:'device', status:'running', phase:'运行中', fleet_76}};
   const jobs = {...idle, speed:1, running:true, external:{
-    mode:'edge_protocol_fleet', phase:'等待 IECS 作业脚本', fleet_76,
+    mode:'edge_protocol_fleet', status:'waiting', phase:'等待 IECS 作业脚本', fleet_76,
     registry_devices:{AIV27:{registry_number:'车管-027'}}, job_batch:{total:0, orders:[]}
   }};
   window.finishProtocolJob = () => {
     Object.assign(devices.find(d => d.id === 'AIV03'), {
-      role:'AIV', source:'PARK-AIV03', progress:0, traffic_wait:'等待倒车入位车辆',
+      role:'AIV', vehicle_type:'aiv', source:'PARK-AIV03', progress:0, traffic_wait:'等待倒车入位车辆',
     });
     jobs.external.job_batch = {status:'running',total:5,completed:3,running:1,queued:1,failed:0,
+      coordinated:true, prepositioned_count:2, prepositioned_s:23.5,
       orders:[{id:'IECS76-TEST',flow:'gate_out',external_vehicle:'EXT-001',container:'TEST0000001',
         phase:'已出场',status:'completed'},
       {id:'IECS76-QU27',flow:'transfer',vehicle:'AIV27',container:'TEST0000027',
         phase:'等待可用资源',wait_reason:'等待场桥',status:'queued'},
-      {id:'IECS76-OUT3',flow:'load',vehicle:'AIV03',status:'running',wait_reason:'等待倒车入位车辆'},
+      {id:'IECS76-OUT3',flow:'load',vehicle:'AIV03',status:'running',wait_reason:'等待倒车入位车辆',
+        crane_prep:{crane:'RTG09',ready:false}},
       {id:'IECS76-IN1',flow:'unload',vehicle:'AIV01',status:'completed'},
       {id:'IECS76-IN2',flow:'gate_in',external_vehicle:'EXT-002',status:'completed'}]};
   };
@@ -68,7 +70,22 @@ function installFixture() {
     if (url === '/api/iecs/external/command') {
       const {action} = JSON.parse(options.body);
       window.actions.push(action);
-      current = action === 'stop' ? idle : action === 'start_edge_jobs' ? jobs : active;
+      if (action === 'dispatch_edge_jobs') window.finishProtocolJob();
+      else if (action === 'start_aiv_scale') {
+        current = structuredClone(jobs);
+        const ext = current.external;
+        ext.aiv_scale = {status:'waiting', total:1000, completed:0, wave:0, waves:20, wave_size:50, concurrent_limit:24};
+        ext.job_batch = {orders:[]};
+        Object.assign(ext.fleet_76, {aiv_only:true, ready:true, online:96, total:96});
+      } else if (action === 'dispatch_aiv_scale') {
+        Object.assign(current.external.aiv_scale, {status:'running', wave:3, completed:123});
+      } else if (action === 'aiv_pause') current.external.status = 'paused';
+      else if (action === 'aiv_resume') current.external.status = 'running';
+      else if (action === 'aiv_finish_wave') current.external.aiv_scale.stop_requested = true;
+      else {
+        current = action === 'stop' ? idle : action === 'start_edge_jobs' ? jobs : active;
+        if (action === 'start_edge_jobs') Object.assign(fleet_76, {ready:true, online:76});
+      }
     } else if (url === '/api/iecs/command') {
       const args = JSON.parse(options.body);
       window.focused.push(args);
@@ -105,9 +122,12 @@ async function exerciseWorkbench() {
     await click('[data-link="stop"]');
     result.closed = details.hidden && !details.open && !start.disabled;
     await click('[data-link="start_edge_jobs"]');
-    result.awaitingJobs = get('[data-link-details]').textContent.includes('等待 IECS 脚本派单') &&
+    result.awaitingJobs = get('[data-link-details]').textContent.includes('混编调度') &&
       !get('[data-task-section]').hidden && get('[data-link="start_edge_jobs"]').disabled;
-    window.finishProtocolJob();
+    const dispatchJobs = get('[data-link="dispatch_edge_jobs"]');
+    result.canDispatch = !dispatchJobs.hidden && !dispatchJobs.disabled;
+    await click('[data-link="dispatch_edge_jobs"]');
+    result.duplicateBlocked = dispatchJobs.disabled;
     await new Promise(resolve => setTimeout(resolve, 1600));
     result.completedJob = get('[data-orders]').textContent;
     result.exitWait = get('[data-link-details]').textContent;
@@ -136,7 +156,19 @@ async function exerciseWorkbench() {
     window.finishProtocolBatch();
     await new Promise(resolve => setTimeout(resolve, 950));
     await click('[data-link="stop"]');
-    result.actions = window.actions;
+    result.actions = [...window.actions];
+    await click('[data-link="start_aiv_scale"]');
+    const launch = get('[data-link="dispatch_aiv_scale"]');
+    result.scaleReady = !launch.hidden && !launch.disabled && get('[data-link="dispatch_edge_jobs"]').hidden;
+    result.scalePlan = get('[data-scale-plan]').textContent;
+    await click('[data-link="dispatch_aiv_scale"]');
+    result.scaleProgress = get('[data-scale-progress]').value;
+    result.scaleRunning = get('[data-link="stop"]').disabled && launch.hidden;
+    await click('[data-link="aiv_pause"]');
+    result.resume = !get('[data-link="aiv_resume"]').hidden;
+    await click('[data-link="aiv_resume"]');
+    await click('[data-link="aiv_finish_wave"]');
+    result.scaleStopping = get('[data-scale-status]').textContent;
     get('#result').textContent = JSON.stringify(result);
   } catch (error) { get('#result').textContent = JSON.stringify({error:String(error)}); }
 }
@@ -154,7 +186,15 @@ test('76-device IECS workbench starts and stops separately and identifies discon
       {encoding:'utf8', timeout:20000, windowsHide:true, stdio:['ignore','pipe','pipe']});
     const result = JSON.parse(html.match(/<output id="result">([^<]+)<\/output>/)[1]);
     assert.equal(result.error, undefined);
-    assert.deepEqual(result.actions, ['start_edge_fleet', 'stop', 'start_edge_jobs', 'stop']);
+    assert.deepEqual(result.actions, ['start_edge_fleet', 'stop', 'start_edge_jobs', 'dispatch_edge_jobs', 'stop']);
+    assert.ok(result.canDispatch && result.duplicateBlocked);
+    assert.ok(result.scaleReady && result.scaleRunning && result.resume);
+    assert.match(result.scalePlan, /每轮 50 单，最多 24 单并发/);
+    assert.equal(result.scaleProgress, 123);
+    assert.equal(result.scaleStopping, '完成本轮后停止');
+    assert.match(result.completedJob, /RTG09 空吊具提前对位/);
+    assert.match(result.exitWait, /AIV 1\/1 辆执行中/);
+    assert.match(result.exitWait, /与行车重叠 23.5 仿真秒/);
     assert.ok(result.awaitingJobs);
     assert.match(result.completedJob, /IECS76-TEST · 外车提箱出场 · 已完成 · TEST0000001 · EXT-001 · 已出场/);
     assert.match(result.completedJob, /IECS76-QU27 · 场内转栈 · 排队中 · TEST0000027 · 车管-027 · 等待场桥/);

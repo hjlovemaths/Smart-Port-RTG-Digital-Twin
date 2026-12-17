@@ -14,6 +14,8 @@
     metersPerUnit = 1
     upAxis = "Z"
     subLayers = [
+        @waisi_vehicle_fittings.usdc@,
+        @waisi_container_fittings.usdc@,
         @waisi_crane_finishes.usdc@,
         @waisi_markings.usdc@,
         @waisi_vessel_detail.usdc@,
@@ -33,6 +35,10 @@
         @../../outputs/waigaoqiao_blender/Waigaoqiao_Kit.usda@
     ]
 )
+
+# Older fittings layers authored a concrete parent for the unscaled CAD sources.
+# Keep them reference-only, including when this stage is opened directly by IECS.
+class "ParkingVehicleAssets" {}
 
 over "World"
 {
@@ -84,6 +90,12 @@ over "World"
             )
             {
                 custom bool smartPort:preparedOperatingModel = true
+
+                def Xform "RTK" (
+                    prepend references = @./rtg220_hit_rtk.usdc@
+                )
+                {
+                }
             }
         }
     }

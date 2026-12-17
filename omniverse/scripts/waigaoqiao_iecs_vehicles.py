@@ -143,14 +143,23 @@ class SurveyFleet:
         # Keep the surveyed deck frame for motion, cargo, and route clearance.
         self.parking_frame = None
         self.aiv_frame = None
+        self.aiv_deck_height = self.deck_height
         if stage.GetPrimAtPath(AIV_MODEL):
             from port_registered_parking import aiv_frame
             self.aiv_frame = aiv_frame(stage)
+            # Fitted AIVs carry the box on the raised twistlock pads. Legacy
+            # surveys only have a flat top panel in the original Y-up CAD.
+            pads = stage.GetPrimAtPath(AIV_MODEL).GetAttribute('vehicle:deckHeightM').Get()
+            self.aiv_deck_height = pads or self.aiv_frame.Transform(Gf.Vec3d(0., 243.2, 0.))[2]
         self.beacon_mount = None
         parked = stage.GetPrimAtPath(PARKING_PATH + "/TruckFleet/T001/Body")
         if parked and stage.GetPrimAtPath(PARKING_MODEL):
             deck = self._pose(Gf.Vec3d(0., PARKING_DECK_OFFSET, self.deck_height), -math.pi / 2)
-            self.parking_frame = UsdGeom.Xformable(parked).GetLocalTransformation() * deck.GetInverse()
+            frame = UsdGeom.Xformable(parked).GetLocalTransformation()
+            pads = stage.GetPrimAtPath(PARKING_MODEL).GetAttribute('vehicle:deckHeightM').Get()
+            if pads:
+                frame *= Gf.Matrix4d().SetScale(Gf.Vec3d(1., 1., self.deck_height / pads))
+            self.parking_frame = frame * deck.GetInverse()
             if roof := UsdGeom.Mesh.Get(stage, PARKING_MODEL + "/Components/Roof"):
                 low, high = roof.GetExtentAttr().Get()
                 center = (low + high) * .5
@@ -204,6 +213,7 @@ class SurveyFleet:
             existing = self._live_stage.GetPrimAtPath(path)
             if existing and existing.IsDefined():
                 raise ValueError(f"集卡场景编号重复：{vehicle_id}")
+        deck_height = self.deck_height
         with Usd.EditContext(self.stage, self.layer):
             prim = UsdGeom.Xform.Define(self.stage, path).GetPrim()
             scene_id = registry_profile["scene_id"] if registry_profile else vehicle_id
@@ -211,11 +221,16 @@ class SurveyFleet:
                 body = UsdGeom.Xform.Define(self.stage, path + "/Body")
                 body.SetXformOpOrder([])
                 if registry_profile and registry_profile['vehicle_type'] == 'aiv' and self.aiv_frame is not None:
-                    deck = self._pose(Gf.Vec3d(0., 0., self.deck_height), -math.pi / 2)
+                    deck_height = self.aiv_deck_height
+                    deck = self._pose(Gf.Vec3d(0., 0., deck_height), -math.pi / 2)
                     body.GetPrim().GetReferences().AddInternalReference(AIV_MODEL)
-                    body.AddTransformOp(opSuffix='aivFrame').Set(self.aiv_frame * deck.GetInverse())
-                    mount = deck.GetInverse().Transform(Gf.Vec3d(0., -6.2, self.deck_height + .33))
-                    prim.CreateAttribute('vehicle:beaconMountLocal', Sdf.ValueTypeNames.Double3).Set(mount)
+                    frame = self.aiv_frame * deck.GetInverse()
+                    body.AddTransformOp(opSuffix='aivFrame').Set(frame)
+                    # The two recessed end shelves are at Y=241.84 in the
+                    # Y-up CAD, well below the raised cargo supports.
+                    for attr, x in (('beaconMountLocal', 904.), ('rearBeaconMountLocal', -904.)):
+                        mount = frame.Transform(Gf.Vec3d(x, 241.84, 0.))
+                        prim.CreateAttribute('vehicle:' + attr, Sdf.ValueTypeNames.Double3).Set(mount)
                 elif self.parking_frame is not None:
                     # Reference the same clean prototype as the parked trucks.
                     # Numbers, cargo, and status lights remain per vehicle.
@@ -261,7 +276,8 @@ class SurveyFleet:
             map_record = UsdGeom.Xform.Define(self.stage, "/World/PortMapData/Equipment/" + name).GetPrim()
             map_record.CreateAttribute("smartPort:deviceId", Sdf.ValueTypeNames.String, custom=True).Set(scene_id)
             map_record.CreateRelationship("smartPort:geometry", custom=True).SetTargets([prim.GetPath()])
-        self.vehicles[vehicle_id] = {"prim": prim, "cargo": None, "pose_spec": _world_pose_spec(self.stage, self.layer, prim)}
+        self.vehicles[vehicle_id] = {"prim": prim, "cargo": None, "deck_height": deck_height,
+                                     "pose_spec": _world_pose_spec(self.stage, self.layer, prim)}
         self.move(vehicle_id, deck_floor_xyz, heading_rad)
         return prim
 
@@ -288,8 +304,17 @@ class SurveyFleet:
     def deck(self, vehicle_id):
         return Gf.Vec3d(self.vehicles[vehicle_id]["floor"])
 
+    def deck_height_for(self, vehicle_id):
+        """Ground-to-seat distance, including truck stops planned before gate entry."""
+        return self.vehicles.get(vehicle_id, {}).get('deck_height', self.deck_height)
+
     def short_slot_forward(self, slot):
-        """Distance ahead of the deck centre for an authored ISO20 seat."""
+        """Signed distance to the short box centre, not its corner casting."""
+        truck = self.stage.GetPrimAtPath(TRUCK)
+        offset = truck.GetAttribute('vehicle:shortSlotOffsetM').Get()
+        if offset is not None and slot.lower() in ('front', 'rear'):
+            return offset if slot.lower() == 'front' else -offset
+        # Legacy survey stages only provide the two original seat markers.
         seat = self.stage.GetPrimAtPath(f"{TRUCK}/ContainerSeat/ISO20_{slot.title()}")
         if not seat:
             raise ValueError(f"集卡模型缺少 20 尺 {slot} 箱位")

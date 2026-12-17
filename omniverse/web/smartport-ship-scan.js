@@ -28,6 +28,7 @@
   const fmt = n => n == null ? '—' : n.toFixed(2);
   const pair = (a, b, unit) => fmt(a) + ' / ' + fmt(b) + ' ' + unit;
   let active = false, loading = false, playing = false;
+  let scanRequest;
   let run, counts, index = 0, mode = 'scene', startTime, requestId;
   let camera = 'overview', shown = null, wanted = null, frameError = null;
   let renderer = 'usd', viewer = null, loadedRun = null, loadingUsd = false, fraction = 0;
@@ -176,7 +177,7 @@
 
   async function requestJpeg(job) {
     if (!job.renderId) throw Object.assign(Error('缺少渲染任务，请重新扫描。'), {status: 410});
-    const response = await fetch('/api/sim2real/ship-frame', {
+    const response = await window.sim2realFetch('/api/sim2real/ship-frame', {
       method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({renderId: job.renderId, index: job.index, camera: job.camera}),
@@ -481,7 +482,8 @@
   }
 
   async function solve(parameters, autoplay = false) {
-    if (loading) return;
+    if (!active || loading) return;
+    const current = scanRequest = new AbortController();
     loading = true;
     lastScan = parameters;
     run = null;
@@ -503,28 +505,33 @@
     pause();
     autoplayAfterScan = autoplay;
     try {
-      const response = await fetch('/api/sim2real/ship-scan', {
+      const response = await window.sim2realFetch('/api/sim2real/ship-scan', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: {'Content-Type': 'application/json'}, body: JSON.stringify(parameters)
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify(parameters), signal: current.signal
       });
       if (response.status === 401 || (response.redirected && new URL(response.url).pathname === '/login')) {
         location.replace('/login');
         return;
       }
       const result = await response.json().catch(() => null);
+      if (scanRequest !== current) return;
       if (!response.ok || !result?.frames?.length) {
         throw Error(result?.detail || '船扫接口不可用，请检查 Kit 服务是否已更新。');
       }
       applyRun(result);
     } catch (failure) {
+      if (scanRequest !== current) return;
       write('error', failure.message);
       get('error').hidden = false;
       write('subtitle', '扫描任务未就绪');
       write('loading', '未能生成扫描帧，请重试。');
     } finally {
-      loading = false;
-      get('loading').hidden = !!run;
-      updateControls();
+      if (scanRequest === current) {
+        scanRequest = null;
+        loading = false;
+        get('loading').hidden = !!run;
+        updateControls();
+      }
     }
     if (run && active && autoplayAfterScan && get('error').hidden && !document.hidden) play();
     else draw();
@@ -631,10 +638,13 @@
   get('seek').addEventListener('input', () => seek(get('seek').valueAsNumber));
   for (const ext of ['csv', 'ply']) get(ext).addEventListener('click', () => download(ext));
   function suspend() {
+    scanRequest?.abort();
+    scanRequest = null;
+    loading = false;
+    pending.clear();
     discardFrames();
     pause();
   }
-  document.addEventListener('visibilitychange', () => document.hidden ? suspend() : draw());
   function releaseUsd() {
     const previous = viewer;
     viewer = loadedRun = null;
@@ -646,7 +656,6 @@
     if (smooth()) useFallback();
   });
   window.addEventListener('pagehide', event => {
-    suspend();
     if (!event.persisted) releaseUsd();
   });
   new ResizeObserver(draw).observe(get('canvas').parentElement);
@@ -654,7 +663,7 @@
     setActive(visible) {
       active = visible;
       if (!active) suspend();
-      else if (!run) solve({});
+      else if (!run) solve(lastScan);
       else draw();
     }
   };

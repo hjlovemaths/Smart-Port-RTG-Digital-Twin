@@ -251,61 +251,61 @@ def Xform "World"
                 ]
 
                 def Mesh "C20_oxide_red" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C20_oxide_red>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C20_oxide_red>
                 )
                 {
                 }
 
                 def Mesh "C20_warm_gray" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C20_warm_gray>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C20_warm_gray>
                 )
                 {
                 }
 
                 def Mesh "C20_faded_teal" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C20_faded_teal>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C20_faded_teal>
                 )
                 {
                 }
 
                 def Mesh "C20_sand_yellow" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C20_sand_yellow>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C20_sand_yellow>
                 )
                 {
                 }
 
                 def Mesh "C20_dark_navy" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C20_dark_navy>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C20_dark_navy>
                 )
                 {
                 }
 
                 def Mesh "C40_weathered_blue" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C40_weathered_blue>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C40_weathered_blue>
                 )
                 {
                 }
 
                 def Mesh "C40_oxide_red" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C40_oxide_red>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C40_oxide_red>
                 )
                 {
                 }
 
                 def Mesh "C40_warm_gray" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C40_warm_gray>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C40_warm_gray>
                 )
                 {
                 }
 
                 def Mesh "C40_faded_teal" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C40_faded_teal>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C40_faded_teal>
                 )
                 {
                 }
 
                 def Mesh "C40_dark_navy" (
-                    prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C40_dark_navy>
+                    prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C40_dark_navy>
                 )
                 {
                 }
@@ -320,7 +320,7 @@ def Xform "World"
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
 
             def Mesh "Model" (
-                prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_Population.usdc@</World/PortPopulation/Models/C20_faded_teal>
+                prepend references = @waisi_container_fittings.usdc@</World/PortPopulation/Models/C20_faded_teal>
             )
             {
             }
@@ -330,6 +330,12 @@ def Xform "World"
             prepend references = @../../outputs/waigaoqiao_blender/Waigaoqiao_YardRTG_Operating.usdc@</SurveyYardOperatingRTGModel>
         )
         {
+            def Xform "RTK" (
+                prepend references = @./rtg220_hit_rtk.usdc@
+            )
+            {
+            }
+
             over "Spreader"
             {
                 custom int smartPort:spreaderSizeFt = 20
@@ -756,6 +762,28 @@ def Xform "World"
             {
                 matrix4d xformOp:transform = ( (1.94, 0, 0, 0), (0, 2.869277961302501, 0, 0), (0, 0, 2.4, 0), (2.3126602177736544e-7, 1.5027838396879667, -0.3360000014305168, 1) )
                 uniform token[] xformOpOrder = ["xformOp:transform"]
+            }
+
+            def Xform "DeckLocks"
+            {
+                double3 xformOp:translate = (0, 0, 1.3785)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def Xform "Pair0" (
+                    prepend references = @./waisi_vehicle_fittings.usdc@</DeckLockAssets/Pair>
+                )
+                {
+                    double3 xformOp:translate = (0, -4.4615, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+
+                def Xform "Pair1" (
+                    prepend references = @./waisi_vehicle_fittings.usdc@</DeckLockAssets/Pair>
+                )
+                {
+                    double3 xformOp:translate = (0, 1.3915, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
             }
 
             def Cube "DispatchBeacon" (

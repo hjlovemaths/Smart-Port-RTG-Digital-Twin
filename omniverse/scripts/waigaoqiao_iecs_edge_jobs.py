@@ -3,6 +3,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from itertools import combinations
+import logging
 import math
 from threading import Event
 import time
@@ -123,7 +124,7 @@ class EdgeRoadLayout:
         for attr in ('_lane_cells', '_routes', '_links', '_lane_allowed', '_fixture_cost'):
             setattr(self.roads, attr, getattr(self.roads, attr).copy())
         self.legs = {}
-        self.traffic = EdgeRoadTraffic(_in_truck_parking, reserve_legs=True)
+        self.traffic = EdgeRoadTraffic(getattr(scene, 'parking_test', _in_truck_parking), reserve_legs=True)
         self.quay_lanes = EdgeQuayLanes(self)
         self.quay_lanes.stops_by_crane = scene.quay_lanes.stops_by_crane.copy()
 
@@ -363,9 +364,10 @@ class EdgeRoadLayout:
 class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
     detailed_quay_hoist = True
     yard_iso20 = True
-    def __init__(self, stage, registry_store=None, road_executor=None):
+    def __init__(self, stage, registry_store=None, road_executor=None, scale_profiles=None):
         super().__init__(stage)
         self.road_executor = road_executor
+        self.scale_profiles = scale_profiles
         self.registry = EdgeEquipmentBinding(stage, self.layer, registry_store) if registry_store is not None else None
         self.stops, self.legs, self.scene_faults = {}, {}, {}
         self.truck_commands = {}
@@ -378,6 +380,10 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
         self.loads = {}
         self.offloaded_orders = set()
         self.cleared_trucks = set()
+        self.paired_drives = {}
+        self.prepared_seconds = {}
+        self.preparation_start = {}
+        self.preparing_cranes = {}
         self.boxes = {}
         self.truck_box_sources = {}
         self.truck_numbers = {}
@@ -452,9 +458,17 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                             self.bay_stops[key, f'{site.id}{number:02}'] = dock
             yield
 
-        homes = self.roads.workbench_parking_homes(GROUPS['AIV'])
+        if self.scale_profiles:
+            from waisi_aiv_parking import parking_homes, in_parking, mark_bays
+            self.prepare_phase = '正在标定双侧 AIV 车位和出入口'
+            self.parking_test = in_parking
+            mark_bays(self.stage, self.layer)
+            homes = parking_homes(self.roads)
+        else:
+            self.parking_test = _in_truck_parking
+            homes = self.roads.workbench_parking_homes(GROUPS['AIV'])
         self.stops.update((f'AIV{i:02}', pose) for i, (_, pose) in enumerate(homes, 1))
-        if self.road_executor is not None:
+        if self.road_executor is not None and not self.scale_profiles:
             # The compiler only needs surveyed stops. Registry I/O and the
             # visible truck models can finish while it calculates road legs.
             registered = self.first_batch_registered
@@ -468,12 +482,16 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
             aliases.update({f'EXT-{i:03}': 'external_truck' for i in range(1, 5)})
             yield from self.registry.prepare(self, aliases)
             yield
-        self.prepare_phase = '正在绑定停车场集卡模型'
-        self.traffic = EdgeRoadTraffic(_in_truck_parking, reserve_legs=True, planner=self.road_executor)
+        self.prepare_phase = '正在布置 50 辆 AIV 和双侧车位' if self.scale_profiles else '正在绑定停车场集卡模型'
+        self.traffic = EdgeRoadTraffic(self.parking_test, reserve_legs=True, planner=self.road_executor)
         self.truck_beacons.retarget(*self.trucks.begin_batch())
         if self.registry:
             self.registry.hide_originals(self.registry.profiles, self.trucks.layer)
-        hidden = [f'{PARKING_PATH}/TruckNumberPaint', *(path for path, _ in homes if path)]
+        hidden = [path for path, _ in homes if path]
+        if self.scale_profiles:
+            hidden += [PARKING_PATH + '/' + name for name in ('AGVFleet', 'AIVFleet', 'AGVNumberPaint', 'AIVNumberPaint')]
+        else:
+            hidden.append(f'{PARKING_PATH}/TruckNumberPaint')
         for path in hidden:
             if self.stage.GetPrimAtPath(path):
                 visibility = attribute_spec(self.trucks.layer, Sdf.Path(path).AppendProperty('visibility'),
@@ -482,12 +500,42 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
         for i, (path, pose) in enumerate(homes):
             key = f'AIV{i+1:02}'
             x, y, ground, yaw = pose
-            truck = self.trucks.spawn(key, (x, y, ground + self.trucks.deck_height), yaw, instance_body=True,
-                                      registry_profile=self.registry.profiles.get(key) if self.registry else None)
+            profile = self.registry.profiles.get(key) if self.registry else (self.scale_profiles or {}).get(key)
+            height = (self.trucks.aiv_deck_height if profile and profile['vehicle_type'] == 'aiv'
+                      else self.trucks.deck_height)
+            truck = self.trucks.spawn(key, (x, y, ground + height), yaw, instance_body=True,
+                                      registry_profile=profile)
+            if self.scale_profiles:
+                from waisi_aiv_parking import mark_aiv
+                with Usd.EditContext(self.trucks.stage, self.trucks.layer):
+                    truck.SetDisplayName(profile['display_name'])
+                    truck.CreateAttribute('smartPort:simulated', Sdf.ValueTypeNames.Bool).Set(True)
+                    truck.CreateAttribute('smartPort:registryNumber', Sdf.ValueTypeNames.String).Set(profile['registry_number'])
+                    mark_aiv(self.trucks, key, profile['display_name'])
             self.truck_beacons.mount(key, truck)
             self.paths[key] = self.trucks.path(key)
             yield
         self.truck_beacons.retarget(*self.trucks.publish_batch())
+        if self.scale_profiles:
+            self.parking_camera = self._parking_camera(homes)
+
+    def _parking_camera(self, homes):
+        """Look down the two rows with the service island in the centre."""
+        centers = [Gf.Vec3d(*pose[:3]) for _, pose in homes]
+        target = sum(centers, Gf.Vec3d(0.)) / len(centers)
+        across = Gf.Vec3d(-PARKING_SIN, PARKING_COS, 0.)
+        eye = target - 68. * across + Gf.Vec3d(0., 0., 109.)
+        with Usd.EditContext(self.stage, self.layer):
+            cam = UsdGeom.Camera.Define(self.stage, self.trucks.root + '/AIV_Parking')
+            cam.CreateHorizontalApertureAttr(36.)
+            cam.CreateVerticalApertureAttr(20.25)
+            cam.CreateFocalLengthAttr(32.)
+            cam.CreateClippingRangeAttr((.2, 5000.))
+            cam.GetPrim().CreateAttribute('smartport:navigationCenter', Sdf.ValueTypeNames.Vector3d).Set(target)
+            cam.GetPrim().CreateAttribute('smartport:navigationRadius', Sdf.ValueTypeNames.Double).Set(72.)
+            cam.GetPrim().CreateAttribute('smartport:navigationPanRadius', Sdf.ValueTypeNames.Double).Set(85.)
+            cam.AddTransformOp().Set(Gf.Matrix4d().SetLookAt(eye, target, Gf.Vec3d.ZAxis()).GetInverse())
+        return str(cam.GetPath())
 
     def index_orders(self, batch):
         # The gateway replaces this published immutable snapshot on progress.
@@ -538,6 +586,11 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
         with Usd.EditContext(self.stage, self.layer):
             if key not in self.boxes:
                 truck = self.trucks.vehicles[key]
+                # Protocol moves always use the front 20 ft slot. Change
+                # only this instance, leaving the 40 ft fleet untouched.
+                locks = truck['prim'].GetChild('Body').GetVariantSet('deckLocks')
+                if 'ISO20Front' in locks.GetVariantNames():
+                    locks.SetVariantSelection('ISO20Front')
                 cargo = UsdGeom.Xform.Define(self.stage, truck['prim'].GetPath().AppendChild('ProtocolLoad'))
                 cargo.CreateVisibilityAttr().Set(UsdGeom.Tokens.invisible)
                 cargo.GetPrim().CreateAttribute('iecs:container', Sdf.ValueTypeNames.String).Set('')
@@ -607,13 +660,16 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
     def truck_pose(self, row, progress):
         _, target, leg = self.truck_route(row)
         x, y, ground, yaw = leg.pose_at_progress(progress) if leg else self.stops[target]
-        return Gf.Vec3d(x, y, ground + self.trucks.deck_height), yaw
+        return Gf.Vec3d(x, y, ground + self.trucks.deck_height_for(row['id'])), yaw
 
     def prepare_layout(self, batch, timings, gates, *, executor=None, warmed=None):
         self.prepare_phase = '正在校准场桥交接位置'
+        if self.scale_profiles:
+            self.yard_stations = {}
         self.bind_external_trucks(batch)
         yield from self.yard_handoffs.prepare(batch, timings)
-        self.prepare_phase = '正在计算停车场、岸桥及东南闸口路线，完成校验后派车'
+        self.prepare_phase = ('正在校验 AIV 停车区、岸桥和堆场之间的路线' if self.scale_profiles
+                              else '正在计算停车场、岸桥及东南闸口路线，完成校验后派车')
         plan = EdgeRoadLayout(self)
         def prepare_batch():
             yield from plan.prepare_roads(batch, timings, gates)
@@ -695,6 +751,15 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
         self.staged_timings, self.stage_assignments = plan.staged_timings, plan.stage_assignments
         self.prepare_phase = '正在校准岸桥船上箱位和吊具行程'
         yield from self.quay_handoffs.prepare(batch, timings)
+        self.paired_drives.clear()
+        self.prepared_seconds.clear()
+        self.preparation_start.clear()
+        self.preparing_cranes.clear()
+        if batch.get('coordinated'):
+            for order in batch['orders']:
+                for drive, lift in zip(order['steps'], order['steps'][1:]):
+                    if (drive['operation'], lift['operation']) in (('approach', 'pick'), ('transport', 'place')):
+                        self.paired_drives[drive['command_id']] = (order['id'], drive['device'], lift)
         # Ship and yard stock identities are now known. Share the layout
         # generator's frame budget so pickups need no scene graph rebuilds.
         self.prepare_phase = '正在准备交接箱模型'
@@ -832,7 +897,7 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
         now = state.get('elapsed_s', 0.)
         seconds = max(0., min(now - self.traffic_time, .25 * state.get('speed', 1.))) if self.traffic_time is not None else 0.
         self.traffic_time = now
-        poses = {key: (*actor['floor'][:2], actor['floor'][2] - self.trucks.deck_height, actor['heading'])
+        poses = {key: (*actor['floor'][:2], actor['floor'][2] - self.trucks.deck_height_for(key), actor['heading'])
                  for key, actor in self.trucks.vehicles.items()
                  if key in self.paths or self.external_trucks.get(key) is not None}
         rows = {row['id']: row for row in state['devices'] if row['role'] == 'AIV'}
@@ -855,6 +920,9 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
                 starts_at_handoff[key] = detour
         departures = self._waiting_departures(orders, gates)
         departures.update(starts_at_handoff)
+        if getattr(self, '_aiv_replans', None):
+            from waisi_aiv_replan import apply_replans
+            apply_replans(self, rows, commands, poses, departures, now)
         for key, actual in self.traffic.step(commands, poses, seconds, departures).items():
             route = commands[key].route
             if commands[key].parking == 'arrive' and hasattr(route, 'bridge_x'):
@@ -964,12 +1032,49 @@ class EdgeJobScene(EdgeMotionScene, EdgeRoadLayout):
             if quay_changed:
                 self.quay.flush()
 
+    def _preposition(self, state):
+        """Overlap an admitted journey with empty hook travel on its reserved crane."""
+        self.preparing_cranes.clear()
+        batch = state.get('job_batch') or {}
+        if not self.paired_drives or batch.get('status') != 'running' or state.get('status') == 'paused':
+            return 0, 0
+        active = {j['id'] for j in batch['orders'] if j['status'] == 'running'}
+        devices = {r['id']: r for r in state['devices']}
+        yard = quay = 0
+        for row in devices.values():
+            cmd = row.get('commandId')
+            if (cmd not in self.paired_drives or row.get('runId') != batch['run_id']
+                    or not row.get('online') or row['status'] != 'running'
+                    or self.travel_approvals.get(cmd, 0.) <= 0.):
+                continue
+            order, truck, step = self.paired_drives[cmd]
+            key, lift = step['device'], step['command_id']
+            crane = devices.get(key)
+            if (row['id'] != truck or row.get('orderId') != order or order not in active
+                    or not crane or not crane.get('online') or crane['status'] not in ('idle', 'done')
+                    or crane.get('commandId') == lift or key in self.preparing_cranes):
+                continue
+            prior = self.prepared_seconds.get(lift, 0.)
+            now = state['elapsed_s']
+            seconds = max(prior, now - self.preparation_start.setdefault(lift, now))
+            if lift in self.yard_handoffs.commands:
+                applied, end = self.yard_handoffs.preposition(lift, seconds)
+                yard += int(applied > prior)
+            elif lift in self.quay_handoffs.plans:
+                applied, end = self.quay_handoffs.preposition(lift, seconds)
+                quay += int(applied > prior)
+            else:
+                continue
+            self.prepared_seconds[lift] = applied
+            self.preparing_cranes[key] = dict(order=order, vehicle=truck, ready=applied >= end)
+        return yard, quay
+
     def apply_jobs(self, state):
         self.index_orders(state.get('job_batch'))
         run = (state.get('job_batch') or {}).get('run_id')
         self.advance_traffic(state)
         changed = self.apply_external_traffic(state)
-        yard_changed = quay_changed = 0
+        yard_changed, quay_changed = self._preposition(state)
         trucks = []
         for row in state['devices']:
             # A new layout can precede the next HTTP readback from an idle
@@ -1042,22 +1147,99 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
     protocol_jobs = True
     initial_speed = 1.
 
-    def __init__(self, stage, *, subscribe=True, guard=None, fleet=None, registry_store=None):
-        fleet = YardDeviceFleet() if fleet is None else fleet
+    def __init__(self, stage, *, subscribe=True, guard=None, fleet=None, registry_store=None, aiv_only=False):
+        from waisi_aiv_inspector import AivInspector
+        self.inspector = AivInspector()
+        self.inspector_error = ''
+        self.guidance = None
+        self.auto_follow = False
+        fleet = YardDeviceFleet(aiv_only=aiv_only) if fleet is None else fleet
+        self.aiv_only = getattr(fleet, 'aiv_only', False)
+        self.campaign = None
+        self.show_parking = self.aiv_only and subscribe
+        if self.aiv_only:
+            from iecs_edge_order_plan import AIV_GROUPS
+            from iecs_aiv_campaign import AivCampaign
+            self.groups = AIV_GROUPS
+            self.campaign = AivCampaign()
+            self.initial_speed = 20.
         fleet.layout_required = True
         self.layout_work = None
+        self.local_dispatch = None
+        self.report_error = ''
         self.port_start = None
         self.phase = None
         self.phase_since = time.monotonic()
         self.last_scene_tick = self.phase_since
         self.max_tick_gap = 0.
         self.road_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='IECS route planning')
-        if registry_store is None and subscribe:
+        if registry_store is None and subscribe and not self.aiv_only:
             registry_store = DeviceStore()
         super().__init__(stage, subscribe=subscribe, guard=guard, fleet=fleet,
-                         scene_options=dict(registry_store=registry_store, road_executor=self.road_executor if subscribe else None))
+                         scene_options=dict(registry_store=None if self.aiv_only else registry_store,
+                                            scale_profiles=fleet.registry_devices if self.aiv_only else None,
+                                            road_executor=self.road_executor if subscribe else None))
+
+    def dispatch_jobs(self):
+        """Use the same loopback registration, commands and receipts as the external CLI."""
+        from http.client import HTTPException
+        from iecs_edge_orders import OrderDispatcher, HTTPError
+        state = self.fleet.snapshot()
+        if (self.closed or self.last_error or self.setup is not None or not state['ready']
+                or state['online'] != sum(self.groups.values())):
+            raise ValueError(f'请等待 {sum(self.groups.values())} 台设备全部在线')
+        if self.fleet.owner or self.local_dispatch:
+            raise ValueError('已有 IECS 批次正在执行，请勿重复派单')
+        if state['status'] != 'running':
+            raise ValueError('请先恢复设备运行')
+        if self.campaign and self.campaign.status in ('completed', 'stopped'):
+            from iecs_aiv_campaign import AivCampaign
+            self.campaign = AivCampaign()
+        manifest = self.campaign.next_manifest() if self.campaign else None
+        dispatch = OrderDispatcher(state, manifest, gateway_port=self.fleet.port, token=self.fleet.token)
+        try:
+            dispatch.start()
+        except (OSError, HTTPError, HTTPException, ValueError) as exc:
+            dispatch.close()
+            raise ValueError(f'作业登记失败，{exc}') from exc
+        self.report_error = ''
+        self.local_dispatch = dispatch
+        if self.campaign:
+            self.campaign.started(dispatch.run_id)
+        self.publish()
+
+    def _finish_local_dispatch(self):
+        from iecs_edge_orders import write_report
+        dispatch, self.local_dispatch = self.local_dispatch, None
+        dispatch.close()
+        state = dispatch.snapshot()
+        state['prepositioned_s'] = dict(self.scene.prepared_seconds)
+        if self.campaign:
+            returned = (not self.scene.loads and not self.scene.scene_faults and
+                        all(self.scene.truck_commands.get(job['vehicle'], (None,))[-1] == job['vehicle']
+                            and math.dist(self.scene.trucks.deck(job['vehicle'])[:2],
+                                          self.scene.stops[job['vehicle']][:2]) < .06
+                            for job in state['orders']))
+            self.campaign.finish_wave(state, returned=returned)
+        try:
+            if self.campaign:
+                write_report(state, self.campaign.directory / (dispatch.run_id + '.json'))
+                self.campaign.save()
+            else:
+                write_report(state)
+        except OSError as exc:
+            self.report_error = f'批次报告保存失败，{exc}'
+            if self.campaign:
+                self.campaign.status, self.campaign.error = 'failed', self.report_error
 
     def _release(self):
+        if self.aiv_only and self.subscription and getattr(self.scene, 'parking_camera', None):
+            from omni.kit.viewport.utility import get_active_viewport
+            viewport = get_active_viewport()
+            if viewport and str(viewport.camera_path) == self.scene.parking_camera:
+                viewport.camera_path = '/World/Port_Overview'
+        if self.local_dispatch:
+            self._finish_local_dispatch()
         if self.layout_work:
             self.layout_work[1].close()
             self.layout_work = None
@@ -1091,12 +1273,26 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
             self.phase, self.phase_since = phase, now
             self.max_tick_gap = 0.
         self.fleet.publish_scene_status(phase, len(self.scene.paths) if mapped else None,
-                                        sum(GROUPS.values()) if mapped else None)
+                                        sum(self.groups.values()) if mapped else None)
 
     def advance(self, dt):
+        if self.local_dispatch and self.local_dispatch.done.is_set():
+            self._finish_local_dispatch()
         if self.port_start is not None and self.port_start.done():
             self.port_start.result()
         super().advance(dt)
+        if self.show_parking and self.setup is None and getattr(self.scene, 'parking_camera', None):
+            from omni.kit.viewport.utility import get_active_viewport
+            if viewport := get_active_viewport():
+                viewport.camera_path = self.scene.parking_camera
+                self.show_parking = False
+        if (self.campaign and self.campaign.status == 'running' and not self.local_dispatch
+                and not self.closed and not self.last_error and not self.paused and not self.command):
+            try:
+                self.dispatch_jobs()
+            except (ValueError, OSError) as exc:
+                self.campaign.status, self.campaign.error = 'failed', str(exc)
+                self.publish()
         if self.setup is not None and not self.closed:
             self._report_phase(self.scene.prepare_phase, mapped=True)
 
@@ -1109,6 +1305,12 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
             self.port_start.result()
         if self.fleet.snapshot()['speed'] != self.speed:
             self.fleet.control('speed', speed=self.speed)
+
+    def ground_display(self):
+        if self.guidance is None:
+            from waisi_aiv_guidance import AivGuidance
+            self.guidance = AivGuidance(self.scene)
+        return self.guidance
 
     def _apply_readback(self, state):
         layout = state.get('job_layout') or {}
@@ -1151,8 +1353,18 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
         if self.layout_work:
             self.layout_work[1].close()
             self.layout_work = None
-        self._report_phase('等待 IECS 作业脚本' if not batch else '正在同步作业设备和车辆位置')
+        waiting = '50 辆 AIV 已停靠，等待开始 1,000 单测试' if self.aiv_only else '等待 IECS 作业脚本'
+        self._report_phase(waiting if not batch else '正在同步作业设备和车辆位置')
         changed = self.scene.apply_jobs(state)
+        # Sample at scene time even when a browser isn't open. A display
+        # failure must never prevent the equipment acknowledgement below.
+        try:
+            self.inspector.update(self.scene, state)
+            self.inspector_error = ''
+        except Exception as exc:
+            if not self.inspector_error:
+                logging.getLogger(__name__).exception('AIV telemetry unavailable')
+            self.inspector_error = str(exc)
         run = (state.get('job_batch') or {}).get('run_id')
         approvals = (getattr(self.scene, 'travel_approvals', {}) |
                      getattr(self.scene, 'handoff_approvals', {}) |
@@ -1160,6 +1372,7 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
         traffic = getattr(self.scene, 'traffic', None)
         self.fleet.acknowledge_scene(run, approvals, getattr(self.scene, 'gate_approvals', {}),
                                      cleared_trucks=getattr(self.scene, 'cleared_trucks', ()),
+                                     prepositioned=self.scene.prepared_seconds,
                                      quay_returns=getattr(self.scene, 'quay_returns', None),
                                      waits={k: display_wait(v, self.fleet.registry_devices) for k, v in self.scene.traffic_wait.items()},
                                      moving=len(traffic.moving) if traffic else 0,
@@ -1196,7 +1409,7 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
             if registry and not self.fleet.owner:
                 self.fleet.registry_devices = registry
         else:
-            registry = {}
+            registry = self.scene.scale_profiles or {}
         for row in fleet['devices']:
             if identity := registry.get(row['id']):
                 row.update(identity)
@@ -1204,12 +1417,24 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
                 row['container_on_vehicle'] = self.scene.loads.get(row['id'])
             if reason := self.scene.traffic_wait.get(row['id']):
                 row['traffic_wait'] = display_wait(reason, registry)
+        if batch.get('coordinated') and layout.get('status') == 'ready':
+            preparing = {v['order']: dict(v, crane=key) for key, v in self.scene.preparing_cranes.items()}
+            batch = dict(batch, orders=[dict(order, crane_prep=preparing.get(order['id']))
+                                        for order in batch.get('orders', ())],
+                         prepositioned_count=sum(v > 0. for v in self.scene.prepared_seconds.values()),
+                         prepositioned_s=round(sum(self.scene.prepared_seconds.values()), 1))
+        if self.report_error:
+            batch = dict(batch, report_error=self.report_error)
+        if self.campaign:
+            external['aiv_scale'] = self.campaign.snapshot(batch)
+            if status == 'waiting':
+                phase = '50 辆 AIV 已停靠，等待开始 1,000 单测试'
         fleet.update(status=status, phase=phase, completed_count=batch.get('completed', 0),
                      visual_issues=self.scene.scene_faults.copy())
         external.update(mode='edge_protocol_fleet', status=status, phase=phase, job_batch=batch,
                         registry_devices=registry,
                         gateway_port=self.fleet.port,
-                        scene_feedback='设备到位后执行抓放箱，交接完成后集卡驶离作业车道。')
+                        scene_feedback='设备到位后执行抓放箱，交接完成后车辆驶离作业车道。')
         return external
 
     def order_focus_target(self, order):
@@ -1265,5 +1490,6 @@ class SurveyEdgeJobRuntime(SurveyEdgeFleetRuntime):
     @property
     def scene_report(self):
         report = super().scene_report
-        return dict(report, scenario='16 台桥吊、30 台场桥、30 台集卡协议作业',
+        label = '50 台 AIV 大规模调度' if self.aiv_only else '30 台集卡协议作业'
+        return dict(report, scenario='16 台桥吊、30 台场桥、' + label,
                     visual_issues=self.scene.scene_faults.copy())

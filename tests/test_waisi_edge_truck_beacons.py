@@ -1,4 +1,4 @@
-"""Verify the shared roof emitter against traffic and real truck geometry."""
+"""Verify the dispatch lights against traffic and actual vehicle geometry."""
 from pathlib import Path
 import sys
 
@@ -73,6 +73,66 @@ def test_initial_trucks_publish_as_one_batch_and_keep_motion_and_beacons():
     beacons.update(dict(job_batch=dict(orders=[dict(id='1', status='queued', vehicle='AIV01')]), devices=[]), {}, {}, {})
     assert beacon.GetPrim().GetAttribute('smartPort:dispatchBeacon').Get() == 'Waiting'
     assert UsdShade.MaterialBindingAPI(beacon.GetPrim().GetChild('Lens')).ComputeBoundMaterial()[0].GetPrim().GetName() == 'Waiting'
+
+
+def test_aiv_lights_contact_both_shelves_and_clear_a_full_length_box_after_turning():
+    Usd = pytest.importorskip('pxr.Usd')
+    from pxr import Gf, Sdf, UsdGeom, UsdShade
+    from waigaoqiao_iecs_truck_beacons import TruckBeacons
+    from waigaoqiao_iecs_vehicles import SurveyFleet
+
+    stage = Usd.Stage.Open(str(ROOT / 'omniverse/scenes/waisi.usda'))
+    layer = Sdf.Layer.CreateAnonymous('test_aiv_beacons.usda')
+    stage.GetSessionLayer().subLayerPaths.insert(0, layer.identifier)
+    fleet = SurveyFleet(stage, layer, root='/World/LampTest', hide_original=False)
+    floor = Gf.Vec3d(0., 0., fleet.aiv_deck_height)
+    target, edit = fleet.begin_batch()
+    lamps = TruckBeacons(target, edit, fleet.root)
+    truck = fleet.spawn('AIV01', floor, 0., instance_body=True,
+                        registry_profile={'scene_id': 'AIV001', 'vehicle_type': 'aiv'})
+    lamps.mount('AIV01', truck)
+    lamps.retarget(*fleet.publish_batch())
+    truck = stage.GetPrimAtPath(fleet.path('AIV01'))
+    beacon = truck.GetChild('DispatchBeacon')
+    lens = beacon.GetChild('Lens')
+    assert list(lens.GetAttribute('indices').Get()) == [*range(6, 12), *range(18, 24)]
+    order = dict(id='1', status='queued', vehicle='AIV01')
+    lamps.update(dict(job_batch=dict(orders=[order]), devices=[]), {}, {}, {})
+    assert UsdShade.MaterialBindingAPI(lens).ComputeBoundMaterial()[0].GetPrim().GetName() == 'Waiting'
+
+    def check_seating():
+        cache = UsdGeom.XformCache()
+        def world_points(prim):
+            frame = cache.GetLocalToWorldTransform(prim)
+            return [frame.Transform(Gf.Vec3d(p)) for p in prim.GetAttribute('points').Get()]
+
+        # Ray-test every foot against the actual CAD triangles, independent
+        # of the mount attributes and any tractor scaling in the parent.
+        triangles = []
+        for prim in Usd.PrimRange(truck.GetChild('Body'), Usd.TraverseInstanceProxies()):
+            if prim.IsA(UsdGeom.Mesh) and prim.GetName().startswith('Body_'):
+                pts = world_points(prim)
+                faces = iter(prim.GetAttribute('faceVertexIndices').Get())
+                triangles.extend((pts[a], pts[b], pts[c]) for a, b, c in zip(faces, faces, faces))
+        lamps_pts = world_points(beacon)
+        assert len(lamps_pts) == 32
+        for offset in (0, 16):
+            for foot in lamps_pts[offset:offset+4]:
+                ray = Gf.Ray(foot + Gf.Vec3d.ZAxis(), -Gf.Vec3d.ZAxis())
+                distance = min(hit[1] for tri in triangles if (hit := ray.Intersect(*tri))[0])
+                assert 0.998 <= distance <= 1.  # seated within 2 mm, no air gap
+        return lamps_pts
+
+    points = check_seating()
+    assert min(p[0] for p in points[:16]) > 6.09
+    assert max(p[0] for p in points[16:]) < -6.09
+    box = fleet.spawn_cargo('IECS0000123', floor, 0.)
+    fleet.attach('AIV01', box)
+    fleet.move('AIV01', floor + Gf.Vec3d(17., 4., 1.), 1.23)
+    points = check_seating()
+    bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
+    bottom = bounds.ComputeWorldBound(box).ComputeAlignedRange().GetMin()[2]
+    assert max(p[2] for p in points) < bottom - .2
 
 
 def test_actual_truck_keeps_one_roof_beacon_and_changes_only_its_material():

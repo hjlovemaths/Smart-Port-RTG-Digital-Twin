@@ -177,6 +177,35 @@ async def test_render_rejects_invalid_inputs_other_sessions_and_evicted_runs():
 
 
 @pytest.mark.asyncio
+async def test_departure_cancels_only_outgoing_session_and_preserves_replay(monkeypatch):
+    store = frames.ShipFrames(View)
+    key = register(store)
+    second = store.remember('bob', {'scene': {'crane': 'STS_09'}, 'frames': [{'points': [[1, 2, 3]]}]})
+    monkeypatch.setattr(frames.render_guard, 'cleanup_pending', lambda: True)
+    pending = asyncio.create_task(post(store, key))
+    await asyncio.sleep(0)
+    store.tick()
+    assert store._current and store._view is None
+    queued = asyncio.create_task(post(store, key, 1))
+    other = asyncio.create_task(post(store, second, token='bob'))
+    await asyncio.sleep(0)
+    store.release_for('alice')
+    assert [reply.status_code for reply in await asyncio.gather(pending, queued)] == [409, 409]
+    assert not other.done()
+    monkeypatch.setattr(frames.render_guard, 'cleanup_pending', lambda: False)
+    store.tick()
+    assert (await other).body == b'STS_09:0:overview'
+    active = store._view
+    store.release_for('alice')
+    assert not active.closed
+    store.release_for('bob')
+    assert active.closed and store._view is None
+    assert (await post(store, second, token='bob')).status_code == 200
+    assert key in store._runs
+    store.close()
+
+
+@pytest.mark.asyncio
 async def test_render_queues_are_bounded_and_shutdown_resolves_waiting_requests():
     store = frames.ShipFrames(View)
     key = register(store)

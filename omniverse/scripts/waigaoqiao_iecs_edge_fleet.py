@@ -207,6 +207,7 @@ class SurveyEdgeFleetRuntime:
     scene_type = EdgeMotionScene
     protocol_jobs = False
     initial_speed = 10.
+    groups = GROUPS
 
     def __init__(self, stage, *, subscribe=True, guard=None, fleet=None, scene_options=None):
         self.stage, self.engine = stage, self
@@ -232,7 +233,7 @@ class SurveyEdgeFleetRuntime:
                 self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='IECS fleet control')
                 self._begin_setup()
                 stream = omni.kit.app.get_app().get_update_event_stream()
-                self.subscription = stream.create_subscription_to_pop(self.on_update, order=-10, name='Waigaoqiao 76 edge devices')
+                self.subscription = stream.create_subscription_to_pop(self.on_update, order=-10, name='Waigaoqiao edge devices')
             else:
                 for _ in self.setup:
                     pass
@@ -251,7 +252,7 @@ class SurveyEdgeFleetRuntime:
         self.fleet.control('start', speed=self.speed)
 
     def _external_state(self, state):
-        groups = {kind: dict(total=total, online=0, moving=0) for kind, total in GROUPS.items()}
+        groups = {kind: dict(total=total, online=0, moving=0) for kind, total in self.groups.items()}
         devices = []
         for row in state['devices']:
             group = groups[row['role']]
@@ -292,7 +293,7 @@ class SurveyEdgeFleetRuntime:
 
     @property
     def scene_report(self):
-        return dict(ok=len(self.scene.paths) == sum(GROUPS.values()) and not self.last_error,
+        return dict(ok=len(self.scene.paths) == sum(self.groups.values()) and not self.last_error,
                     errors=[self.last_error] if self.last_error else [],
                     scenario='16 台桥吊、30 台场桥、30 台集卡同步运动')
 
@@ -313,9 +314,9 @@ class SurveyEdgeFleetRuntime:
         if action in ('check_scene', 'inventory_preview'):
             return
         if self.closed or self.last_error:
-            raise ValueError(self.last_error or '76 台边缘联测已停止')
+            raise ValueError(self.last_error or '边缘设备联测已停止')
         if action not in ('speed', 'pause', 'resume'):
-            raise ValueError('76 台边缘联测支持调速、暂停和继续')
+            raise ValueError('边缘设备联测支持调速、暂停和继续')
         if self.command:
             if not self.command.done():
                 raise ValueError('设备正在确认上一条指令')
@@ -328,7 +329,7 @@ class SurveyEdgeFleetRuntime:
             self.speed = speed
         if self.setup is not None:
             if action != 'speed':
-                raise ValueError('请等待 76 台设备启动')
+                raise ValueError(f'请等待 {sum(self.groups.values())} 台设备启动')
         elif self.executor:
             self.command = self.executor.submit(self.fleet.control, action, speed=speed)
         else:
@@ -388,7 +389,7 @@ class SurveyEdgeFleetRuntime:
         try:
             self.advance(float(event.payload.get('dt', 0.)))
         except Exception as error:
-            logging.getLogger(__name__).exception('76 台设备工作台更新失败')
+            logging.getLogger(__name__).exception('边缘设备工作台更新失败')
             self.last_error = str(error)
             self._release()
             self.publish()

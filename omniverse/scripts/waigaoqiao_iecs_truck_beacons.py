@@ -1,4 +1,4 @@
-"""Roof indicators for the live IECS truck fleet."""
+"""Roof indicators for IECS tractors and recessed status lamps for AIVs."""
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade
 
@@ -17,6 +17,16 @@ def _bar_points(mount, bottom, top, lower, upper):
     return [Gf.Vec3f(mount[0] + sign_x * width, mount[1] + sign_y * depth, mount[2] + z)
             for z, (width, depth) in ((bottom, lower), (top, upper))
             for sign_x, sign_y in ((-1., -1.), (1., -1.), (1., 1.), (-1., 1.))]
+
+
+def _aiv_lamps(truck, front, rear):
+    # Build a 1.00 x 0.19 m lamp in the AIV's own CAD units (6.85 mm).
+    # The base overlaps the shelf by 1.4 mm so the seam stays closed.
+    frame = truck.GetChild('Body').GetAttribute('xformOp:transform:aivFrame').Get()
+    base = _bar_points((0., 0., 0.), -.2, 6., (73., 14.), (73., 14.))
+    lens = _bar_points((0., 0., 0.), 6., 31., (70., 12.), (65., 10.))
+    return [Gf.Vec3f(center + frame.TransformDir(Gf.Vec3d(-y, z, -x)))
+            for center in (front, rear) for x, y, z in base + lens]
 
 
 def dispatch_beacon_states(state, waiting, travel, gates):
@@ -91,21 +101,27 @@ class TruckBeacons:
             if not self.materials:
                 self._create_materials()
             mesh = UsdGeom.Mesh.Define(self.stage, truck.GetPath().AppendChild('DispatchBeacon'))
-            # The detailed tractor has a raised rear mounting rail. Older
-            # scenes mount directly on the cab, behind the registry decal.
             anchor = truck.GetAttribute('vehicle:beaconMountLocal')
-            mount = anchor.Get() if anchor else (0., -2.338, 1.060)
-            depth = .055 if anchor else .099
-            points = (_bar_points(mount, 0., .039, (.30, depth), (.30, depth)) +
-                      _bar_points(mount, .039, .135, (.29, depth * .84), (.26, depth * .63)))
+            rear = truck.GetAttribute('vehicle:rearBeaconMountLocal')
+            if rear:
+                points = _aiv_lamps(truck, anchor.Get(), rear.Get())
+            else:
+                # Detailed tractors have a raised rear mounting rail. Older
+                # scenes mount directly on the cab behind the registry decal.
+                mount = anchor.Get() if anchor else (0., -2.338, 1.060)
+                depth = .055 if anchor else .099
+                points = (_bar_points(mount, 0., .039, (.30, depth), (.30, depth)) +
+                          _bar_points(mount, .039, .135, (.29, depth * .84), (.26, depth * .63)))
             mesh.CreatePointsAttr(points)
             mesh.CreateExtentAttr(UsdGeom.PointBased.ComputeExtent(points))
-            mesh.CreateFaceVertexCountsAttr([4] * 12)
-            mesh.CreateFaceVertexIndicesAttr((*FACES, *(index + 8 for index in FACES)))
+            # Both ends share one mesh and one lens binding per vehicle.
+            bars = len(points) // 16
+            mesh.CreateFaceVertexCountsAttr([4] * (12 * bars))
+            mesh.CreateFaceVertexIndicesAttr([offset + index for offset in range(0, len(points), 8) for index in FACES])
             mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
             binding = UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim())
             binding.Bind(self.materials['Housing'])
-            lens = binding.CreateMaterialBindSubset('Lens', list(range(6, 12)))
+            lens = binding.CreateMaterialBindSubset('Lens', [12 * bar + face for bar in range(bars) for face in range(6, 12)])
             lens_binding = UsdShade.MaterialBindingAPI.Apply(lens.GetPrim())
             lens_binding.Bind(self.materials['Off'])
             status = mesh.GetPrim().CreateAttribute('smartPort:dispatchBeacon', Sdf.ValueTypeNames.Token, custom=True)

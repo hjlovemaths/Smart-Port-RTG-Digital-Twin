@@ -1,0 +1,171 @@
+:root {
+  color-scheme:dark;
+  --inset:clamp(18px, 2.8vw, 54px);
+  --accent:#9cd7ff;
+  --muted:#adb5c1;
+  --panel:clamp(300px, 23vw, 374px);
+  --bottom:clamp(26px, 5vh, 66px);
+  font:15px/1.5 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+  background:#0b0e14;
+  color:#f8fafc;
+}
+* {box-sizing:border-box}
+body {margin:0; overflow:hidden; user-select:none}
+[hidden] {display:none!important}
+button, a {
+  background:none; color:inherit; font:inherit; border:0; cursor:pointer;
+  text-decoration:none; display:flex; gap:8px; align-items:center; justify-content:center;
+  min-height:40px; min-width:40px; padding:0 10px; border-radius:10px;
+  transition:background-color .16s, color .16s, transform .16s;
+}
+:is(button,a):hover {background:#ffffff16}
+button:active {transform:scale(.96)}
+button:focus-visible, a:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+svg {display:block; flex:none; width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round}
+#stage {position:fixed; inset:0; cursor:grab; touch-action:none; background:radial-gradient(ellipse,#212b39,#080a0f 78%); overflow:hidden}
+#stage.dragging {cursor:grabbing}
+#frame, #markers, #stage::after {position:absolute; inset:0; width:100%; height:100%; pointer-events:none}
+#frame {object-fit:cover; opacity:0; transition:opacity .4s}
+.ready #frame {opacity:1}
+#stage::after {
+  content:""; background:radial-gradient(ellipse 73% 69% at 50% 49%,transparent 48%,#070a1175 93%,#070a11bb),
+    linear-gradient(#070a1275,transparent 20%,transparent 75%,#07090f99);
+}
+.inspecting #stage {right:calc(var(--panel) + var(--inset))}
+.inspecting #stage::after {background:linear-gradient(90deg,transparent 78%,#0b0e14),linear-gradient(#070a1299,transparent 20%,transparent 76%,#07090fa6)}
+header, footer {
+  position:fixed; left:var(--inset); right:var(--inset); display:flex; align-items:center;
+  justify-content:space-between; text-shadow:0 1px 6px #000a; pointer-events:none;
+}
+header {top:clamp(12px,3.2vh,34px)}
+header :is(button,a,form) {pointer-events:auto}
+.identity, #overview, .tools, .hint, #status, .dock, #paging {display:flex; align-items:center}
+#overview {text-align:left; gap:16px; padding:0}
+#overview:hover {background:none;color:var(--accent)}
+#overview svg {width:40px; height:40px; stroke-width:1.5}
+#overview strong {display:block; font:600 24px/1.2 "Segoe UI",sans-serif; letter-spacing:1.4px}
+#overview span span {font-size:12px; color:#bec7d4; letter-spacing:1.5px}
+#back {margin-left:22px; font-size:14px; background:#ffffff0d; border:1px solid #ffffff14}
+#back svg {width:16px}
+.tools {gap:7px; font-size:13px}
+#status {gap:9px; margin-right:16px; font-weight:500; color:#d4d9e1; letter-spacing:.4px}
+#status::before {content:""; width:6px; height:6px; border-radius:50%; background:#d9ac5c}
+.ready #status::before {background:#8be1c3;box-shadow:0 0 12px #8ce6cb8a}
+footer {bottom:calc(var(--bottom) + 22px); font-size:12px; color:#b1bcc8; letter-spacing:.5px}
+.hint {gap:8px}
+.hint svg {width:16px}
+.inspecting footer {display:none}
+.glass {
+  border:1px solid #ffffff1f; background:linear-gradient(145deg,#2b2e35df,#17191ff2);
+  box-shadow:0 15px 45px #0004, inset 0 1px #ffffff08;
+  backdrop-filter:blur(28px); border-radius:18px;
+}
+.dock, #menu, #loading {position:absolute; z-index:3; left:50%; transform:translateX(-50%); cursor:default}
+.dock {bottom:var(--bottom); padding:8px 10px; gap:2px; white-space:nowrap}
+.dock button {min-height:46px; padding:0 13px; font-size:14px}
+.dock button[aria-pressed=true], #browse[aria-expanded=true] {color:var(--accent);background:#73baff19}
+.divider {height:22px; width:1px; background:#ffffff2b; margin:0 6px}
+#menu {bottom:calc(var(--bottom) + 75px); padding:8px; width:min(300px,92%); max-height:55%; overflow:auto}
+#menu button, #list button {width:100%; justify-content:flex-start; gap:12px; min-height:46px; font-size:14px}
+#menu small {margin-left:auto; color:var(--muted)}
+#menu svg, #list svg {width:15px; color:var(--muted)}
+#loading {top:50%; transform:translate(-50%,-50%); display:grid; justify-items:center; gap:18px; width:min(90%,420px); text-align:center; font-size:14px; color:#ced8e7; letter-spacing:1px}
+.spinner {width:32px; height:32px; border:2px solid #b8d8ff22; border-top-color:#dfedff; border-radius:100%; animation:spin .9s linear infinite}
+@keyframes spin {to{transform:rotate(360deg)}}
+#reconnect {background:#dfedff;color:#101621;padding:0 18px}
+#markers {z-index:1;opacity:1;transition:opacity .24s}
+#markers.moving {opacity:0;transition-duration:.1s}
+#markers.moving button {pointer-events:none}
+.pin {position:absolute; color:#fff}
+.pin > svg {position:absolute; left:0; top:0; width:1px; height:1px; overflow:visible; stroke-width:1; stroke:#f3f6ff89; filter:drop-shadow(0 1px 2px #0009)}
+.pin circle {stroke:#fff; fill:#fff}
+.pin button {position:absolute; width:max-content; pointer-events:auto}
+.pin .dot {width:32px; height:32px; min-height:0; min-width:0; left:-16px; top:-16px; border-radius:50%; padding:0}
+.dot::after {content:""; width:14px; height:14px; border-radius:50%; border:1px solid #ffffffa8; box-shadow:0 0 8px #1116; transition:transform .2s}
+.tag {min-height:38px; padding:0 6px; gap:6px; font-size:clamp(14px,1.15vw,20px); font-weight:500; letter-spacing:1px; text-shadow:0 1px 6px #000,0 0 18px #000}
+.tag small {font-weight:400; font-size:.74em; color:#d3dbe6; letter-spacing:0; padding-left:4px; font-variant-numeric:tabular-nums}
+.tag svg {height:15px; width:15px; color:#c6ceda}
+.pin:has(button:is(:hover,:focus-visible)), .pin.highlight {z-index:2; color:var(--accent)}
+.pin:is(:has(button:is(:hover,:focus-visible)),.highlight) > svg {stroke:var(--accent);stroke-width:1.7}
+.pin:is(:has(button:is(:hover,:focus-visible)),.highlight) .dot::after {background:#80ccff44; transform:scale(1.5); border-color:var(--accent)}
+.pin:is(:has(button:is(:hover,:focus-visible)),.highlight) .tag {background:#263e55d9}
+.point .tag {min-width:46px; min-height:30px; font-size:13px; background:#10151edb; border:1px solid #ffffff54; border-radius:8px; letter-spacing:.4px}
+.point .dot::after {width:10px; height:10px}
+#panel {
+  position:fixed; right:var(--inset); top:50%; transform:translateY(-50%); width:var(--panel);
+  max-height:calc(100dvh - 200px); padding:26px; display:flex; flex-direction:column;
+}
+#dismiss {position:absolute; top:14px;right:14px; color:var(--muted)}
+#details {overflow:auto;flex:none; max-height:calc(100dvh - 330px); user-select:text; scrollbar-width:thin}
+#details .kicker {font:600 12px/20px "Segoe UI",sans-serif;letter-spacing:1.7px;color:var(--accent); margin:0 0 10px}
+h1 {font-size:23px; font-weight:550; margin:0 0 12px}
+p {font-size:14px; color:#d1d6df; line-height:1.85; margin:0}
+#list {overflow:auto; margin:20px -8px -6px; scrollbar-width:thin; scrollbar-color:#ffffff32 transparent}
+#list:empty {display:none}
+#list button {text-align:left; transition:background-color .14s}
+#list button:is(.highlight,:hover) {background:#cce9ff18}
+#list svg {margin-left:auto}
+.code {min-width:44px; font-weight:600; color:var(--accent)}
+dl {border-top:1px solid #ffffff21; padding-top:18px; margin:22px 0 0}
+dt {font-size:12px;color:var(--muted)}
+dd {font-size:14px; margin:4px 0 15px; overflow-wrap:anywhere}
+#details .note {color:var(--muted);font-size:12px}
+#paging {justify-content:space-between; border-top:1px solid #ffffff21; margin-top:18px; padding-top:14px; font-size:13px; color:#cdd3db}
+#paging button {background:#ffffff0c}
+#paging button:hover {background:#ffffff26}
+@media(max-width:1120px) {
+  .hint {display:none}
+  footer {justify-content:center;bottom:9px;font-size:11px}
+  :root {--bottom:36px}
+  .dock button {padding:0 10px}
+}
+@media(max-width:900px), (max-height:620px) {
+  :root {--inset:16px; --bottom:26px}
+  #overview span span,#status,.hint {display:none}
+  #overview strong {font-size:18px}
+  #overview svg {width:28px;height:28px}
+  #overview {gap:8px}
+  #back {margin-left:8px; padding:0 5px;gap:2px}
+  .tools {gap:0}
+  .dock {padding:4px 6px;border-radius:14px}
+  .dock button {flex-direction:column; min-height:46px; font-size:10px; gap:1px; padding:0 6px}
+  #menu {bottom:calc(var(--bottom) + 62px)}
+  #panel {padding:18px;max-height:calc(100dvh - 105px);top:54%}
+  #details {max-height:calc(100dvh - 224px)}
+  #dismiss {top:6px;right:5px}
+  footer {bottom:4px}
+}
+@media(max-width:760px) and (orientation:portrait) {
+  #stage::after {background:linear-gradient(#07090fed 12%,#07090f88 30%,transparent 40%,transparent 60%,#07090fbb 75%,#07090ff2 93%)}
+  .inspecting #stage {right:0; bottom:39dvh}
+  .inspecting #stage::after {background:linear-gradient(transparent 75%,#0b0e14)}
+  .inspecting .dock {bottom:8px}
+  #panel {top:auto;bottom:12px; left:12px;right:12px;width:auto;transform:none;max-height:37dvh}
+  #details {max-height:calc(37dvh - 97px)}
+  #details .kicker {margin-bottom:4px}
+  h1 {font-size:19px;margin-bottom:6px}
+  #list,dl,#paging {margin-top:10px}
+  #paging {padding-top:5px}
+  #overview svg,.inspecting #overview strong {display:none}
+  .inspecting #overview svg {display:block}
+  .tag small,.tag svg {display:none}
+  #stage:not(.dragging) .tag {font-size:12px;letter-spacing:0}
+}
+@media(max-width:760px) and (orientation:landscape) {
+  :root {--panel:clamp(210px,39vw,280px)}
+  .inspecting .zoom,.inspecting .divider,.inspecting #overview strong {display:none}
+  #panel {max-height:calc(100dvh - 80px); top:auto; bottom:10px}
+  #details {max-height:calc(100dvh - 190px)}
+  #list button {font-size:12px}
+}
+@media (max-height:500px), (max-width:420px) {
+  .zoom,.divider {display:none}
+  .dock button {min-width:38px}
+  #panel {padding:14px}
+  #list {margin-top:8px}
+  #details .kicker {margin-bottom:4px}
+  h1 {font-size:18px;margin-bottom:5px}
+}
+@media (prefers-reduced-motion:reduce) {
+  * {transition:none!important}
+}

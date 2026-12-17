@@ -143,6 +143,8 @@ def _iecs(owner, args, *, web=False):
     action = args["action"]
     runtime = iecs_runtime(owner.stage)
     if action == "status": return current_tasks(owner.stage)["iecs"]
+    if getattr(runtime, 'aiv', None):
+        raise ValueError('请先复位 AIV 动态调度')
     if runtime and runtime.external and action not in {"focus","check_scene","inventory_preview"}:
         raise ValueError("真实 IECS 已接管数字设备，请使用 IECS 联调工作台")
     if action == "start":
@@ -209,25 +211,58 @@ def _iecs(owner, args, *, web=False):
     return current_tasks(owner.stage)["iecs"]
 
 
+def dispatch_aiv(owner, payload):
+    """Only local simulated AIV commands are accepted through the IECS workbench."""
+    from iecs_dispatch_runtime import DispatchBatch, validate
+    from iecs_launch import survey_fleet_available
+
+    action = validate(payload)
+    runtime = iecs_runtime(owner.stage)
+    if not survey_fleet_available(owner.stage):
+        raise ValueError('AIV 动态调度需要外四 waisi.usda 场景')
+    if runtime and runtime.external:
+        raise ValueError('请先关闭真实 IECS 接入')
+    if action == 'aiv_start' and not getattr(runtime, 'aiv', None):
+        if runtime and (runtime.batch or runtime.motion or runtime.orders):
+            raise ValueError('请先复位当前外高桥仿真')
+        require_idle(owner, allow_iecs=True)
+        for crane in DispatchBatch.cranes:
+            owner._guard_manual('sts', crane, allow_iecs=True)
+        panel = current_sts_panel(owner.stage)
+        for crane in DispatchBatch.cranes:
+            controller = owner.owned_sts.pop(crane, None)
+            if controller:
+                controller.close()
+            if panel and hasattr(panel, 'release_cad'):
+                panel.release_cad(crane)
+        if not runtime:
+            runtime = load('iecs_launch').launch(stage=owner.stage, with_ui=False, port=None)
+    if not runtime:
+        raise ValueError('请先启动 AIV 动态调度')
+    runtime.process(payload, owner=owner)
+
+
 def external_iecs(owner, payload):
     action = payload.get("action")
     runtime = iecs_runtime(owner.stage)
+    if getattr(runtime, 'aiv', None):
+        raise ValueError('请先复位 AIV 动态调度')
     modes = {"edge_motion_fleet": "start_edge_fleet", "edge_protocol_fleet": "start_edge_jobs"}
-    if action in ("start", "start_edge", "start_fleet", *modes.values()):
+    if action in ("start", "start_edge", "start_fleet", "start_aiv_scale", *modes.values()):
         from waigaoqiao_iecs_runtime import external_scene_crane, survey_layout
         entry = load("iecs_launch")
         surveyed = survey_layout(owner.stage)
         fleet = action == "start_fleet"
-        edge_fleet = action in modes.values()
+        edge_fleet = action in modes.values() or action == "start_aiv_scale"
         if surveyed and action == "start_edge":
             raise ValueError("外高桥 Kit 支持 IECS 下发数字孪生任务，边缘设备控制需现场配置。")
         if (fleet or edge_fleet) and not (surveyed and entry.survey_fleet_available(owner.stage)):
-            label = "76 台边缘作业" if action == "start_edge_jobs" else "76 台边缘联测" if edge_fleet else "五单接入"
+            label = "96 台 AIV 大规模测试" if action == "start_aiv_scale" else "76 台边缘作业" if action == "start_edge_jobs" else "76 台边缘联测" if edge_fleet else "五单接入"
             raise ValueError(f"{label}需要打开已标定的本机 waisi.usda 场景")
         if runtime and runtime.external:
             external = runtime.external.snapshot()
             if external.get("mode") in modes:
-                current = modes[external["mode"]]
+                current = "start_aiv_scale" if external.get("aiv_scale") else modes[external["mode"]]
             elif external.get("fleet"):
                 current = "start_fleet"
             else:
@@ -273,7 +308,7 @@ def external_iecs(owner, payload):
                 if panel and hasattr(panel, 'release_cad'):
                     panel.release_cad(crane)
         if edge_fleet:
-            option = "edge_jobs" if action == "start_edge_jobs" else "edge_fleet"
+            option = {"start_aiv_scale": "aiv_scale", "start_edge_jobs": "edge_jobs"}.get(action, "edge_fleet")
             return entry.launch(restart=runtime is not None, stage=owner.stage, external_guard=guard, **{option: True})
         return entry.launch(restart=runtime is not None,stage=owner.stage,port=None,
                             with_ui=False,fleet=fleet,external_config=config,external_guard=guard)
@@ -290,7 +325,27 @@ def external_iecs(owner, payload):
             raise ValueError("当前作业仍在执行。完成后再关闭，失败时可确认恢复数字场景")
         runtime.close()
         return None
-    if action == "dispatch_edge":
+    if action in ("dispatch_edge_jobs", "dispatch_aiv_scale"):
+        if (runtime.external.snapshot().get("mode") != "edge_protocol_fleet" or
+                getattr(runtime, 'aiv_only', False) != (action == 'dispatch_aiv_scale')):
+            raise ValueError("请先开启相应的边缘设备测试")
+        runtime.dispatch_jobs()
+    elif action in ("aiv_parking", "aiv_finish_wave", "aiv_pause", "aiv_resume"):
+        if not getattr(runtime, 'aiv_only', False):
+            raise ValueError("请先开启 96 台 AIV 大规模测试")
+        if action == "aiv_parking":
+            camera = getattr(runtime.scene, 'parking_camera', None)
+            if not camera:
+                raise ValueError("AIV 停车区正在准备")
+            owner.switch_camera({"camera_path": camera})
+        elif action == "aiv_finish_wave":
+            if runtime.campaign.status != 'running':
+                raise ValueError("当前没有进行中的测试")
+            runtime.campaign.stop_requested = True
+        else:
+            runtime.process({"action": action.removeprefix("aiv_")})
+        runtime.publish()
+    elif action == "dispatch_edge":
         if runtime.external.snapshot().get("role") != "iecs":
             raise ValueError("请先开启边缘设备接入")
         runtime.external.dispatch()

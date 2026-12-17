@@ -1,0 +1,16 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+    subLayers = [@./aiv_transfer.usda@]
+)
+
+# Keep the surveyed vessel and yard stock, and add only the second STS.
+over "World"
+{
+    over "ImportedCranes"
+    {
+        over "STS_02" (active = true) {}
+    }
+}

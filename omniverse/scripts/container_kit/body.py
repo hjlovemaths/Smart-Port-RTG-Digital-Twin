@@ -12,6 +12,7 @@ PALETTES = {
     'dangerous': ('B33C2C', '872925', 'CA4B30', 'G1'),
     'open_top':  ('E77C2F', 'B65421', 'F69A3F', 'U1'),
 }
+CASTING_LENGTH = .178
 
 
 def corrugation(m, color, span, count, side=0):
@@ -35,9 +36,12 @@ def corrugation(m, color, span, count, side=0):
 
 def underframe(m, rail, bright, opened):
     # Leave actual through pockets in the short chassis.
-    stops = [(-m.end+.165, m.end-.165)]
+    # End each longitudinal beam flush with the 178 mm casting. Extending
+    # even into the rear wall can expose the beam through the underside.
+    limit = m.end - CASTING_LENGTH
+    stops = [(-limit, limit)]
     if m.feet == 20:
-        stops = [(-m.end+.165,-1.172),(-.878,.878),(1.172,m.end-.165)]
+        stops = [(-limit,-1.172),(-.878,.878),(1.172,limit)]
         for y in (-1.025,1.025):
             for sign in (-1,1):
                 m.box('ForkTunnels','292F30',(0,y+sign*.145,.113),(2.391,.009,.13))
@@ -50,7 +54,7 @@ def underframe(m, rail, bright, opened):
         for lo,hi in stops:
             m.box('Chassis',rail,(x,(lo+hi)/2,.112),(.114,hi-lo,.182),.006)
         for z in (.034,.189):
-            m.box('Chassis',rail,(x,0,z),(.12,m.length-.342,.034),.004)
+            m.box('Chassis',rail,(x,0,z),(.12,2*limit,.034),.004)
     for y in np.linspace(-m.end+.22,m.end-.22,m.feet//2+3):
         if m.feet==40 or abs(abs(y)-1.025)>.205:
             m.box('Chassis','383E42',(0,y,.098),(2.212,.097,.125),.004)
@@ -100,7 +104,7 @@ def box_body(m, kind, number):
         else:
             corrugation(m,color,m.length-.331,20 if m.feet==20 else 41,s)
         if opened:
-            m.box('Coaming',bright,(s*1.112,0,2.543),(.076,m.length-.30,.056),.007)
+            m.box('Coaming',bright,(s*1.112,0,2.543),(.076,m.length-2*CASTING_LENGTH,.056),.007)
             for y in np.linspace(-m.end+.38,m.end-.38,m.feet//2+1):
                 m.ring('Lashing','63625B',(s*1.199,y,2.287),(1,0,0),.041,.009,16)
                 m.box('Lashing','646461',(s*1.196,y,2.33),(.034,.039,.06),.003)
@@ -119,7 +123,10 @@ def box_body(m, kind, number):
         m.box('RemovableHeader',color,(0,-m.end+.127,2.563),(2.102,.204,.045),.005)
         roof = (0,-m.end+.127,2.588)
     else:
-        m.box('TopSheet',color,(0,0,2.503),(2.272,m.length-.214,.084),.004)
+        # The sheet spans the end rails only between the two castings.
+        m.box('TopSheet',color,(0,0,2.503),(2.272,m.length-2*CASTING_LENGTH,.084),.004)
+        for side in (-1, 1):
+            m.box('TopSheet',color,(0,side*(m.end-.144),2.503),(2.114,.074,.084),.004)
         for y in np.linspace(-m.end+.959,m.end-.38,14 if m.feet==20 else 31):
             m.box('TopSheet',color,(0,y,2.553),(2.114,.123,.047),.019)
         roof = (0,-m.end+(.6 if m.feet==20 else .78),2.548)

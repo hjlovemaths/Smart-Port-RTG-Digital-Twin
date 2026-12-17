@@ -222,14 +222,15 @@ class MotionFleet:
     device_type = MotionDevice
     handler_type = MotionHandler
 
-    def __init__(self, port=None, first_device_port=None):
+    def __init__(self, port=None, first_device_port=None, *, groups=None):
         config = json.loads(CONFIG.read_text(encoding='utf-8'))
         if port is None:
             port = int(os.getenv('SMARTPORT_IECS_MOTION_PORT', config['coordinatorPort']))
         if first_device_port is None:
             first_device_port = int(os.getenv('SMARTPORT_IECS_MOTION_FIRST_DEVICE_PORT', config['firstDevicePort']))
+        groups = config['groups'] if groups is None else groups
         self.devices = [self.device_type(f'{role}{index:02}', role, index)
-                        for role, count in config['groups'].items() for index in range(1, count + 1)]
+                        for role, count in groups.items() for index in range(1, count + 1)]
         if (not 0 <= port <= 65535 or not 0 <= first_device_port <= 65536 - len(self.devices)
                 or first_device_port and first_device_port <= port < first_device_port + len(self.devices)):
             raise ValueError('网关与边缘设备需要不同的合法本机端口')
@@ -304,7 +305,7 @@ class MotionFleet:
                 deadline = time.monotonic() + READBACK_INTERVAL
 
     def _sample_round(self):
-        # A connection per endpoint avoids creating 76 new TCP sessions per second.
+        # Keep a connection per endpoint rather than reconnecting every round.
         # Only the reader pool touches these keep-alive connections, one round at a time.
         with self.sample_lock:
             start = time.monotonic()

@@ -150,6 +150,8 @@ def bake():
     source = Usd.Stage.Open(str(SCENES / 'waisi.usda'))
     # Rebuild from the original, weathered stock even on a repeated invocation.
     source.MuteLayer(str(SCENES / 'waisi_markings.usdc'))
+    from build_waisi_container_fittings import OUTPUT, bake as bake_fittings
+    source.MuteLayer(str(OUTPUT))
     stage = layer()
     from waisi_container_doors import rebuild
     from waisi_roof_paint import coat_roof
@@ -221,10 +223,11 @@ def bake():
             stage.OverridePrim(practice)
             marks.number_box(stage, practice, marks.demo_number(860000 + feet), feet, 'blue')
     stage.GetRootLayer().Export(str(SCENES / 'waisi_markings.usdc'))
-    bake_crop(source, crop_base, stage.GetRootLayer())
+    bake_fittings(stage.GetRootLayer())
+    bake_crop(source, crop_base)
 
 
-def bake_crop(source, base, doors):
+def bake_crop(source, base):
     from build_sim2real_rtg220_yard import HALF_LENGTH, HALF_WIDTH, LOAD_ID
 
     crop = Usd.Stage.Open(str(SCENES / 'sim2real_rtg220_yard_base.usda'))
@@ -236,12 +239,8 @@ def bake_crop(source, base, doors):
           ((key, base + key, pose, model) for key, pose, model in inventory(inst)))
     original = UsdGeom.PointInstancer.Get(source, YARDS + '/Yard_4C')
     model = next(model for k, _, model in inventory(original) if k == LOAD_ID)
-    # The crop references the original stock asset directly, bypassing Waisi.
-    for path, name in [(target, target.name) for target in inst.GetPrototypesRel().GetTargets()] + [
-            (Sdf.Path(SITE + '/Load/Model'), model)]:
-        stage.OverridePrim(path)
-        if not Sdf.CopySpec(doors, '/World/PortPopulation/Models/' + name, stage.GetRootLayer(), path):
-            raise RuntimeError(f'Failed to copy the door geometry to {path}')
+    # The crop now references the same fitted boxes. Keep this layer limited
+    # to lettering and slot lines so it cannot override newer mesh geometry.
     marks.number_box(stage, SITE + '/Load', marks.demo_number(base + LOAD_ID), 20, model)
     inverse = np.asarray(UsdGeom.Xformable(crop.GetPrimAtPath(SITE)).GetLocalTransformation().GetInverse())
     slots = slot_frames(source.GetPrimAtPath('/World/PortMapData/Yard_4C'))

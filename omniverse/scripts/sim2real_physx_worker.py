@@ -430,6 +430,10 @@ class GrabCycle:
         velocity = self.container_velocity if self.attached else self.spreader_velocity
         for i, axis in self.travel_axes:
             offset = equilibrium[i]
+            if self.attached and self.geometry.fixed_gantry:
+                # The fixed joint retains the pickup offset. Wind equilibrium
+                # refers to the suspension point, not the cargo's centre.
+                offset += self.container[i] - self.spreader[i]
             sway = payload[i] - axis.position - offset
             sway_speed = velocity[i] - axis.velocity
             target = destination[i] - offset
@@ -440,6 +444,11 @@ class GrabCycle:
         velocity = self.container_velocity if self.attached else self.spreader_velocity
         distance = math.hypot(body[0] - destination[0], body[1] - destination[1])
         aligned = distance < ALIGNMENT_TOLERANCE_M and math.hypot(*velocity[:2]) < 0.12
+        if self.attached and self.geometry.fixed_gantry:
+            # The coarse landing envelope is wider than the slot around a
+            # raised 48 mm head. Let the trolley settle before the final
+            # 170 mm descent, without changing the preceding sway trial.
+            aligned = aligned and abs(body[1] - destination[1]) < .004 and abs(velocity[1]) < .005
         top = destination[2] + self.geometry.container[2] + self.geometry.spreader[2]
         clearance = 0.015 if aligned else 0.17
         length = math.hypot(self.geometry.anchor_height - top - clearance,

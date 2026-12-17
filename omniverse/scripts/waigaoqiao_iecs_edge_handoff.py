@@ -125,6 +125,7 @@ class YardJobHandoffs:
         self.batch_id = None
         self.stock_layer = None
         self.picks = {}
+        self.approaches = {}
 
     def prepare(self, batch, timings):
         scene = self.scene
@@ -197,7 +198,7 @@ class YardJobHandoffs:
                 scene.stops[station] = (x, y, ground, yaw)
                 scene.yard_stations[job['id'], key] = station
                 truck = local.Transform(Gf.Vec3d(x + math.cos(yaw)*seat, y + math.sin(yaw)*seat,
-                                                 ground + scene.trucks.deck_height))
+                                                 ground + scene.trucks.deck_height_for(carrier)))
                 y_min, y_max = sorted((truck[1], yard[1]))
                 surrounding = [p[2] + HEIGHT for p, half in stock
                                if y_min - half - SHORT_HALF_LENGTH < p[1] < y_max + half + SHORT_HALF_LENGTH]
@@ -226,6 +227,7 @@ class YardJobHandoffs:
             available = (self.current.get(plan.device, (0., 0., 0.)), *stops[plan.device])
             timings[command] = max(plan.sequence(start)[1][-1] for start in available)
         self.commands = plans
+        self.approaches.clear()
         # A new simulated batch owns its own temporary cargo. Snapshot custody
         # updates during the same batch do not clear boxes already placed.
         if self.batch_id != batch.get('run_id'):
@@ -266,6 +268,20 @@ class YardJobHandoffs:
             if changed:
                 visibility.Set(token)
 
+    def preposition(self, command, seconds):
+        """Move only the empty spreader. The real stroke starts from these measured axes."""
+        _, plan = self.commands[command]
+        if command not in self.approaches:
+            self.approaches[command] = plan.sequence(self.current.get(plan.device, (0., 0., 0.)))
+        motion = self.approaches[command]
+        end = motion[1][2]
+        elapsed = min(seconds, end)
+        axes, _, _, _ = plan.sample(motion, elapsed)
+        if self.current.get(plan.device) != axes[:3]:
+            self.scene.yard_instances.move_metres(plan.device, *axes)
+            self.current[plan.device] = axes[:3]
+        return elapsed, end
+
     def advance(self, row):
         command = row['commandId']
         job, plan = self.commands[command]
@@ -273,7 +289,7 @@ class YardJobHandoffs:
             truck = self.scene.trucks.vehicles.get(plan.carrier)
             station = self.scene.order_station(job['id'], plan.device)
             x, y, ground, yaw = self.scene.stops[station]
-            deck = Gf.Vec3d(x, y, ground + self.scene.trucks.deck_height)
+            deck = Gf.Vec3d(x, y, ground + self.scene.trucks.deck_height_for(plan.carrier))
             if not truck or (truck['floor'] - deck).GetLength() > .06 or abs(math.sin(truck['heading']-yaw)) > .015:
                 raise ValueError(f'{plan.device} 等待 {plan.carrier} 到达对位停车点')
             self.active[command] = plan.sequence(self.current.get(plan.device, (0., 0., 0.)))

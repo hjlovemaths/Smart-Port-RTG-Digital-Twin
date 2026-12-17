@@ -4,9 +4,15 @@
   const find = (id) => document.getElementById(id);
   const endpoint = '/api/sim2real';
   const grab = find('grab');
-  const shipScan = find('ship-scan');
-  const yardScan = find('yard-scan');
-  const grabVisible = () => !grab.hidden && !document.hidden;
+  const modules = new Map([
+    [grab, null], [find('ship-scan'), window.shipScan], [find('yard-scan'), window.yardScan],
+    [find('msps'), window.mspsWorkbench], [find('airs'), window.airsWorkbench],
+    [find('aiss'), window.aissWorkbench], [find('gmss'), window.gmssWorkbench],
+    [find('cpgs'), window.cpgsWorkbench], [find('amls'), window.amlsWorkbench],
+  ]);
+  let selection = null;
+  let generation = 0;
+  const grabVisible = () => selection?.ready && selection.page === grab && !document.hidden;
   const form = find('parameters-form');
   const frame = find('viewport-frame');
   const compareButton = find('compare-button');
@@ -159,8 +165,27 @@
     }
   }
 
+  // Every request belongs to one acknowledged module. A late response from a
+  // previous tab or a cancelled switch cannot restart that module's rendering.
+  window.sim2realFetch = async (path, options = {}) => {
+    const current = selection;
+    if (!current?.ready) throw new DOMException('视口尚未连接', 'AbortError');
+    const signal = current.controller.signal;
+    const response = await fetch(path, {
+      ...options,
+      signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
+      headers: {...options.headers, 'X-Sim2Real-Generation': String(current.generation)},
+    });
+    if (!signal.aborted && response.status === 409 && response.headers.get('X-Sim2Real-Stale') === '1') {
+      superseded();
+    }
+    signal.throwIfAborted();
+    return response;
+  };
+
   async function request(path, options = {}) {
-    const response = await fetch(path, {cache: 'no-store', credentials: 'same-origin', ...options});
+    const sendRequest = path.startsWith(endpoint + '/') ? window.sim2realFetch : fetch;
+    const response = await sendRequest(path, {cache: 'no-store', credentials: 'same-origin', ...options});
     if (response.status === 401 || (response.redirected && new URL(response.url).pathname === '/login')) {
       location.replace('/login');
       throw new Error('登录已失效。');
@@ -209,7 +234,7 @@
     } else if (!frame.hasAttribute('src') && Date.now() >= frameRetryAt) {
       frameStarted = Date.now();
       // A fresh request is only needed after initial connection, a stream failure, or returning to the tab.
-      frame.src = `${endpoint}/stream?attempt=${++streamAttempt}`;
+      frame.src = `${endpoint}/stream?attempt=${++streamAttempt}&generation=${selection.generation}`;
     }
     const visible = shouldStream && frame.hasAttribute('src') && frame.naturalWidth > 0;
     if (visible) {
@@ -260,7 +285,7 @@
     const needsConnection = !online || status === 'closed' || status === 'opening' || !state.streamReady || !state.controller;
     find('connection-controls').hidden = !needsConnection;
     openButton.disabled = Boolean(pending) || (online && status === 'opening');
-    openButton.textContent = pending === 'open' || status === 'opening' ? '正在连接…' :
+    openButton.textContent = pending === 'open' || (online && status === 'opening') ? '正在连接…' :
       online && state.streamReady && !state.controller ? '申请控制' : '连接仿真视口';
     text('control-status', online && state.streamReady ? (state.controller ? '控制模式' : '观看模式') : '视口未连接');
 
@@ -532,6 +557,7 @@
     } catch (failure) {
       if (stateRequest === controller) {
         stateFailures += 1;
+        sawInitialState = false;
         render();
       }
     } finally {
@@ -551,40 +577,108 @@
   }
 
   async function send(action, details = {}) {
-    if (pending) return;
+    if (pending || !grabVisible()) return;
+    const current = selection;
     pending = action;
     commandError = '';
     render();
     try {
       const result = await request(`${endpoint}/command`, {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({action, ...details})});
+        body: JSON.stringify({action, ...details}), signal: AbortSignal.timeout(15000)});
+      if (current !== selection) return;
       if (action === 'open' && result.controller === false) commandError = '当前由另一个会话控制。可以继续观看画面。';
       if (['run', 'compare', 'replay'].includes(action)) samples = [];
       if (result.status) acceptState(result);
     } catch (failure) {
-      commandError = failure.message;
+      if (current === selection) commandError = failure.name === 'TimeoutError' ? '视口响应超时，请重新连接。' : failure.message;
     } finally {
-      pending = '';
-      render();
-      refresh();
+      if (current === selection) {
+        pending = '';
+        render();
+        refresh();
+      }
     }
   }
 
-  function respondToVisibility() {
-    if (!grabVisible()) {
-      clearTimeout(pollTimer);
-      const old = stateRequest;
-      stateRequest = null;
-      old?.abort();
-      stopStream();
-    } else {
-      refresh();
+  function deactivate() {
+    const old = selection;
+    selection = null;
+    if (!old) return;
+    clearTimeout(old.timer);
+    old.controller.abort();
+    old.page.inert = true;
+    if (!old.ready) return;
+    if (old.page !== grab) {
+      modules.get(old.page).setActive(false);
+      return;
     }
+    pending = '';
+    sawInitialState = false;
+    refresh();
+    renderStream();
+  }
+
+  function notice(message, retry = false) {
+    text('module-message', message);
+    find('module-retry').hidden = !retry;
+    find('module-transition').hidden = !message;
+  }
+
+  function superseded() {
+    deactivate();
+    notice('当前页面的视口已失效或已切换到其他页面。请重新连接。', true);
+  }
+
+  function selectRequest(module, generation, options) {
+    return fetch(endpoint + '/select', {
+      method: 'POST', cache: 'no-store', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({module, generation}), ...options,
+    });
+  }
+
+  async function connect(current) {
+    let ready = false;
+    let problem = '';
+    try {
+      const signal = AbortSignal.any([current.controller.signal, AbortSignal.timeout(8000)]);
+      const response = await selectRequest(current.page.id, current.generation, {signal});
+      if (selection !== current) return;
+      if (response.status === 409) return superseded();
+      if (response.status === 401 || (response.redirected && new URL(response.url).pathname === '/login')) {
+        location.replace('/login');
+        return;
+      }
+      const data = await response.json();
+      if (response.ok) ready = data.ready === true;
+      else problem = typeof data.detail === 'string' && data.detail || '仿真服务暂时繁忙。';
+    } catch {
+      problem = '暂时无法连接仿真服务。';
+    }
+    if (selection !== current) return;
+    if (!ready) {
+      if (Date.now() - current.started >= 20000) {
+        deactivate();
+        notice(problem || '仿真视口连接超时，请稍后重试。', true);
+        return;
+      }
+      notice(problem ? problem + ' 正在重试…' : '正在等待上一个视口释放…');
+      current.timer = setTimeout(() => connect(current), problem ? 1000 : 150);
+      return;
+    }
+    current.ready = true;
+    current.page.inert = false;
+    notice('');
+    if (current.page === grab) refresh();
+    else modules.get(current.page).setActive(true);
   }
 
   function selectModule() {
-    const active = [shipScan, yardScan].find(page => location.hash === '#' + page.id) || grab;
-    for (const page of [grab, shipScan, yardScan]) page.hidden = page !== active;
+    const pages = [...modules.keys()];
+    const active = pages.find(page => location.hash === '#' + page.id) || grab;
+    if (selection?.page === active) return;
+    deactivate();
+    for (const page of pages) page.hidden = page !== active;
+    active.inert = true;
     for (const link of document.querySelectorAll('.workbench-nav a')) {
       if (link.hash === '#' + active.id) {
         link.setAttribute('aria-current', 'page');
@@ -593,10 +687,11 @@
         link.removeAttribute('aria-current');
       }
     }
-    if (active !== grab) sawInitialState = false;
-    respondToVisibility();
-    window.shipScan?.setActive(active === shipScan);
-    window.yardScan?.setActive(active === yardScan);
+    if (document.hidden) return;
+    generation = Math.max(generation + 1, Math.floor((performance.timeOrigin + performance.now()) * 1000));
+    selection = {page: active, generation, controller: new AbortController(), started: Date.now(), ready: false};
+    notice('正在连接仿真视口…');
+    void connect(selection);
   }
 
   form.addEventListener('submit', (event) => {
@@ -627,8 +722,18 @@
   for (const button of playbackButtons) button.addEventListener('click', () => send(button.dataset.action));
   frame.addEventListener('load', renderStream);
   frame.addEventListener('error', streamFailed);
-  document.addEventListener('visibilitychange', respondToVisibility);
-  window.addEventListener('pageshow', respondToVisibility);
+  find('module-retry').addEventListener('click', selectModule);
+  for (const link of document.querySelectorAll('.workbench-nav a')) {
+    link.addEventListener('click', () => {
+      if (!selection && link.hash === location.hash) selectModule();
+    });
+  }
+  document.addEventListener('visibilitychange', () => document.hidden ? deactivate() : selectModule());
+  window.addEventListener('pagehide', () => {
+    deactivate();
+    if (generation) void selectRequest('', generation, {keepalive: true}).catch(() => {});
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted) selectModule(); });
   window.addEventListener('hashchange', selectModule);
   checkSession();
   render();

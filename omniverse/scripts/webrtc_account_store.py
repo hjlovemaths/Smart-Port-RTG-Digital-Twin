@@ -219,6 +219,9 @@ class AccountStore:
     def activate_pending_sim2real_account(self):
         self._activate_pending_account('sim2real', 'sim2real', 'Sim2Real')
 
+    def activate_pending_product_account(self):
+        self._activate_pending_account('product', 'product', '产品展示')
+
     def _activate_pending_account(self, file_role, role, label, other_account_error=None):
         pending = (self.legacy_path or self.path).with_name(f'pending-{file_role}-account.json')
         try:

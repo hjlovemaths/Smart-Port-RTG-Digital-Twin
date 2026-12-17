@@ -14,6 +14,12 @@
   const context = canvas.getContext('2d');
   const pad = '—';
   const prompt = get('prompt').textContent;
+  const note = get('note').textContent;
+  const tasks = [...document.querySelectorAll('[data-ys-task]')];
+  const detect = window.yardDetection;
+  let task = 'scan', slot = '', challenge = false, stopped = false;
+  const views = {scan:['follow','rear','front','cloud'], height:['profile','follow','rear','front','cloud'],
+    corners:['quad','ground']};
   const visible = () => active && !document.hidden;
   let active = false, paused = false, device = '', camera = 'overview', detailBay = null;
   let request, timer, data, frameStarted = 0, retryAt = 0, viewId = '';
@@ -88,14 +94,42 @@
     });
   }
 
-  function choose(id) {
-    device = id;
-    camera = id ? 'follow' : 'overview';
+  function configure() {
+    const height = task === 'height', corners = task === 'corners';
+    const message = height ? '根据激光雷达回波检测当前贝及邻贝。堆高达到 17.6 m 时上报 7 层报警并停止本次仿真。' :
+      corners ? '选取首层空位，识别地面四角标线，计算着箱中心及相对标定中心的偏差。' :
+      device ? '跟随大车更新扫描范围。点击堆高分布中的贝位，查看各排顶层箱信息。' : prompt;
+    write('prompt', !device && (corners || height) ? '先选择一台 RTG。' + message : message);
+    write('note', height ? 'YPSS · 仅停止本次检测演练，不控制港区设备。方案目标为准确率超过 99%、漏检率为 0，尚未经现场验证。' :
+      corners ? 'YPSS · 临时俯视相机提供实景特写。仿真检测使用外四原有黄色标线的 USD 俯视投影，中心偏差按平面距离计算。' : note);
+    get('results').dataset.task = task;
+    write('result-title', corners ? '首层着箱对位' : height ? '超高检测' : '堆高分布 · 米');
+    get('height-panel').hidden = get('corner-panel').hidden = true;
+    get('alarm-key').hidden = !height;
+    for (const button of tasks) button.setAttribute('aria-pressed', String(button.dataset.ysTask === task));
+    for (const button of cameras) button.hidden = !views[task].includes(button.dataset.ysCamera);
+    write('engine', camera === 'profile' ? '点云剖面' : camera === 'cloud' ? '仿真点云' : 'Omniverse RTX');
+    write('source', !device ? '设备选择' : corners ? '首层箱角线' : challenge ? '独立演练样本' : '小车下方 · L2–L5 激光雷达');
+    canvas.setAttribute('aria-label', corners ? '首层箱位角线与对位中心' : height ? '堆高及超限检测结果' : '堆场扫描点云');
+  }
+
+  function resume() {
+    stopped = false;
     paused = false;
+    get('corner-slot').disabled = false;
+    get('pause').hidden = false;
     for (const button of cameras) button.disabled = false;
     get('overlay').disabled = false;
     get('pause').disabled = true;
     write('pause', '暂停扫描');
+  }
+
+  function choose(id) {
+    device = id;
+    slot = '';
+    challenge = false;
+    camera = id ? views[task][0] : 'overview';
+    resume();
     previousBay = gridKey = listKey = '';
     get('query').value = '';
     get('list').replaceChildren();
@@ -104,9 +138,8 @@
     get('grid').replaceChildren();
     get('choose').hidden = Boolean(id);
     get('results').hidden = get('cameras').hidden = !id;
-    write('prompt', id ? '跟随大车更新扫描范围。点击堆高分布中的贝位，查看各排顶层箱信息。' : prompt);
     write('heading', id ? id + ' · 正在定位' : '外四码头 · 堆场总览');
-    write('source', id ? '小车下方 · L2–L5 激光雷达' : '设备选择');
+    configure();
     write('total', '');
     yaw = -.52;
     tilt = .64;
@@ -114,8 +147,10 @@
   }
 
   function selectBay(number) {
+    if (!data?.scan) return;
     detailBay = number;
     renderResults();
+    if (camera === 'profile') detect.profile(context, data, detailBay);
   }
 
   function buildGrid(scan) {
@@ -145,9 +180,38 @@
   function renderResults() {
     const {scan, cloud} = data;
     const location = scan.area + ' / ' + bayName(scan.bay);
-    if (location !== previousBay) detailBay = scan.bay;
+    if (location !== previousBay || !scan.bays.some(b => b.bay === detailBay)) {
+      detailBay = data.height?.peak?.height > 0 ? data.height.peak.bay : scan.bay;
+    }
     previousBay = location;
     write('heading', device + ' · ' + scan.area + ' 箱区');
+    if (task === 'corners') {
+      if (!data.corners) throw Error('未收到箱角线检测结果');
+      slot = data.cornerFocus;
+      detect.cornerPanel(data);
+      get('corner-panel').hidden = false;
+      get('pause').disabled = false;
+      write('source', scan.area + ' / ' + get('corner-slot').selectedOptions[0].textContent.split('　')[0]);
+      return;
+    }
+    if (task === 'height') {
+      const h = data.height;
+      if (!h) throw Error('未收到超高检测结果');
+      if (!stopped && h.stop) {
+        stopped = true;
+        detailBay = (data.target || h.alarms[0] || h.suspects[0]).bay;
+        camera = 'profile';
+        closeStream();
+        write('engine','点云剖面');
+        get('pause').hidden = true;
+        for (const button of cameras) {
+          button.disabled = true;
+          button.setAttribute('aria-pressed', String(button.dataset.ysCamera === camera));
+        }
+      }
+      detect.heightPanel(data);
+      get('height-panel').hidden = false;
+    }
     write('bay', bayName(scan.bay));
     write('count', cloud.points.length.toLocaleString('zh-CN'));
     get('mounts').hidden = !data.cameras;
@@ -169,21 +233,28 @@
       b.rows.forEach((r, j) => {
         const hits = cloud.hits[i][j];
         const cell = column.children[j + 1];
+        const reading = data.height?.slots.find(s => s.bay === b.bay && s.row === r.row);
+        const value = reading ? reading.height : r.height;
+        const alarm = Boolean(reading?.alarm);
+        const suspect = data.height?.suspects.some(s => s.bay === b.bay && s.row === r.row);
+        cell.dataset.alarm = String(alarm);
+        cell.dataset.suspect = String(Boolean(suspect));
         cell.dataset.level = hits ? Math.min(r.tier, 3) : '';
-        cell.textContent = hits ? (r.tier ? r.height.toFixed(2) : '空') : pad;
-        if (hits) peak = Math.max(peak ?? 0, r.height);
+        cell.textContent = suspect ? '复核' : hits && value !== null ? (r.tier ? value.toFixed(reading ? 3 : 2) : '空') : pad;
+        if (hits && value !== null) peak = Math.max(peak ?? 0, value);
         if (b.bay !== detailBay) return;
         const tr = element('tr');
         tr.dataset.empty = String(!r.tier || !hits);
+        tr.dataset.alarm = String(alarm);
         const xyz = hits && r.tier ? (r.center || r.position).map(v => v.toFixed(3)) : [pad, pad, pad];
         const values = [rowName(r.row), hits ? (r.tier ? r.container || pad : '空位') : '未测得',
-          hits && r.feet ? r.feet + ' 尺' : pad, hits ? r.tier : pad, hits ? r.height.toFixed(3) : pad, ...xyz, hits];
+          hits && r.feet ? r.feet + ' 尺' : pad, hits ? r.tier : pad, hits && value !== null ? value.toFixed(3) : pad, ...xyz, hits];
         tr.append(...values.map(v => element('td', v)));
         rows.push(tr);
       });
       if (b.bay === detailBay) get('rows').replaceChildren(...rows);
     });
-    write('details', scan.area + ' / ' + bayName(detailBay) + ' 贝位明细');
+    write('details', scan.area + ' / ' + bayName(detailBay) + (challenge ? ' 演练样本' : ' 贝位明细'));
     write('height', peak === null ? pad : peak.toFixed(2) + ' m');
     get('info').hidden = false;
     get('pause').disabled = false;
@@ -242,6 +313,22 @@
     if (!visible() || !data || paused) return;
     const orbit = camera === 'cloud';
     const ready = data.streamReady && frame.hasAttribute('src') && frame.naturalWidth > 0;
+    if (device && (camera === 'profile' || task === 'corners')) {
+      frame.hidden = get('placeholder').hidden = get('pins').hidden = get('overlay-label').hidden = true;
+      canvas.hidden = false;
+      canvas.classList.remove('orbit');
+      if (camera === 'profile') {
+        detect.profile(context, data, detailBay);
+        status(stopped ? 'alarm' : 'playing', stopped ? '仿真已停机' : '超高检测中');
+        write('caption', stopped ? '已冻结报警样本，可切换贝位复核。复位后重新读取港区数据。' :
+          '红色虚线为 17.6 m 报警阈值 · 点击堆高分布切换贝位');
+      } else {
+        detect.corners(context, data, ready ? frame : null, camera === 'quad');
+        status('playing', '箱角线检测中');
+        write('caption', ready ? '同一俯视镜头 · 青色标记为拟合角线与交点' : '标线投影 · 正在接收 RTX 画面');
+      }
+      return;
+    }
     const showCloud = Boolean(device) && (orbit || (ready && get('overlay').checked));
     frame.hidden = !ready || orbit;
     get('pins').hidden = !ready || Boolean(device);
@@ -270,7 +357,7 @@
       renderResults();
       write('time', new Date(data.timestamp * 1000).toLocaleTimeString('zh-CN', {hour12:false}));
     } else renderDevices(data.devices);
-    if (data.streamReady && camera !== 'cloud') {
+    if (data.streamReady && !['cloud','profile'].includes(camera)) {
       if (frameStarted && !frame.naturalWidth && Date.now() - frameStarted > 12000) closeStream();
       if (!frame.hasAttribute('src') && Date.now() >= retryAt) {
         frameStarted = Date.now();
@@ -282,6 +369,8 @@
 
   function clearResults() {
     get('info').hidden = get('overlay-label').hidden = get('mounts').hidden = true;
+    get('height-panel').hidden = get('corner-panel').hidden = true;
+    for (const name of ['center-e','center-n','center-z','distance','across','along']) write(name,pad);
     get('pause').disabled = true;
     for (const id of ['bay', 'height', 'count']) write(id, pad);
     write('time', '');
@@ -291,16 +380,19 @@
   }
 
   async function poll() {
-    if (!visible() || paused || request) return;
+    if (!visible() || paused || stopped || request) return;
     const job = new AbortController();
     request = job;
     const timeout = setTimeout(() => job.abort(), 8000);
     let delay = device ? 300 : 1000;
     try {
-      const response = await fetch('/api/sim2real/yard-scan', {
+      const payload = {device, camera: ['cloud','profile','quad','ground'].includes(camera) ? 'follow' : camera};
+      if (device && task !== 'scan') payload.task = challenge ? 'challenge' : task;
+      if (device && task === 'corners' && slot) payload.slot = slot;
+      const response = await window.sim2realFetch('/api/sim2real/yard-scan', {
         method:'POST', cache:'no-store', credentials:'same-origin', signal:job.signal,
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({device, camera:camera === 'cloud' ? 'follow' : camera}),
+        body:JSON.stringify(payload),
       });
       if (response.status === 401 || (response.redirected && new URL(response.url).pathname === '/login')) {
         location.replace('/login');
@@ -325,12 +417,13 @@
       clearTimeout(timeout);
       if (job === request) {
         request = null;
-        timer = setTimeout(poll, delay);
+        if (!stopped) timer = setTimeout(poll, delay);
       }
     }
   }
 
   function restart() {
+    if (stopped) return;
     cancel();
     if (!visible() || paused) return;
     clearResults();
@@ -348,14 +441,40 @@
     if (data?.devices) renderDevices(data.devices);
   });
   get('change').addEventListener('click', () => choose(''));
+  for (const button of tasks) button.addEventListener('click', () => {
+    if (button.dataset.ysTask === task) return;
+    task = button.dataset.ysTask;
+    if (device) choose(device);
+    else configure();
+  });
+  function heightRun(demo) {
+    resume();
+    camera = 'profile';
+    challenge = demo;
+    previousBay = '';
+    configure();
+    restart();
+  }
+  get('challenge').onclick = () => heightRun(true);
+  get('reset').onclick = () => heightRun(false);
+  get('corner-slot').onchange = event => {
+    slot = event.target.value;
+    restart();
+  };
   for (const button of cameras) button.addEventListener('click', () => {
     if (button.dataset.ysCamera !== camera) {
       camera = button.dataset.ysCamera;
+      if (task === 'corners' && data?.corners) {
+        for (const b of cameras) b.setAttribute('aria-pressed', String(b === button));
+        return renderFrame();
+      }
+      configure();
       restart();
     }
   });
   get('pause').addEventListener('click', () => {
     paused = !paused;
+    get('corner-slot').disabled = paused;
     write('pause', paused ? '继续扫描' : '暂停扫描');
     for (const button of cameras) button.disabled = paused;
     get('overlay').disabled = paused;
@@ -365,7 +484,7 @@
       context.drawImage(frame, 0, 0, canvas.width, canvas.height);
       if (get('overlay').checked) drawCloud();
     }
-    const frozen = !frame.hidden || camera === 'cloud';
+    const frozen = !frame.hidden || !canvas.hidden;
     cancel();
     canvas.hidden = !frozen;
     get('placeholder').hidden = frozen;
@@ -396,7 +515,4 @@
     active = value;
     if (!paused) restart();
   }};
-  document.addEventListener('visibilitychange', () => { if (active && !paused) restart(); });
-  window.addEventListener('pagehide', () => { if (!paused) cancel(); });
-  window.addEventListener('pageshow', event => { if (event.persisted && active && !paused) restart(); });
 })();

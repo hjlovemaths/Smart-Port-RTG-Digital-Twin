@@ -9,10 +9,12 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     <h1 id="iecs-title">IECS 作业工作台</h1>
     <nav class="iecs-toolbar iecs-modes" aria-label="调度模式">
       <button data-mode="simulation" aria-pressed="true">模拟调度</button>
+      <button data-mode="aiv" aria-pressed="false">AIV 调度</button>
       <button data-mode="external" aria-pressed="false">真实 IECS 调度</button>
     </nav>
     <p class="iecs-status"><span data-state>正在读取仿真状态</span><span data-picture-rate></span></p>
     <p class="iecs-feedback" data-feedback role="status"></p>
+    <section data-aiv hidden></section>
     <section data-simulation>
       <h2>派单与聚焦</h2>
       <label for="iecs-flow">标准流程</label>
@@ -58,12 +60,29 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
         <button class="iecs-primary" data-link="start">开启接入</button>
         <button class="iecs-primary" data-link="start_fleet" hidden>开启五单接入</button>
         <button class="iecs-primary" data-link="start_edge_jobs" hidden>76 台五类作业接入</button>
+        <button class="iecs-primary" data-link="start_aiv_scale" title="启动 50 辆 AIV、16 台岸桥和 30 台场桥的独立边缘设备" hidden>96 台边缘设备 · AIV 大规模测试</button>
+        <button class="iecs-primary" data-link="dispatch_edge_jobs" title="按登记车型调度 AIV 和内集卡，派发五类作业共 34 单" hidden>混编调度 · 派发 34 单</button>
         <button data-link="start_edge_fleet" title="16 台桥吊、30 台 RTG、30 台集卡/AIV 同步运动" hidden>76 台往返压测</button>
         <button data-link="start_edge">开启边缘设备接入</button>
         <button class="iecs-primary" data-link="dispatch_edge" hidden>派发卸船任务</button>
         <button data-link="focus">聚焦作业</button>
+        <button data-link="aiv_parking" hidden>查看停车区</button>
         <button data-link="stop">关闭接入</button>
       </div>
+      <div class="iecs-scale" data-scale-panel hidden>
+        <div class="iecs-scale-line"><strong data-scale-status></strong><span data-scale-wave></span></div>
+        <div class="iecs-scale-line"><span data-scale-count></span><span data-scale-percent></span></div>
+        <progress data-scale-progress value="0" max="1000" aria-label="大规模调度完成进度"></progress>
+        <p data-scale-plan></p>
+        <div class="iecs-toolbar">
+          <button class="iecs-primary" data-link="dispatch_aiv_scale">开始 1,000 单测试</button>
+          <button data-link="aiv_pause" hidden>暂停</button>
+          <button data-link="aiv_resume" hidden>继续</button>
+          <button data-link="aiv_finish_wave" hidden>本轮后停止</button>
+        </div>
+        <div class="iecs-feedback" data-scale-warning role="status"></div>
+      </div>
+      <div data-aiv-inspection hidden></div>
       <label for="iecs-external-speed">数字场景速度</label>
       <select id="iecs-external-speed">${speedOptions}</select>
       <dl class="iecs-link-details" data-link-details></dl>
@@ -141,6 +160,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   const status = host.querySelector('[data-state]');
   const pictureRate = host.querySelector('[data-picture-rate]');
   const video = document.getElementById('remote-video');
+  const showAivInspector = window.mountIecsAivView?.(host.querySelector('[data-aiv-inspection]'), video, api);
   let lastPictureSample;
   let pictureCallback;
   let previousPresentation;
@@ -154,6 +174,9 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   const motionRows = motionDevices.querySelector('ul');
   const modeButtons = host.querySelectorAll('[data-mode]');
   const simulationSections = host.querySelectorAll('[data-simulation]');
+  const aivSection = host.querySelector('[data-aiv]');
+  const aivView = window.mountAivDispatch?.(aivSection, command);
+  if (!aivView) host.querySelector('[data-mode="aiv"]').hidden = true;
   const externalSection = host.querySelector('[data-external]');
   const taskSection = host.querySelector('[data-task-section]');
   const trafficSection = host.querySelector('[data-traffic-section]');
@@ -171,7 +194,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   const names = Object.fromEntries(Array.from(flow.options, option => [option.value, option.textContent]));
   const statusNames = {queued:'排队中',running:'执行中',completed:'已完成',failed:'失败'};
   const surveyBatchNames = {mixed:'混合作业', port_batch:'基础联动', port_full:'外高桥联动'};
-  const linkChanges = new Set(['start', 'start_edge', 'start_fleet', 'start_edge_fleet', 'start_edge_jobs', 'stop']);
+  const linkChanges = new Set(['start', 'start_edge', 'start_fleet', 'start_edge_fleet', 'start_edge_jobs', 'start_aiv_scale', 'stop']);
   const legacyBatchNames = {mixed:'混合作业（5 单并行）', port_batch:'基础联动（8 单）', port_full:'全港联动（28 单）'};
   const eventNames = {order_created:'订单提交',pause:'暂停',resume:'继续',reset:'复位',speed:'调整倍率',
     command_rejected:'指令被拒绝',order_completed:'订单完成',ship_demo_box_bound:'绑定演示船箱',gate_admitted:'外车入闸',
@@ -179,7 +202,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     wait_started:'开始等待',wait_ended:'结束等待',assigned:'分配集卡',step_completed:'完成阶段',
     transfer_started:'开始交接',transfer_completed:'交接完成',real_yard_box_bound:'绑定场箱'};
   let state = {running:false};
-  let mode = null;
+  let mode = aivView && new URLSearchParams(location.search).get('aiv') === '1' ? 'aiv' : null;
   let pending = false;
   let refreshInFlight = false;
   let commandGeneration = 0;
@@ -279,10 +302,14 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       const orderStatus = state.survey_batch_active && order.status === 'queued' ? '待调度' : statusNames[order.status] || order.status;
       const carrier = order.vehicle || order.external_vehicle;
       const profile = state.external?.registry_devices?.[carrier];
+      const prep = order.crane_prep;
+      const preparingCrane = prep && (state.external?.registry_devices?.[prep.crane]?.display_name || prep.crane);
       const preparing = protocolOrder && state.external.status === 'preparing_routes' && order.status === 'queued';
       const text = protocolOrder
-        ? [order.id, names[order.flow], orderStatus, order.container, profile?.display_name || profile?.registry_number || carrier,
+        ? [order.id, names[order.flow], orderStatus, order.container, order.carrier_type,
+           profile?.display_name || profile?.registry_number || carrier,
            order.quay_lane && `岸桥第 ${order.quay_lane} 车道`,
+           prep && `${preparingCrane} ${prep.ready ? '已对位，等待车辆停准' : '空吊具提前对位'}`,
            order.error || (preparing ? '等待本批路线校验' : order.wait_reason || order.phase || order.step_name)].filter(Boolean).join(' · ')
         : `${order.id} · ${names[order.flow]} · ${orderStatus} · ${truckLabel}${route}${location} · ${summary}${vehicle?.load ? ' · 载箱 ' + vehicle.load : ''}`;
       setText(row.querySelector('span'), text);
@@ -480,13 +507,15 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
 
   function render() {
     const externalTab = mode === 'external';
+    const aivTab = mode === 'aiv';
     const external = state.external;
     const survey = state.mode === 'survey_handoff';
     const jobTest = external?.mode === 'edge_protocol_fleet';
+    showAivInspector?.(externalTab && jobTest ? external : null);
     const edge = external?.role === 'iecs' && !jobTest;
     const fleet = external?.fleet;
     const motionTest = external?.mode === 'edge_motion_fleet';
-    const matchesMode = externalTab === Boolean(external);
+    const matchesMode = !aivTab && externalTab === Boolean(external);
     const activeOrders = jobTest ? (external.job_batch?.orders || []) : (state.orders || []);
     const orders = matchesMode ? activeOrders : [];
     const working = orders.some(order => order.status !== 'completed') || external?.status === 'finalizing';
@@ -501,18 +530,26 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       const pressed = String(button.dataset.mode === (mode || 'simulation'));
       if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
     }
-    for (const section of simulationSections) section.toggleAttribute('hidden', externalTab);
+    for (const section of simulationSections) section.toggleAttribute('hidden', externalTab || aivTab);
+    aivSection.hidden = !aivTab;
+    reviewSection.hidden = aivTab;
     externalSection.toggleAttribute('hidden', !externalTab);
     taskSection.toggleAttribute('hidden', !matchesMode || motionTest);
     trafficSection.toggleAttribute('hidden', !externalTab || !external || motionTest || jobTest);
     eventSection.toggleAttribute('hidden', !matchesMode || motionTest || jobTest);
-    setText(status, externalTab
+    if (aivTab) {
+      setText(status, aivView(state, pending));
+      return;
+    }
+    setText(status, state.aiv ? 'AIV 调度正在占用场景，请先在 AIV 调度中结束本轮。' : externalTab
       ? (external ? `${external.fault || external.phase} · ${state.speed}×` : '真实 IECS 接入尚未开启')
       : external ? '真实 IECS 正在接入，请在其页面关闭接入后启动模拟。'
       : state.running
       ? `${state.paused ? '已暂停' : '运行中'} · ${state.speed}× · ${Math.floor(state.simulation_time)} 秒 · ${progress} · 完成 ${completed}/${orders.length} 单`
       : '仿真尚未启动');
-    setText(host.querySelector('[data-link-description]'), jobTest
+    const scale = external?.aiv_scale;
+    setText(host.querySelector('[data-link-description]'), scale
+      ? '96 台边缘设备 · 50 辆 AIV · 16 台岸桥 · 30 台场桥' : jobTest
       ? '76 台设备按 IECS 协议接单、执行并回报' : motionTest
       ? '76 台边缘设备同步运动' : fleet
       ? '五组在场设备 · 40 尺卸船入堆' : '一车一箱卸船入场 · 数字桥吊与 RTG');
@@ -544,7 +581,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     motionDevices.toggleAttribute('hidden', !motionTest && !jobTest);
     if (motionTest || jobTest) renderMotionDevices();
     else motionDevices.open = false;
-    const startDisabled = pending || !!external || activeOrders.some(order => order.status !== 'completed');
+    const startDisabled = pending || !!external || !!state.aiv || activeOrders.some(order => order.status !== 'completed');
     host.querySelector('[data-link="start"]').toggleAttribute('disabled', startDisabled);
     host.querySelector('[data-link="start_edge"]').toggleAttribute('disabled', survey || startDisabled);
     const startFleet = host.querySelector('[data-link="start_fleet"]');
@@ -556,6 +593,13 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     const startJobs = host.querySelector('[data-link="start_edge_jobs"]');
     startJobs.toggleAttribute('hidden', !state.survey_fleet_available && !jobTest);
     startJobs.toggleAttribute('disabled', startDisabled);
+    const startScale = host.querySelector('[data-link="start_aiv_scale"]');
+    startScale.toggleAttribute('hidden', !state.survey_fleet_available || !!scale);
+    startScale.toggleAttribute('disabled', startDisabled);
+    for (const key of ['start','start_fleet','start_edge','start_edge_fleet','start_edge_jobs']) {
+      host.querySelector(`[data-link="${key}"]`).classList.toggle('iecs-scale-inactive', !!scale);
+    }
+    renderScale(external, scale);
     const edgeDispatch = host.querySelector('[data-link="dispatch_edge"]');
     edgeDispatch.toggleAttribute('hidden', !edge);
     edgeDispatch.toggleAttribute('disabled', pending || !edge || Boolean(external?.fault) || activeOrders.length > 0);
@@ -564,7 +608,12 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       (!motionTest && !jobTest && !orders.some(order => order.vehicle && order.status === 'running')));
     setText(focusLink, motionTest || jobTest ? '查看全港' : '聚焦作业');
     const stopLink = host.querySelector('[data-link="stop"]');
-    const jobRunning = ['starting','running'].includes(external?.job_batch?.status);
+    const jobRunning = ['starting','running'].includes(external?.job_batch?.status) || scale?.status === 'running';
+    const dispatchJobs = host.querySelector('[data-link="dispatch_edge_jobs"]');
+    dispatchJobs.toggleAttribute('hidden', !jobTest || !!scale);
+    dispatchJobs.toggleAttribute('disabled', pending || !jobTest || jobRunning ||
+      !['waiting','completed','failed','cancelled'].includes(external?.status) ||
+      !external?.fleet_76?.ready || external.fleet_76.online !== external.fleet_76.total || !!external?.fault);
     stopLink.toggleAttribute('disabled', pending || !external || (jobTest ? jobRunning : !motionTest && working && !external.fault));
     setText(stopLink, motionTest ? '结束边缘联测' : external?.fault && working ? '结束本轮并恢复场景' : '关闭接入');
     setText(checks, state.scene_checks
@@ -601,7 +650,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
         button.hidden = survey ? !count : !available[action];
         setText(button, survey && count ? `验证 ${count} 单（${surveyBatchNames[action]}）` : legacyBatchNames[action]);
       }
-      button.disabled = pending || !!external || (action === 'start' ? state.running :
+      button.disabled = pending || !!external || !!state.aiv || (action === 'start' ? state.running :
         !state.running ||
         (batch && orders.length > 0) || (action === 'submit' && (state.survey_batch_active ||
           (survey && state.supported_flows?.length === 0))) || (action === 'focus' && !working) ||
@@ -635,12 +684,46 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     sizeSelect.querySelector('option[value="40"]').disabled = compactCargo;
     if (compactCargo && sizeSelect.value === '40') sizeSelect.value = '20';
     flow.disabled = pending;
-    speed.disabled = pending || !!external || !state.running;
+    speed.disabled = pending || !!external || !!state.aiv || !state.running;
     if (state.running && [...speed.options].some(option => +option.value === state.speed)) speed.value = String(state.speed);
     host.querySelector('[data-history="older"]').disabled = pending || !state.running || !matchesMode;
   }
+  function renderScale(external, scale) {
+    const panel = host.querySelector('[data-scale-panel]');
+    panel.toggleAttribute('hidden', !scale);
+    const parking = host.querySelector('[data-link="aiv_parking"]');
+    parking.toggleAttribute('hidden', !scale);
+    if (!scale) return;
+    const fleet = external.fleet_76;
+    const running = scale.status === 'running';
+    const paused = external.status === 'paused';
+    const ready = fleet?.ready && fleet.online === 96 && external.status !== 'starting';
+    parking.toggleAttribute('disabled', pending || !ready);
+    const labels = {waiting:'待派单', running:'调度中', completed:'已完成', stopped:'已停止', failed:'测试中断'};
+    setText(panel.querySelector('[data-scale-status]'), paused ? '已暂停' : !ready ? '等待设备上线' :
+      scale.stop_requested && running ? '完成本轮后停止' : labels[scale.status]);
+    setText(panel.querySelector('[data-scale-wave]'), `第 ${scale.wave || 1} / ${scale.waves} 轮`);
+    setText(panel.querySelector('[data-scale-count]'), `累计完成 ${scale.completed} / ${scale.total.toLocaleString('en-US')} 单`);
+    setText(panel.querySelector('[data-scale-percent]'), (scale.completed * 100 / scale.total).toFixed(1) + '%');
+    setText(panel.querySelector('[data-scale-plan]'),
+      `每轮 ${scale.wave_size} 单，最多 ${scale.concurrent_limit} 单并发。仅卸船、装船和场内转栈，全部返场后恢复测试库存。`);
+    const bar = panel.querySelector('progress');
+    if (bar.max !== scale.total) bar.max = scale.total;
+    if (bar.value !== scale.completed) bar.value = scale.completed;
+    setText(panel.querySelector('[data-scale-warning]'), scale.error || external.fault || '');
+    const start = panel.querySelector('[data-link="dispatch_aiv_scale"]');
+    start.toggleAttribute('hidden', running);
+    start.toggleAttribute('disabled', pending || !ready || paused || !!external.fault ||
+      !['waiting','completed','stopped'].includes(scale.status) ||
+      ['starting','running','ready'].includes(external.job_batch?.status));
+    for (const [name, enabled] of [['aiv_pause', !paused], ['aiv_resume', paused], ['aiv_finish_wave', !scale.stop_requested]]) {
+      const button = panel.querySelector(`[data-link="${name}"]`);
+      button.toggleAttribute('hidden', !running || !enabled);
+      button.toggleAttribute('disabled', pending);
+    }
+  }
   function motionDeviceCounts(fleet) {
-    const groups = [['STS', '桥吊'], ['RTG', 'RTG'], ['AIV', '集卡/AIV']].map(([kind, label]) => {
+    const groups = [['STS', '桥吊'], ['RTG', 'RTG'], ['AIV', fleet?.aiv_only ? 'AIV' : '集卡/AIV']].map(([kind, label]) => {
       const group = fleet?.by_kind?.[kind];
       if (!group) return [label, '等候设备状态'];
       const {total, online, moving} = group;
@@ -665,9 +748,23 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
   function jobDeviceCounts(external) {
     const batch = external.job_batch || {};
     const summary = batch.total ? `已完成 ${batch.completed}/${batch.total} 单 · 执行中 ${batch.running} 单 · 排队 ${batch.queued} 单 · 失败 ${batch.failed} 单`
-      : batch.status === 'starting' ? '已连接 IECS，正在登记工单' : '等待 IECS 脚本派单 · start_iecs_edge_76_jobs.cmd';
-    const details = [['作业进度', summary], ...motionDeviceCounts(external.fleet_76)];
+      : batch.status === 'starting' ? '已连接 IECS，正在登记工单' : '设备就绪后可点击混编调度，或使用外部 IECS 脚本派单';
+    const scale = external.aiv_scale;
+    const details = [[scale ? '本轮进度' : '作业进度',
+      scale && !batch.total ? '等待派单 · 不含外集卡' : summary], ...motionDeviceCounts(external.fleet_76)];
     const fleet = external.fleet_76;
+    if (fleet?.devices) {
+      const assigned = new Set((batch.orders || []).filter(o => o.status === 'running').map(o => o.vehicle));
+      const groups = [['aiv', 'AIV'], ['internal_truck', '内集卡']].map(([kind, label]) => {
+        const vehicles = fleet.devices.filter(row => row.vehicle_type === kind);
+        return vehicles.length ? `${label} ${vehicles.filter(row => assigned.has(row.id)).length}/${vehicles.length} 辆执行中` : '';
+      }).filter(Boolean);
+      if (groups.length) details.splice(1, 0, [scale ? '场内车队' : '混编车队', groups.join(' · ')]);
+    }
+    if (batch.coordinated && Number.isFinite(batch.prepositioned_s)) {
+      const now = batch.orders.filter(order => order.crane_prep).length;
+      details.splice(2, 0, ['车机协同', `当前 ${now} 台提前对位 · 累计 ${batch.prepositioned_count} 次 · 与行车重叠 ${batch.prepositioned_s.toFixed(1)} 仿真秒`]);
+    }
     if (batch.total && Number.isFinite(fleet?.traffic_moving)) {
       details.splice(1, 0, ['实际行驶', `当前 ${fleet.traffic_moving} 辆 · 本轮峰值 ${fleet.peak_traffic_moving} 辆`]);
     }
@@ -682,6 +779,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
       }
     }
     if (batch.error) details.push(['调度异常', batch.error]);
+    if (batch.report_error) details.push(['作业报告', batch.report_error]);
     for (const [id, message] of Object.entries(external.fleet_76?.visual_issues || {})) {
       details.push([id + ' 三维显示', message]);
     }
@@ -756,8 +854,8 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
         }
         state = next;
         if (mode === null) {
-          mode = next.external ? 'external' : 'simulation';
-          if (!selectedReview) reviewForm.elements.source.value = mode;
+          mode = next.external ? 'external' : next.aiv && aivView ? 'aiv' : 'simulation';
+          if (!selectedReview && mode !== 'aiv') reviewForm.elements.source.value = mode;
         }
         render();
       }
@@ -839,6 +937,9 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     if (pending) return;
     commandGeneration++; pending = true;
     feedback.textContent = action === 'start_edge_jobs' ? '正在打开 76 台设备的作业协议端口…'
+      : action === 'start_aiv_scale' ? '正在接入 96 台设备并布置双侧 AIV 车位…'
+      : action === 'dispatch_aiv_scale' ? '正在校验首轮 50 单的路线和交接点…'
+      : action === 'dispatch_edge_jobs' ? '正在登记混编车队与五类作业…'
       : action === 'start_edge_fleet' ? '正在连接 76 台边缘设备…'
       : action === 'start_fleet' ? '正在校验五组设备、路网和箱位…' : '';
     render();
@@ -854,7 +955,7 @@ if (document.documentElement.classList.contains('smartport-iecs')) {
     if (!button || pending) return;
     if (button.dataset.mode) {
       mode = button.dataset.mode; browsingHistory = false; historyCursor = null;
-      if (!selectedReview) reviewForm.elements.source.value = mode;
+      if (!selectedReview && mode !== 'aiv') reviewForm.elements.source.value = mode;
       feedback.textContent = ''; render();
       refreshTraffic();
     } else if (button.dataset.link) {

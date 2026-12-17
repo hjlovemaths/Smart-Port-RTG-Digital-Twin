@@ -123,6 +123,7 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         self._web_bridge = AgentWebBridge()
         self._native_camera_popup = None
         self._sim2real_panel = None
+        self._aiv_panel = None
         self._sim2real_overlay_visible = None
         self._native_camera_stage_sub = None
         if self._settings.get("/app/window/enabled") is not False:
@@ -144,6 +145,13 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
             MenuItemDescription(name="RTG Work Views", onclick_fn=self._show_work_views),
             MenuItemDescription(name="RTG220 抓放仿真", onclick_fn=self._show_sim2real_panel),
         ]
+        if self._settings.get('/smartport/aivPlanning'):
+            name = 'AIV 路径规划'
+            if self._settings.get('/smartport/aivDispatchCenter'):
+                name = 'AIV 动态调度中心'
+            elif self._settings.get('/smartport/aivTransfer'):
+                name = 'AIV 多车联运' if self._settings.get('/smartport/aivFleet') else 'AIV 船岸联运'
+            self._menu_items.append(MenuItemDescription(name=name, onclick_fn=self._show_aiv_panel))
         omni.kit.menu.utils.add_menu_items(self._menu_items, "Window")
         asyncio.ensure_future(self._show_panel_after_startup())
         carb.log_info(f"[{_EXTENSION_ID}] Started for project {self._project_root}")
@@ -159,6 +167,7 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         if event is not None and event.type == int(omni.usd.StageEventType.CLOSING):
             self._stop_native_camera_popup()
             self._stop_sim2real_panel()
+            self._stop_aiv_panel()
             return
         if event is not None and event.type != int(omni.usd.StageEventType.OPENED):
             return
@@ -168,6 +177,8 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         metadata = stage.GetPrimAtPath('/World/Sim2Real')
         if metadata and metadata.HasAttribute('sim2real:layout'):
             self._show_sim2real_panel()
+        if self._settings.get('/smartport/aivPlanning') and stage.GetPrimAtPath('/World/SoutheastParking'):
+            self._show_aiv_panel()
         if getattr(builtins, "_rtg_camera_popup_service", None) is not None:
             return
         try:
@@ -186,6 +197,27 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
             from rtg_camera_popup import stop_rtg_camera_popup
 
             stop_rtg_camera_popup()
+
+    def _show_aiv_panel(self) -> None:
+        stage = omni.usd.get_context().get_stage()
+        if stage and stage.GetPrimAtPath('/World/SoutheastParking'):
+            if self._aiv_panel is None:
+                if self._settings.get('/smartport/aivDispatchCenter'):
+                    from aiv_dispatch_panel import DispatchPanel
+                    self._aiv_panel = DispatchPanel(stage)
+                elif self._settings.get('/smartport/aivTransfer'):
+                    from aiv_transfer_panel import TransferPanel
+                    self._aiv_panel = TransferPanel(stage, fleet=bool(self._settings.get('/smartport/aivFleet')))
+                else:
+                    from aiv_panel import AivPanel
+                    self._aiv_panel = AivPanel(stage)
+                self._overlay.set_visible(False)
+            self._aiv_panel.show()
+
+    def _stop_aiv_panel(self) -> None:
+        if self._aiv_panel is not None:
+            self._aiv_panel.close()
+            self._aiv_panel = None
 
     def _show_sim2real_panel(self) -> None:
         stage = omni.usd.get_context().get_stage()
@@ -213,6 +245,7 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
 
     def on_shutdown(self) -> None:
         self._shutting_down = True
+        self._stop_aiv_panel()
         self._native_camera_stage_sub = None
         self._stop_native_camera_popup()
         self._stop_sim2real_panel()

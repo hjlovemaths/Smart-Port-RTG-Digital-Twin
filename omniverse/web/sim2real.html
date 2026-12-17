@@ -7,10 +7,23 @@
   <link rel="stylesheet" href="/static/smartport-sim2real.css">
   <link rel="stylesheet" href="/static/smartport-ship-scan.css">
   <link rel="stylesheet" href="/static/smartport-yard-scan.css">
+  <link rel="stylesheet" href="/static/smartport-airs.css">
+  <link rel="stylesheet" href="/static/smartport-aiss.css">
+  <link rel="stylesheet" href="/static/smartport-cpgs.css">
+  <link rel="stylesheet" href="/static/smartport-amls.css">
+  <link rel="stylesheet" href="/static/smartport-msps.css">
+  <link rel="stylesheet" href="/static/smartport-gmss.css">
   <script src="/static/smartport-ship-scan-view.js" defer></script>
   <script src="/static/smartport-ship-usd.js" defer></script>
   <script src="/static/smartport-ship-scan.js" defer></script>
+  <script src="/static/smartport-yard-detection.js" defer></script>
   <script src="/static/smartport-yard-scan.js" defer></script>
+  <script src="/static/smartport-msps.js" defer></script>
+  <script src="/static/smartport-airs.js" defer></script>
+  <script src="/static/smartport-aiss.js" defer></script>
+  <script src="/static/smartport-gmss.js" defer></script>
+  <script src="/static/smartport-cpgs.js" defer></script>
+  <script src="/static/smartport-amls.js" defer></script>
   <script src="/static/smartport-sim2real.js" defer></script>
 </head>
 <body>
@@ -24,6 +37,12 @@
       <a href="#grab" aria-current="page">抓箱仿真</a>
       <a href="#ship-scan">船扫仿真</a>
       <a href="#yard-scan">堆场扫描系统</a>
+      <a href="#msps">多源融合定位系统</a>
+      <a href="#airs">AI视觉识别系统</a>
+      <a href="#aiss">AI安全感知系统</a>
+      <a href="#gmss">大车行走安全系统</a>
+      <a href="#cpgs">集卡定位与引导系统</a>
+      <a href="#amls">自动抓放箱系统</a>
     </nav>
     <form class="session" action="/auth/logout" method="post">
       <a id="port-home" href="/" hidden>返回港区</a>
@@ -31,6 +50,11 @@
       <button type="submit" class="button button-small">退出登录</button>
     </form>
   </header>
+
+  <div id="module-transition" class="module-transition" hidden>
+    <span id="module-message" role="status"></span>
+    <button class="button button-small" id="module-retry" type="button" hidden>重新连接</button>
+  </div>
 
   <main id="grab">
     <header class="page-header">
@@ -344,19 +368,36 @@
   <main id="yard-scan" hidden>
     <header class="page-header">
       <div>
-        <h1>堆场集装箱扫描</h1>
+        <h1>堆场扫描系统 <span>YPSS</span></h1>
         <p id="ys-prompt">在 Omniverse 视图中点选一台 RTG，实时查看当前贝和相邻贝的堆高、坐标与顶层箱信息。</p>
       </div>
       <div class="run-state" id="ys-status" role="status" data-status="opening">正在连接</div>
     </header>
+    <div class="mp-tasks ys-tasks" role="group" aria-label="堆场扫描任务">
+      <button type="button" data-ys-task="scan" aria-pressed="true">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 12V4h8m10 0h8v8M3 20v8h8m10 0h8v-8M3 16h26M8 12V8h16v4M8 20v4h16v-4"/></svg>
+        <span><strong>堆场集装箱扫描</strong><small>当前贝与邻贝 · 堆高及点云</small></span>
+      </button>
+      <button type="button" data-ys-task="height" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 27h28M5 27V16h8v11m5 0V5h8v22M2 10h3m3 0h3m3 0h3m3 0h3m3 0h4"/></svg>
+        <span><strong>堆场7层超高检测</strong><small>堆高 ≥ 17.6 m · 仿真停机</small></span>
+      </button>
+      <button type="button" data-ys-task="corners" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 11V5h7m10 0h7v6M4 21v6h7m10 0h7v-6M8 16h16M16 8v16"/><circle cx="16" cy="16" r="5"/></svg>
+        <span><strong>首层箱角线检测</strong><small>四角定位 · 目标偏差 &lt; 3 cm</small></span>
+      </button>
+    </div>
     <div class="ys-workspace">
       <section class="panel" aria-labelledby="ys-heading">
         <div class="panel-header scene-header">
           <div>
             <h2 id="ys-heading">外四码头 · 堆场总览</h2>
-            <p class="locations"><span>Omniverse RTX</span><span id="ys-source">设备选择</span></p>
+            <p class="locations"><span id="ys-engine">Omniverse RTX</span><span id="ys-source">设备选择</span></p>
           </div>
           <div class="camera-controls" id="ys-cameras" role="group" aria-label="扫描视角" hidden>
+            <button class="button button-small" type="button" data-ys-camera="profile" hidden>堆高剖面</button>
+            <button class="button button-small" type="button" data-ys-camera="quad" hidden>四角特写</button>
+            <button class="button button-small" type="button" data-ys-camera="ground" hidden>整位俯视</button>
             <button class="button button-small" type="button" data-ys-camera="follow">跟随</button>
             <button class="button button-small" type="button" data-ys-camera="rear">C1 后右</button>
             <button class="button button-small" type="button" data-ys-camera="front">C2 前左</button>
@@ -391,11 +432,44 @@
 
       <aside class="panel" id="ys-results" hidden>
         <div class="panel-header scene-header">
-          <h2>堆高分布 <small>米</small></h2>
+          <h2 id="ys-result-title">堆高分布 <small>米</small></h2>
           <div class="camera-controls">
             <button class="button button-small" type="button" id="ys-pause" disabled>暂停扫描</button>
             <button class="button button-small" type="button" id="ys-change">更换设备</button>
           </div>
+        </div>
+        <div id="ys-height-panel" class="ys-detection" hidden>
+          <div id="ys-height-state" class="ys-verdict" role="status">
+            <strong id="ys-height-verdict"></strong>
+            <p id="ys-height-text"></p>
+          </div>
+          <dl>
+            <div><dt>最高实测</dt><dd id="ys-peak">—</dd></div>
+            <div><dt>已测槽位</dt><dd id="ys-coverage">—</dd></div>
+          </dl>
+          <button id="ys-challenge" class="button" type="button">演练 7 层超高报警</button>
+          <button id="ys-reset" class="button" type="button" hidden>复位并重新扫描</button>
+        </div>
+        <div id="ys-corner-panel" class="ys-detection" hidden>
+          <label for="ys-corner-slot">目标箱位</label>
+          <select id="ys-corner-slot"></select>
+          <div id="ys-corner-state" class="ys-verdict" role="status">
+            <strong id="ys-corner-verdict"></strong>
+            <p id="ys-corner-text"></p>
+          </div>
+          <h3>矩形中心 <small>场景坐标 · m</small></h3>
+          <dl>
+            <div><dt>东 E</dt><dd id="ys-center-e">—</dd></div>
+            <div><dt>北 N</dt><dd id="ys-center-n">—</dd></div>
+            <div><dt>高 Z</dt><dd id="ys-center-z">—</dd></div>
+          </dl>
+          <h3>相对标定中心 <small>mm</small></h3>
+          <dl>
+            <div><dt>跨排偏移</dt><dd id="ys-across">—</dd></div>
+            <div><dt>沿贝偏移</dt><dd id="ys-along">—</dd></div>
+            <div><dt>中心偏差</dt><dd id="ys-distance">—</dd></div>
+          </dl>
+          <p class="hint" id="ys-corner-total"></p>
         </div>
         <div class="ys-readings">
           <div>当前贝<strong id="ys-bay">—</strong></div>
@@ -403,7 +477,7 @@
           <div>点云数量<strong id="ys-count">—</strong></div>
         </div>
         <div id="ys-grid" aria-label="各贝位堆高，点击选择贝位"></div>
-        <p class="ys-legend hint"><span>空位</span><span>1 层</span><span>2 层</span><span>3 层及以上</span><span>— 未测得</span></p>
+        <p class="ys-legend hint"><span>空位</span><span>1 层</span><span>2 层</span><span>3 层及以上</span><span id="ys-alarm-key" hidden>超高</span><span>— 未测得</span></p>
         <div id="ys-mounts" hidden>
           <table aria-label="小车相机仿真光心坐标，单位米">
             <thead><tr><th>仿真光心 (m)</th><th>东 E</th><th>北 N</th><th>高 Z</th></tr></thead>
@@ -429,7 +503,667 @@
         </table>
       </div>
     </section>
-    <p class="hint ys-note">YPSS · 按外四 RTG 的 CAD 机位仿真 L2–L5 激光雷达与 C1、C2 小车相机。点云来自 USD 堆垛表面，箱号读取场景标记。视场为仿真设定。</p>
+    <p class="hint ys-note" id="ys-note">YPSS · 按外四 RTG 的 CAD 机位仿真 L2–L5 激光雷达与 C1、C2 小车相机。点云来自 USD 堆垛表面，箱号读取场景标记。视场为仿真设定。</p>
+  </main>
+  <main id="msps" hidden>
+    <header class="page-header">
+      <div>
+        <h1>多源融合定位系统 <span>MSPS</span></h1>
+        <p>外四码头 · 4C 箱区 · RTG220 <span class="mp-sep">/</span> 仿真采样周期 100 ms</p>
+      </div>
+      <div class="mp-actions">
+        <div class="run-state" id="mp-status" data-status="opening" role="status">正在连接</div>
+        <label id="mp-condition">信号工况
+          <select id="mp-signal">
+            <option value="fixed">卫星正常</option>
+            <option value="delay">卫星延迟</option>
+            <option value="lost">卫星中断</option>
+            <option value="backup">主电源失电</option>
+          </select>
+        </label>
+        <button type="button" class="button" id="mp-pause" disabled>暂停</button>
+        <button type="button" class="button" id="mp-reset">重新演练</button>
+      </div>
+    </header>
+    <div class="mp-tasks" role="group" aria-label="定位功能">
+      <button type="button" data-mp-task="gantry" aria-pressed="true">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="11" r="2.4"/><path d="M11 6a7 7 0 0 0 0 10m10 0a7 7 0 0 0 0-10M8 3a11 11 0 0 0 0 16m16 0a11 11 0 0 0 0-16M16 14l-6 15m6-15 6 15m-10-5h8"/></svg>
+        <span><strong>大车 RTK 定位</strong><small>目标精度 ±5 cm</small></span>
+      </button>
+      <button type="button" data-mp-task="assist" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 11V5h6m12 0h6v6m0 10v6h-6m-12 0H4v-6M2 16h28M9 11v10m5-10v10m4-10v10m5-10v10"/></svg>
+        <span><strong>堆场贝位号识别辅助定位</strong><small>目标精度 ±5 cm</small></span>
+      </button>
+      <button type="button" data-mp-task="trolley" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 22h26M4 8h24M8 4 4 8l4 4m16-8 4 4-4 4M10 15h12v7H10z"/><circle cx="11" cy="25" r="2.5"/><circle cx="21" cy="25" r="2.5"/></svg>
+        <span><strong>小车定位</strong><small>目标精度 ±20 mm</small></span>
+      </button>
+      <button type="button" data-mp-task="hoist" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24M12 4 9 19m11-15 3 15M4 19h24v7H4zM7 26v3m18-3v3M16 7v8m-3-3 3 3 3-3"/></svg>
+        <span><strong>起升定位</strong><small>目标精度 ±60 mm</small></span>
+      </button>
+    </div>
+    <div class="mp-grid">
+      <section class="panel mp-scene" aria-labelledby="mp-heading">
+        <div class="panel-header scene-header">
+          <h2 id="mp-heading">大车 RTK 定位</h2>
+          <div class="camera-controls" role="group" aria-label="定位视角">
+            <button type="button" class="button button-small" data-mp-camera="auto" aria-pressed="true">跟随</button>
+            <button type="button" class="button button-small" data-mp-camera="overview" aria-pressed="false">全景</button>
+            <button type="button" class="button button-small" data-mp-camera="antenna" aria-pressed="false">天线特写</button>
+          </div>
+        </div>
+        <div id="mp-stage" class="scene-stage">
+          <img id="mp-video" alt="外四 RTG220 定位仿真实时画面" hidden>
+          <div id="mp-overlay" aria-hidden="true" hidden>
+            <div id="mp-pins"></div>
+            <span id="mp-phase"></span>
+            <span id="mp-time"></span>
+          </div>
+          <div class="stream-placeholder" id="mp-wait">
+            <strong id="mp-loading">正在连接定位视口</strong>
+            <p id="mp-message">等待 Omniverse RTX 首帧</p>
+          </div>
+        </div>
+        <div class="mp-goal">
+          <div><label id="mp-target-label" for="mp-target">目标贝位</label><select id="mp-target"></select></div>
+          <div class="mp-travel" aria-hidden="true"><i id="mp-marker"></i><b id="mp-goal"></b></div>
+          <span id="mp-remaining">距目标 —</span>
+        </div>
+        <div class="mp-caption"><span id="mp-origin"></span><span id="mp-spec">Omniverse RTX</span></div>
+      </section>
+      <aside class="panel mp-result" aria-labelledby="mp-result-title">
+        <div class="panel-header"><h2 id="mp-result-title">定位结果</h2><span id="mp-source"></span></div>
+        <div class="mp-primary">
+          <div><span id="mp-label">大车位置</span><strong id="mp-value">—</strong></div>
+          <div><span id="mp-extra-label">当前贝位</span><strong id="mp-extra">—</strong></div>
+        </div>
+        <dl id="mp-readings"></dl>
+        <div class="mp-chart">
+          <div><strong>定位误差</strong><span id="mp-error">—</span></div>
+          <svg id="mp-plot" viewBox="0 0 360 106" role="img" aria-label="最近十秒定位误差曲线，虚线为目标精度范围">
+            <rect x="1" y="15" width="306" height="76" rx="2"/>
+            <path class="mp-limits" d="M1 15H307M1 91H307"/>
+            <path class="mp-zero" d="M1 53H307"/>
+            <text x="357" y="19" id="mp-high"></text><text x="357" y="57">0</text><text x="357" y="95" id="mp-low"></text>
+            <polyline id="mp-line"/><circle id="mp-last" r="3" hidden/>
+          </svg>
+          <div><span>最近 10 秒 · mm</span><span id="mp-score"></span></div>
+        </div>
+        <div id="mp-info"><strong id="mp-mode"></strong><p id="mp-note"></p></div>
+      </aside>
+    </div>
+    <p class="mp-foot">贝号识别使用外四 4C 车道侧原有地面数字的正射投影。编码器为方案仿真，误差为定位值减去场景真值，目标精度用于仿真对照。</p>
+  </main>
+  <main id="airs" hidden>
+    <header class="page-header">
+      <div>
+        <h1>AI视觉识别系统</h1>
+        <p>从 Omniverse 实时视频识别车顶号、箱号、箱型和箱门状态。</p>
+      </div>
+      <div class="run-state" id="airs-status" role="status" data-status="opening">正在连接</div>
+    </header>
+    <div class="airs-toolbar">
+      <div class="airs-tasks" role="group" aria-label="识别功能">
+        <button type="button" class="button" data-airs-task="truck" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17V5h12v12H8m-4 0H2m13-9h4l3 5v4h-2m-5-4h7M15 17h1"/><circle cx="6" cy="17" r="2"/><circle cx="18" cy="17" r="2"/></svg>
+          集卡车号识别
+        </button>
+        <button type="button" class="button" data-airs-task="number" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4m10 0h4v4m0 8v4h-4M7 20H3v-4M6 9v6m4-6v6m3-6v6m5-6v6"/></svg>
+          集装箱箱号识别
+        </button>
+        <button type="button" class="button" data-airs-task="type" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></svg>
+          集装箱类型识别
+        </button>
+        <button type="button" class="button" data-airs-task="door" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V4h18v16H12V4M7 7v10m10-10v10M3 20l7 2V6L3 4M7 13h1"/></svg>
+          集装箱箱门打开识别
+        </button>
+      </div>
+      <div id="airs-samples" hidden>
+        <strong id="airs-door-model" hidden>普通箱仿真</strong>
+        <label>尺寸
+          <select id="airs-feet" aria-describedby="airs-limits">
+            <option value="20">20 尺</option>
+            <option value="40">40 尺</option>
+            <option value="45">45 尺</option>
+          </select>
+        </label>
+        <label id="airs-sample-row">仿真样本
+          <select id="airs-sample" aria-describedby="airs-limits">
+            <option value="dry">普通箱</option>
+            <option value="reefer">冷藏箱</option>
+            <option value="dangerous">危险品箱</option>
+            <option value="tank">罐箱</option>
+            <option value="open_top">开顶箱</option>
+            <option value="flat_rack">框架箱</option>
+          </select>
+        </label>
+        <div id="airs-door-settings" role="group" aria-label="仿真箱门设置" hidden>
+          <label>门向
+            <select id="airs-direction">
+              <option value="left">左端</option>
+              <option value="right">右端</option>
+            </select>
+          </label>
+            <label><input id="airs-cycle" type="checkbox" checked> 循环摆动</label>
+            <label><span id="airs-angle-label">最大开度</span>
+            <input id="airs-angle" type="number" min="0" max="60" step="1" value="24" required
+              aria-label="仿真开度（0 至 60 度）" title="输入 0 至 60 的整数">°
+          </label>
+          <div class="camera-controls" role="group" aria-label="预设开度">
+            <button type="button" class="button button-small" data-airs-angle="0">关闭</button>
+            <button type="button" class="button button-small" data-airs-angle="3">3°</button>
+            <button type="button" class="button button-small" data-airs-angle="4">4°</button>
+            <button type="button" class="button button-small" data-airs-angle="24">24°</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="airs-workspace" id="airs-workspace">
+      <section class="panel" aria-labelledby="airs-heading">
+        <div class="panel-header scene-header">
+          <div>
+            <h2 id="airs-heading"></h2>
+            <p class="locations"><span>外四码头 RTG220</span><span>Omniverse RTX</span></p>
+          </div>
+          <div class="scene-controls">
+            <div class="camera-controls" id="airs-cameras" role="group" aria-label="识别相机">
+              <button class="button button-small" type="button" data-airs-camera="C4">C4</button>
+              <button class="button button-small" type="button" data-airs-camera="C5">C5</button>
+              <button class="button button-small" type="button" data-airs-camera="C6">C6</button>
+              <button class="button button-small" type="button" data-airs-camera="C7">C7</button>
+              <button class="button button-small" type="button" data-airs-camera="C8">C8</button>
+              <button class="button button-small" type="button" data-airs-camera="C9">C9</button>
+              <button class="button button-small" type="button" data-airs-camera="C11">C11</button>
+              <button class="button button-small" type="button" data-airs-camera="C12">C12</button>
+              <button class="button button-small" type="button" data-airs-camera="C13">C13</button>
+              <button class="button button-small" type="button" data-airs-camera="C22">C22</button>
+            </div>
+            <button class="button button-small" type="button" id="airs-pause" disabled>暂停识别</button>
+          </div>
+        </div>
+        <div id="airs-stage" class="scene-stage">
+          <img id="airs-frame" alt="Omniverse 车道相机实时视频" hidden>
+          <canvas id="airs-still" aria-label="暂停时的相机画面" hidden></canvas>
+          <div id="airs-box" aria-hidden="true" hidden></div>
+          <svg id="airs-annotation" aria-hidden="true" hidden>
+            <line id="airs-line" stroke-width="3"/>
+            <circle r="4"/>
+            <circle r="4"/>
+          </svg>
+          <div class="stream-placeholder" id="airs-placeholder">
+            <strong id="airs-loading">正在连接相机</strong>
+            <p id="airs-message">等待 Omniverse RTX 首帧</p>
+          </div>
+        </div>
+        <div class="airs-footer">
+          <span id="airs-spec"></span>
+          <label><input type="checkbox" id="airs-overlay" checked> 显示最近识别标注</label>
+        </div>
+      </section>
+      <aside class="panel airs-results" aria-labelledby="airs-results-title">
+        <div class="panel-header scene-header">
+          <h2 id="airs-results-title">识别结果</h2>
+          <span id="airs-result-frame" class="hint"></span>
+        </div>
+        <div class="airs-output">
+          <div class="airs-crop">
+            <img id="airs-crop" alt="识别帧的目标区域" hidden>
+            <span id="airs-empty">等待识别区域</span>
+          </div>
+          <div class="airs-readout">
+            <span id="airs-label"></span>
+            <strong id="airs-value" aria-live="polite">—</strong>
+            <p id="airs-alarm" role="alert" hidden></p>
+            <p id="airs-reason"></p>
+          </div>
+        </div>
+        <dl class="airs-metrics" id="airs-text-metrics">
+          <div id="airs-iso-row" hidden><dt>ISO 代码</dt><dd id="airs-iso">—</dd></div>
+          <div><dt>模板匹配度</dt><dd id="airs-score">—</dd></div>
+        </dl>
+        <dl class="airs-metrics" id="airs-door-metrics" hidden>
+          <div><dt>识别机位</dt><dd id="airs-source">—</dd></div>
+          <div><dt>箱门朝向</dt><dd id="airs-door-end">—</dd></div>
+          <div><dt>识别开度</dt><dd id="airs-opening">—</dd></div>
+        </dl>
+        <p class="hint" id="airs-guide"></p>
+      </aside>
+    </div>
+    <p class="hint" id="airs-limits" hidden>20 尺支持全部样本，40 尺不含罐箱，45 尺仅支持普通箱。切换尺寸后，不适用的样本会切换为普通箱。</p>
+  </main>
+
+  <main id="aiss" hidden>
+    <header class="page-header">
+      <div>
+        <h1>AI安全感知系统</h1>
+        <p>AISS · 从 Omniverse RTX 实时视频识别作业风险。告警仅用于仿真验证。</p>
+      </div>
+      <div class="run-state" id="aiss-status" role="status" data-status="opening">正在连接</div>
+    </header>
+    <div class="aiss-tasks" role="group" aria-label="安全感知功能">
+      <button class="button" type="button" data-aiss-task="people" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M8 17v-2a4 4 0 0 1 8 0v2"/><circle cx="12" cy="7" r="2.5"/></svg>
+        作业区域人员检测
+      </button>
+      <button class="button" type="button" data-aiss-task="clearance" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8h11V3H2zm5 3v4m-3-2 3 3 3-3m4 5H2m12-9h4l4 6v3h-2m-6-3h8M14 9v9h2"/><circle cx="18" cy="18" r="2"/><circle cx="6" cy="19" r="2"/></svg>
+        车头防砸 / 导板防压
+      </button>
+      <button class="button" type="button" data-aiss-task="lift" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l4-4 4 4m-4-4v8M2 14h20M2 21h20"/><circle cx="6" cy="16" r="2"/><circle cx="18" cy="16" r="2"/></svg>
+        集卡防吊起
+      </button>
+      <button class="button" type="button" data-aiss-task="adjacent" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h7v9H2zM15 11h7v9h-7zM3 16l3 3 3-3m3-9v6m0 3v.2"/></svg>
+        集卡双箱防撞
+      </button>
+      <button class="button" type="button" data-aiss-task="locks" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v10h-5M8 13H3V3M8 7v2m4-2v2m4-2v2M9 14h6v6H9zM10 14v-1a2 2 0 0 1 4 0v1"/></svg>
+        集装箱底锁检测
+      </button>
+      <button class="button" type="button" data-aiss-task="twin" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8V5h20v3M2 11h8v9H2zm12 0h8v9h-8zM6 14v3m12-3v3"/></svg>
+        防异常提起双20尺箱
+      </button>
+      <button class="button" type="button" data-aiss-task="pickup" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10V6h20v4M8 6l4-4 4 4M4 13l16-3v9L4 22zm4 2v3m4-4v3m4-4v3"/></svg>
+        导板卡箱与开闭锁异常
+      </button>
+      <button class="button" type="button" data-aiss-task="yard-lcps" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20M6 5v4m3 0H3m3 3v3m-2-2 2 2 2-2M2 18h9v4H2zm11-6h9v10h-9zm0 5h9"/></svg>
+        防打保龄系统（堆场）
+      </button>
+      <button class="button" type="button" data-aiss-task="ship-lcps" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h15l5-3-3 7H5zM5 13V8h5v5m0-5h5v5M2 20q2 2 5 0t5 0 5 0 5 0M5 4h12m-3-2 3 2-3 2"/></svg>
+        防打保龄系统（船侧）
+      </button>
+    </div>
+    <div class="aiss-workspace" id="aiss-workspace">
+      <section class="panel aiss-video" aria-labelledby="aiss-heading">
+        <div class="panel-header scene-header">
+          <h2 id="aiss-heading"></h2>
+          <div class="camera-controls" id="aiss-cameras" role="group" aria-label="识别相机"></div>
+        </div>
+        <div id="aiss-stage" class="scene-stage">
+          <img id="aiss-frame" alt="Omniverse 仿真相机实时视频" hidden>
+          <canvas id="aiss-still" aria-label="暂停时的相机画面" hidden></canvas>
+          <div id="aiss-boxes" aria-hidden="true"></div>
+          <div class="stream-placeholder" id="aiss-placeholder">
+            <strong id="aiss-loading">正在连接相机</strong>
+            <p id="aiss-message">等待 Omniverse RTX 首帧</p>
+          </div>
+        </div>
+        <div class="aiss-footer">
+          <span id="aiss-spec"></span>
+          <label><input type="checkbox" id="aiss-overlay" checked> 显示最近识别框</label>
+          <button class="button button-small" type="button" id="aiss-pause" disabled>暂停识别</button>
+        </div>
+      </section>
+      <section class="panel aiss-settings" aria-labelledby="aiss-title">
+        <div class="panel-header"><h2 id="aiss-title"></h2></div>
+        <div class="aiss-options">
+          <div class="aiss-target" id="aiss-target" role="group" aria-label="检测对象" hidden>
+            <button type="button" class="button button-small" data-aiss-target="cab">车头防砸</button>
+            <button type="button" class="button button-small" data-aiss-target="guide">导板防压</button>
+          </div>
+          <label id="aiss-length">吊具尺寸<select id="aiss-feet"></select></label>
+          <label>仿真工况<select id="aiss-sample"></select></label>
+        </div>
+        <p class="hint" id="aiss-guide"></p>
+      </section>
+      <aside class="panel aiss-results" aria-labelledby="aiss-results-title">
+        <div class="panel-header scene-header">
+          <h2 id="aiss-results-title">识别结果</h2>
+          <span class="hint" id="aiss-result-frame"></span>
+        </div>
+        <div class="aiss-readout">
+          <div aria-live="polite" aria-atomic="true">
+            <span id="aiss-alarm"></span>
+            <strong id="aiss-value">—</strong>
+          </div>
+          <p id="aiss-detail"></p>
+        </div>
+        <dl id="aiss-metrics"></dl>
+      </aside>
+    </div>
+  </main>
+  <main id="gmss" hidden>
+    <header class="page-header">
+      <div>
+        <h1>大车行走安全系统 <span>GMSS</span></h1>
+        <p>外四码头 · RTG220 · Omniverse 实时仿真</p>
+      </div>
+      <div class="gmss-actions">
+        <div class="run-state" role="status" id="gmss-status" data-status="opening">正在连接</div>
+        <div id="gmss-views" role="group" aria-label="画面视角" title="按 V 切换视角，继续当前演练">
+          <button type="button" class="button" data-gmss-view="sensor" aria-controls="gmss-stage" aria-pressed="true">识别视角</button>
+          <button type="button" class="button" data-gmss-view="overview" aria-controls="gmss-stage" aria-pressed="false" title="随 RTG 移动，俯看行驶前方。选择 C18、C19 看电气房侧，C20、C21 看动力房侧。按 V 切换视角">随车俯视</button>
+          <kbd aria-hidden="true">V</kbd>
+        </div>
+        <button class="button" type="button" id="gmss-pause" disabled>暂停画面</button>
+        <button class="button" type="button" id="gmss-restart">重新开始</button>
+      </div>
+    </header>
+    <div class="gmss-toolbar">
+      <div role="group" aria-label="安全功能" class="gmss-tasks">
+        <button type="button" class="button" data-gmss-task="steer" aria-pressed="true">
+          <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M4 24 8 4m16 20L20 4M14 24v-4m0-5v-4m0-5V3M2 14h8m-3-3 3 3-3 3m19-3h-8m3-3-3 3 3 3"/></svg>
+          <span>大车纠偏<small>跑道黄线与双点测距</small></span>
+        </button>
+        <button type="button" class="button" data-gmss-task="collision" aria-pressed="false">
+          <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="6" r="2.5"/><path d="M9 17v-4a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v4m-7-3v10m4-10v10M6 4H3v5m19-5h3v5M6 24H3v-5m19 5h3v-5"/></svg>
+          <span>大车防撞<small>两端障碍物与侧面人员</small></span>
+        </button>
+        <button type="button" class="button" data-gmss-task="rail" aria-pressed="false">
+          <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 4h22M3 8h22M3 20h22M3 24h22M7 4v4m14-4v4M7 20v4m14-4v4M14 10v8m-3-5 3-3 3 3m-6 2 3 3 3-3"/></svg>
+          <span>滑触线防撞<small>动力房内侧间距</small></span>
+        </button>
+      </div>
+      <label for="gmss-sample">仿真工况</label>
+      <select id="gmss-sample"></select>
+    </div>
+    <div id="gmss-workspace">
+      <section class="panel gmss-video" aria-labelledby="gmss-heading">
+        <div class="panel-header scene-header">
+          <h2 id="gmss-heading">大车行走视角</h2>
+          <div id="gmss-cameras" class="camera-controls" role="group" aria-label="切换机位"></div>
+        </div>
+        <div id="gmss-stage" class="scene-stage">
+          <img id="gmss-frame" alt="Omniverse 大车行走仿真视频" hidden>
+          <canvas id="gmss-still" aria-label="暂停时的大车行走画面" hidden></canvas>
+          <svg id="gmss-annotation" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true" hidden></svg>
+          <div class="stream-placeholder" id="gmss-placeholder">
+            <strong id="gmss-loading">正在连接仿真视口</strong>
+            <p id="gmss-message">等待 Omniverse RTX 首帧</p>
+          </div>
+        </div>
+        <div class="gmss-caption">
+          <span id="gmss-spec">Omniverse RTX · MJPEG</span>
+          <span id="gmss-source" hidden></span>
+          <label><input type="checkbox" id="gmss-overlay" checked> 显示标注</label>
+        </div>
+      </section>
+      <aside class="panel gmss-controls" aria-labelledby="gmss-result-heading">
+        <div class="panel-header">
+          <h2 id="gmss-result-heading">大车行走状态</h2>
+          <span class="hint" id="gmss-result-frame"></span>
+        </div>
+        <div id="gmss-readout">
+          <strong id="gmss-title" role="status">等待读数</strong>
+          <p id="gmss-detail"></p>
+        </div>
+        <div class="gmss-travel">
+          <span>速度比例 <strong id="gmss-speed">—</strong></span>
+          <span>已行驶 <strong id="gmss-travel">—</strong></span>
+        </div>
+        <div class="gmss-speed-track" aria-hidden="true"><i id="gmss-speed-fill"></i></div>
+        <dl id="gmss-metrics"></dl>
+        <div id="gmss-limits">
+          <h3 id="gmss-rule"></h3>
+          <div id="gmss-gauge" aria-hidden="true"></div>
+          <dl id="gmss-zones"></dl>
+          <p id="gmss-hint"></p>
+        </div>
+      </aside>
+    </div>
+    <p class="hint gmss-note" id="gmss-note"></p>
+  </main>
+  <main id="cpgs" hidden>
+    <header class="page-header">
+      <div>
+        <h1>集卡定位与引导系统</h1>
+        <p>CPGS · 岸桥下集卡对位仿真</p>
+      </div>
+      <div class="run-state" id="cpgs-status" role="status" data-status="opening">正在连接</div>
+    </header>
+    <div class="cpgs-toolbar">
+      <div class="cpgs-modes" role="group" aria-label="引导工况">
+        <button class="button" type="button" data-cpgs-mode="auto" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8a9 9 0 1 0 0 8M20 3v5h-5"/><path d="m10 8 6 4-6 4z"/></svg>自动演示
+        </button>
+        <button class="button" type="button" data-cpgs-mode="idle">空闲</button>
+        <button class="button" type="button" data-cpgs-mode="standby">岸桥待机</button>
+        <button class="button" type="button" data-cpgs-mode="guiding">引导中</button>
+        <button class="button" type="button" data-cpgs-mode="aligned">引导到位</button>
+        <button class="button" type="button" data-cpgs-mode="complete">作业完成</button>
+        <button class="button" type="button" data-cpgs-mode="fault">故障</button>
+      </div>
+      <div class="cpgs-settings">
+        <label>车道
+          <select id="cpgs-lane">
+            <option value="1">1 车道</option>
+            <option value="2" selected>2 车道</option>
+            <option value="5">5 车道</option>
+            <option value="6">6 车道</option>
+          </select>
+        </label>
+        <label>集卡
+          <select id="cpgs-truck"><option>Y100</option><option>XK100</option></select>
+        </label>
+        <label>箱位
+          <select id="cpgs-slot">
+            <option value="front">前 20 尺</option>
+            <option value="rear">后 20 尺</option>
+            <option value="40" selected>40 尺</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <div class="cpgs-workspace">
+      <section class="panel cpgs-camera" aria-labelledby="cpgs-heading">
+        <div class="panel-header scene-header">
+          <h2 id="cpgs-heading">STS_08 · 岸桥俯视</h2>
+          <div class="camera-controls">
+            <button class="button button-small" type="button" id="cpgs-camera" aria-keyshortcuts="V" aria-controls="cpgs-stage">
+              <span id="cpgs-next-view">司机视角</span><kbd>V</kbd>
+            </button>
+            <button class="button button-small" type="button" id="cpgs-pause" disabled>暂停画面</button>
+            <button class="button button-small" type="button" id="cpgs-restart">重新开始</button>
+          </div>
+        </div>
+        <div id="cpgs-stage" class="scene-stage">
+          <img id="cpgs-frame" alt="Omniverse 岸桥下集卡车道实时视频" hidden>
+          <canvas id="cpgs-still" aria-label="已暂停的车道画面" hidden></canvas>
+          <svg id="cpgs-annotation" aria-hidden="true" viewBox="0 0 1600 900" preserveAspectRatio="none" hidden>
+            <polygon id="cpgs-target" hidden/>
+            <path id="cpgs-cross" d="M-20 0H20 M0 -20V20" hidden/>
+            <polygon id="cpgs-polygon" hidden/>
+            <circle id="cpgs-center" r="7" hidden/>
+          </svg>
+          <div class="stream-placeholder" id="cpgs-placeholder">
+            <strong id="cpgs-loading">正在连接岸桥相机</strong>
+            <p id="cpgs-message">等待 Omniverse RTX 首帧</p>
+          </div>
+        </div>
+        <div class="cpgs-footer">
+          <span id="cpgs-spec">Omniverse RTX · MJPEG</span>
+          <div id="cpgs-legend">
+            <span class="cpgs-key cpgs-goal">目标箱位</span>
+            <span class="cpgs-key cpgs-live">识别箱位</span>
+            <label><input type="checkbox" id="cpgs-overlay" checked> 显示标注</label>
+          </div>
+          <span id="cpgs-driver-note" hidden>定位来自岸桥俯视相机</span>
+        </div>
+      </section>
+      <aside class="cpgs-results">
+        <section class="panel cpgs-display" aria-labelledby="cpgs-sign-title">
+          <div class="panel-header scene-header">
+            <h2 id="cpgs-sign-title">集卡引导屏</h2>
+            <strong id="cpgs-state">等待信号</strong>
+          </div>
+          <div class="cpgs-bezel">
+            <div id="cpgs-sign" role="status" aria-atomic="true"></div>
+          </div>
+          <div class="cpgs-indicator">
+            <div id="cpgs-light" data-light="off" role="img" aria-label="信号灯未亮"><i></i><i></i></div>
+            <strong id="cpgs-instruction">—</strong>
+          </div>
+        </section>
+        <section class="panel cpgs-position" aria-labelledby="cpgs-position-title">
+          <div class="panel-header scene-header">
+            <h2 id="cpgs-position-title">实时定位</h2>
+            <span class="hint" id="cpgs-result-frame"></span>
+          </div>
+          <dl class="cpgs-metrics">
+            <div><dt>识别车号</dt><dd id="cpgs-vehicle">—</dd></div>
+            <div title="正值需前进，负值需后退"><dt>前后偏差</dt><dd id="cpgs-longitudinal">—</dd></div>
+            <div title="正值偏右，负值偏左"><dt>横向偏差</dt><dd id="cpgs-lateral">—</dd></div>
+            <div title="逆时针为正，顺时针为负"><dt>偏转角</dt><dd id="cpgs-yaw">—</dd></div>
+          </dl>
+          <p class="hint">到位条件　前后、横向 ±5 cm　偏转 ±0.5°</p>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <main id="amls" hidden>
+    <header class="page-header">
+      <h1>自动抓放箱系统 <span>AMLS</span></h1>
+      <div class="amls-tasks" role="group" aria-label="自动抓放箱功能">
+        <button class="button" type="button" data-amls-task="plan" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M12 6v12m-6-6h12"/><circle cx="12" cy="12" r="4"/></svg>
+          目标检测与作业规划
+        </button>
+        <button class="button" type="button" data-amls-task="auto" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3v4m4-4v4M3 12V8h18v4m-15 0h12v8H6zm4 2v4m4-4v4"/></svg>
+          自动抓放控制
+        </button>
+        <button class="button" type="button" data-amls-task="landing" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v7H5zm7 7v8m-4-4 4 4 4-4M3 18v3h18v-3"/></svg>
+          自动着箱控制
+        </button>
+      </div>
+      <div class="run-state" id="amls-status" role="status" data-status="opening">正在连接</div>
+    </header>
+    <div class="amls-toolbar">
+      <div class="amls-options">
+        <label>区域<select id="amls-area">
+          <option value="yard">堆场</option>
+          <option value="internal">内集卡</option>
+          <option value="external">外集卡</option>
+        </select></label>
+        <label>作业<select id="amls-operation">
+          <option value="pick">抓箱</option>
+          <option value="place">放箱</option>
+        </select></label>
+        <label>箱长<select id="amls-feet">
+          <option value="20">20 尺</option>
+          <option value="40" selected>40 尺</option>
+        </select></label>
+        <label>层位<select id="amls-tier">
+          <option value="1">第 1 层</option>
+          <option value="2" selected>第 2 层</option>
+          <option value="3">第 3 层</option>
+          <option value="4">第 4 层</option>
+        </select></label>
+        <label hidden>工况<select id="amls-sample">
+          <option value="normal">正常</option>
+          <option value="jam">导板卡住</option>
+          <option value="guide">压导板</option>
+          <option value="lock">压锁头</option>
+          <option value="skew">叠偏</option>
+        </select></label>
+        <label hidden><span id="amls-limit-label">每层尝试上限</span><select id="amls-attempts">
+          <option value="1">1 次</option>
+          <option value="2">2 次</option>
+          <option value="3" selected>3 次</option>
+        </select></label>
+      </div>
+      <div class="amls-actions">
+        <button class="button" type="button" id="amls-pause" disabled>暂停画面</button>
+        <button class="button" type="button" id="amls-restart">重新开始</button>
+      </div>
+    </div>
+    <div class="amls-workspace">
+      <section class="panel amls-video" aria-labelledby="amls-heading">
+        <div class="panel-header scene-header">
+          <h2 id="amls-heading">RTG220 · 作业全景</h2>
+          <div id="amls-cameras" role="group" aria-label="实时机位">
+            <button class="button button-small" type="button" data-amls-camera="overview" aria-pressed="true" title="作业全景">全景</button>
+            <button class="button button-small" type="button" data-amls-camera="C3" aria-pressed="false" title="吊具姿态俯视">C3</button>
+            <!-- 联屏左列为车头端，右列为车尾端。传感器数组沿用 C4、C5、C6、C7 顺序。 -->
+            <button class="button button-small" type="button" data-amls-camera="C5" data-corner="车头端" data-sensor="1" aria-pressed="false">C5</button>
+            <button class="button button-small" type="button" data-amls-camera="C4" data-corner="车尾端" data-sensor="0" aria-pressed="false">C4</button>
+            <button class="button button-small" type="button" data-amls-camera="C6" data-corner="车头端" data-sensor="2" aria-pressed="false">C6</button>
+            <button class="button button-small" type="button" data-amls-camera="C7" data-corner="车尾端" data-sensor="3" aria-pressed="false">C7</button>
+            <button class="button button-small" type="button" data-amls-camera="quad" aria-pressed="false" title="吊具四角联屏">四角联屏</button>
+          </div>
+        </div>
+        <div id="amls-stage" class="scene-stage">
+          <img id="amls-frame" alt="RTG220 抓放箱实时视频" hidden>
+          <canvas id="amls-still" aria-label="已暂停的抓放箱画面" hidden></canvas>
+          <svg id="amls-annotation" aria-hidden="true" viewBox="0 0 1600 900" preserveAspectRatio="none" hidden>
+            <g id="amls-markers"></g>
+            <path id="amls-center" d="M-18 0H18 M0 -18V18"/>
+          </svg>
+          <div id="amls-quad" role="group" aria-label="选择一个吊具角放大查看" hidden></div>
+          <div class="stream-placeholder" id="amls-placeholder">
+            <strong id="amls-loading">正在连接相机</strong>
+            <p id="amls-message">等待 Omniverse RTX 首帧</p>
+          </div>
+        </div>
+        <div class="amls-footer">
+          <span id="amls-spec">Omniverse RTX · MJPEG</span>
+          <div id="amls-legend" hidden>
+            <span class="amls-goal">目标</span>
+            <span class="amls-head">吊具</span>
+            <label><input type="checkbox" id="amls-overlay" checked>显示标注</label>
+          </div>
+          <span id="amls-source">C3 俯视相机定位</span>
+        </div>
+        <ol class="cycle" id="amls-steps" aria-label="当前作业进度">
+          <li>定位</li><li>对位</li><li>下降</li><li>着箱</li><li>复核</li>
+        </ol>
+      </section>
+      <aside class="amls-results">
+        <section class="panel amls-process" aria-labelledby="amls-title">
+          <div class="panel-header scene-header">
+            <h2 id="amls-title">作业规划</h2>
+            <span id="amls-attempt" class="hint"></span>
+          </div>
+          <div id="amls-readout" role="status">
+            <div class="amls-state"><strong id="amls-phase">等待读数</strong><span id="amls-state"></span></div>
+            <p id="amls-detail"></p>
+            <p id="amls-reason"></p>
+          </div>
+          <div id="amls-sensors" hidden>
+            <div class="amls-sensor-title">
+              <span>仿真接触传感器</span>
+              <strong id="amls-locked">—</strong>
+            </div>
+            <div id="amls-contact"></div>
+          </div>
+          <p class="hint" id="amls-guide"></p>
+        </section>
+        <section class="panel amls-values" aria-labelledby="amls-values-title">
+          <div class="panel-header scene-header">
+            <h2 id="amls-values-title">实时对位</h2>
+            <span id="amls-result-frame" class="hint"></span>
+          </div>
+          <div class="amls-motion">
+            <dl><dt>剩余高度</dt><dd id="amls-gap">—</dd></dl>
+            <dl><dt id="amls-speed-title">下降速度</dt><dd id="amls-speed">—</dd></dl>
+          </div>
+          <table>
+            <thead><tr><th>方向</th><th>目标位置</th><th>当前偏差</th></tr></thead>
+            <tbody>
+              <tr><th>小车</th><td id="amls-goal-x">—</td><td id="amls-x">—</td></tr>
+              <tr><th>大车</th><td id="amls-goal-y">—</td><td id="amls-y">—</td></tr>
+              <tr><th>吊具旋转</th><td id="amls-goal-yaw">—</td><td id="amls-yaw">—</td></tr>
+            </tbody>
+          </table>
+          <p class="hint" id="amls-threshold"></p>
+        </section>
+        <section class="panel amls-events" aria-labelledby="amls-events-title">
+          <div class="panel-header"><h2 id="amls-events-title">作业记录</h2></div>
+          <ol id="amls-history"></ol>
+        </section>
+      </aside>
+    </div>
   </main>
 </body>
 </html>

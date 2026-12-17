@@ -12,5 +12,6 @@ ACCOUNT_PROFILES = {
         ('iecs', 'IECS 调度员', None, None),
         ('sim', 'SIM 调试员', None, None),
         ('sim2real', 'Sim2Real 仿真员', None, None),
+        ('product', '产品展示', None, None),
     )
 }

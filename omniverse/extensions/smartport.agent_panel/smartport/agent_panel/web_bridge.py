@@ -186,6 +186,7 @@ class AgentWebBridge:
         self._label_refresh = None
         self._port_shadow_due = 0.
         self._sim2real_stream = None
+        self._product_stream = None
 
     def install(self):
         if self.installed or time.monotonic() < self.next_attempt:
@@ -227,6 +228,7 @@ class AgentWebBridge:
         import webrtc_account_store
         import webrtc_auth
         from sim2real_stream_gateway import PREFIX as SIM2REAL_API, Sim2RealStream, install_routes as install_sim2real_routes
+        from rtg_product_stream import ProductStream, install_routes as install_product_routes
         importlib.reload(rtg_lidar_mounts)
         importlib.reload(sts_lidar_mounts)
         importlib.reload(webrtc_account_catalog)
@@ -234,8 +236,8 @@ class AgentWebBridge:
         importlib.reload(webrtc_auth).install_auth(app)
         prefix = "/api/smartport-agent"
         app.router.routes[:] = [r for r in app.router.routes
-                                if not getattr(r, "path", "").startswith((prefix,'/api/iecs/','/api/sim/','/api/admin/shadows/',SIM2REAL_API+'/',*webrtc_auth.DRIVER_API_ROLES))
-                                and getattr(r,'path','') not in ('/api/transfer-camera/state','/iecs','/sim','/shadows','/api/session/initial-view',webrtc_auth.SIM2REAL_PATH,*webrtc_auth.DRIVER_HOME_PATHS)
+                                if not getattr(r, "path", "").startswith((prefix,'/api/iecs/','/api/sim/','/api/admin/shadows/',SIM2REAL_API+'/',webrtc_auth.PRODUCT_API+'/',*webrtc_auth.DRIVER_API_ROLES))
+                                and getattr(r,'path','') not in ('/api/transfer-camera/state','/iecs','/sim','/shadows','/api/session/initial-view',webrtc_auth.SIM2REAL_PATH,webrtc_auth.PRODUCT_PATH,*webrtc_auth.DRIVER_HOME_PATHS)
                                 and not getattr(r,'path','').startswith('/static/smartport-')]
         from webrtc_shadow_api import install_shadow_routes
 
@@ -335,7 +337,7 @@ class AgentWebBridge:
             batch = payload.get('action') in ('mixed', 'port_batch', 'port_full')
             return await execute('iecs_command', payload, timeout=60 if batch else 5)
         async def iecs_external_command(payload: dict):
-            timeout = 60 if payload.get('action') in {'start_fleet', 'start_edge_fleet', 'start_edge_jobs'} else 5
+            timeout = 60 if payload.get('action') in {'start_fleet', 'start_edge_fleet', 'start_edge_jobs', 'start_aiv_scale'} else 5
             return await execute('iecs_external_command', payload, timeout=timeout)
         async def iecs_navigate(payload: dict):
             try:validate_iecs_navigation(payload)
@@ -343,6 +345,11 @@ class AgentWebBridge:
             return await execute('navigate',payload)
         async def iecs_inspect_at(payload: dict):
             return await execute("device-at",payload)
+        async def iecs_aiv_view(vehicle: str = '', layers: str = ''):
+            data = await execute('aiv-view', {'vehicle': vehicle, 'layers': layers})
+            return JSONResponse(data, headers={'Cache-Control': 'private, no-store'})
+        async def iecs_aiv_control(payload: dict):
+            return await execute('aiv-control', payload)
         async def iecs_events(before: int = 0):
             if before<0:raise HTTPException(400,'无效事件游标')
             return await execute('iecs_events',{'before':before or None})
@@ -406,6 +413,8 @@ class AgentWebBridge:
         app.add_api_route('/api/iecs/device-map',device_map,methods=['GET'])
         app.add_api_route('/api/iecs/device-view',device_view,methods=['POST'])
         app.add_api_route('/api/iecs/inspect-at',iecs_inspect_at,methods=['POST'])
+        app.add_api_route('/api/iecs/aiv-view',iecs_aiv_view,methods=['GET'])
+        app.add_api_route('/api/iecs/aiv-control',iecs_aiv_control,methods=['POST'])
         app.add_api_route('/api/iecs/events',iecs_events,methods=['GET'])
         app.add_api_route('/api/iecs/order-review',iecs_order_review,methods=['GET'])
         app.add_api_route('/api/iecs/order-evidence',iecs_order_evidence,methods=['GET'])
@@ -515,6 +524,9 @@ class AgentWebBridge:
         if self._sim2real_stream is None:
             self._sim2real_stream = Sim2RealStream()
         install_sim2real_routes(app, self._sim2real_stream, execute)
+        if self._product_stream is None:
+            self._product_stream = ProductStream()
+        install_product_routes(app, self._product_stream, execute, web_assets)
         # Project assets precede the vendor static mount; no installed files
         # need changing to make the new driving page available.
         for file in web_assets.glob('smartport-*'):
@@ -630,6 +642,8 @@ class AgentWebBridge:
         self.closed = True
         if self._sim2real_stream is not None:
             self._sim2real_stream.close()
+        if self._product_stream is not None:
+            self._product_stream.close()
         if self._equipment_labels:
             self._equipment_labels.close()
         self._label_refresh = None
@@ -697,14 +711,24 @@ class AgentWebBridge:
                     continue
                 elif command["action"] == "device-view":
                     command["result"] = self._focus_map_device(panel, command["payload"])
-                elif command["action"] in ("sim2real_stream_command", "sim2real_yard_scan"):
+                elif command["action"] in ("aiv-view", "aiv-control"):
+                    from .aiv_view import aiv_request
+                    from .scene_runtime import iecs_runtime
+                    stage, viewport = self.navigation._context()
+                    command["result"] = aiv_request(iecs_runtime(stage), viewport, self.navigation,
+                                                    getattr(panel, '_runtime', None),
+                                                    command["action"], command["payload"])
+                elif command["action"] in ("sim2real_select", "sim2real_stream_command", "sim2real_yard_scan", "sim2real_airs",
+                                            "sim2real_msps", "sim2real_gmss",
+                                            "sim2real_aiss", "sim2real_cpgs", "sim2real_amls", "product_view"):
                     from sim2real_stream_gateway import StreamCommandError
 
                     try:
-                        target = self._sim2real_stream
-                        if command["action"] == "sim2real_yard_scan":
-                            target = target.yard
-                        command["result"] = target.command(**command['payload'])
+                        if command["action"] == "product_view":
+                            command["result"] = self._product_stream.command(**command['payload'])
+                        else:
+                            command["result"] = self._sim2real_stream.dispatch(
+                                command["action"], **command["payload"])
                     except StreamCommandError as exc:
                         command['result'] = {'error': str(exc), 'statusCode': exc.status}
                 else:
@@ -714,6 +738,8 @@ class AgentWebBridge:
             command["done"].set()
         if self._sim2real_stream is not None:
             self._sim2real_stream.tick()
+        if self._product_stream is not None:
+            self._product_stream.tick()
         from .scene_runtime import iecs_runtime
         runtime = iecs_runtime(stage) if stage is not None else None
         self._iecs_state = iecs_snapshot(stage, runtime)
@@ -733,6 +759,9 @@ class AgentWebBridge:
             logging.getLogger(__name__).exception('Device map refresh failed')
         try:
             self.navigation.tick()
+            if getattr(runtime, 'protocol_jobs', False):
+                from .aiv_view import update_ground_display
+                update_ground_display(runtime, self.navigation, getattr(panel, '_runtime', None))
         except RuntimeError:
             # A viewport can disappear while Kit is closing/replacing a stage.
             self.navigation.stage = self.navigation.viewport = None
@@ -830,6 +859,13 @@ class AgentWebBridge:
                 rows, device = [], None
                 if prim_path and viewport.stage == stage:
                     path = str(prim_path)
+                    if action == "device-at":
+                        from .aiv_view import hit_aiv
+                        from .scene_runtime import iecs_runtime
+                        vehicle = hit_aiv(iecs_runtime(stage), path, world_position)
+                        if vehicle:
+                            command["result"] = {"rows": [], "device": None, "aiv": vehicle}
+                            return
                     if action == "inspect-at" and command["payload"].get("open_rtg06_camera"):
                         from rtg_camera_popup import rtg06_camera_number
 
@@ -897,6 +933,9 @@ class AgentWebBridge:
                 owner.bind(stage)
                 if action=='iecs_external_command':
                     external_iecs(owner,payload)
+                elif str(payload.get('action', '')).startswith('aiv_'):
+                    from .project_interfaces import dispatch_aiv
+                    dispatch_aiv(owner, payload)
                 else:
                     args=agent_api.validate_tool_arguments('control_iecs',payload)
                     result = _iecs(owner,args,web=True)

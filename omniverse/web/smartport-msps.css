@@ -1,0 +1,121 @@
+@media (min-width: 1151px) and (max-width: 1390px) {
+  .topbar { flex-wrap: wrap; padding-bottom: 0; }
+  .workbench-nav { order: 1; width: 100%; margin: 0; flex-wrap: wrap; gap: 0 14px; }
+  .workbench-nav a { padding-block: 8px; }
+}
+@media (min-width: 1391px) {
+  .workbench-nav { gap: 14px; margin-left: 0; }
+}
+
+#msps { font-variant-numeric: tabular-nums; }
+#msps .page-header, #msps .scene-header { flex-wrap: wrap; }
+#msps h1 span { margin-left: 6px; color: var(--muted); font-size: 15px; letter-spacing: .1em; }
+.mp-sep { padding: 0 5px; color: #587187; }
+.mp-actions, .mp-goal, .mp-goal > div, .mp-actions label, .mp-caption, .mp-result .panel-header,
+.mp-primary, .mp-chart > div, #mp-readings div {
+  display: flex; align-items: center; gap: 10px; justify-content: space-between;
+}
+.mp-actions, .mp-caption { flex-wrap: wrap; }
+.mp-actions .run-state { border: 0; background: none; }
+#msps select {
+  padding: 6px 12px 6px 10px; font: inherit; min-height: 39px; border-radius: 6px;
+  border: 1px solid #40586e; background: var(--inset); color: var(--text); cursor: pointer;
+}
+#msps label, .mp-caption, .mp-foot, .mp-primary span, #mp-readings dt, #mp-info p,
+.mp-chart > div:last-child { font-size: 13px; color: var(--muted); }
+.mp-tasks { display: grid; grid-template-columns: 1fr 1.22fr 1fr 1fr; gap: 10px; margin-bottom: 15px; }
+.mp-tasks button {
+  display: flex; gap: 14px; align-items: center; padding: 14px 18px; font: inherit; font-size: 15px;
+  border: 1px solid var(--line); border-radius: 8px; text-align: left;
+  background: var(--panel); color: var(--text); cursor: pointer;
+}
+.mp-tasks svg {
+  width: 30px; height: 30px; flex-shrink: 0; fill: none; stroke: #9bb6c9;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.mp-tasks small { display: block; margin-top: 2px; color: var(--muted); }
+.mp-tasks button:hover { border-color: #7897aa; }
+.mp-tasks button[aria-pressed="true"] { color: var(--cyan); background: #12343f; border-color: #419eaa; }
+.mp-tasks button[aria-pressed="true"] svg { stroke: currentColor; }
+.mp-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(350px, 30%, 408px); align-items: start; gap: 15px; }
+#mp-stage { min-height: 0; }
+#mp-video, #mp-overlay, #mp-overlay canvas, #mp-pins { position: absolute; inset: 0; width: 100%; height: 100%; }
+#mp-overlay { pointer-events: none; font-size: 12px; }
+#mp-phase, #mp-time, #mp-pins span {
+  position: absolute; background: #091828dc; color: #fff; padding: 5px 10px; border-radius: 5px;
+}
+#mp-phase { bottom: 12px; left: 12px; }
+#mp-time { bottom: 12px; right: 12px; }
+#mp-pins span {
+  transform: translate(-50%, calc(-100% - 17px)); background: #071d2cf0; color: #99ffef;
+  border: 1px solid #83f3e9; font-weight: 600; padding: 2px 7px; white-space: nowrap;
+}
+#mp-pins span::before, #mp-pins span::after {
+  position: absolute; top: 100%; left: 50%; content: ""; transform: translateX(-50%);
+  width: 1px; height: 17px; background: var(--cyan);
+}
+#mp-pins span::after {
+  top: calc(100% + 13px); border: 1.5px solid #053948; width: 7px; height: 7px; border-radius: 50%;
+  box-shadow: 0 0 0 2px #fff;
+}
+#mp-pins span[data-bay] {
+  transform: translate(-50%, -50%); width: 11%; height: 14%; border: 2px solid var(--cyan);
+  background: transparent; box-shadow: 0 0 0 1px #13233490;
+  backdrop-filter: brightness(2.45) contrast(1.15);
+}
+#mp-pins span[data-bay]::before, #mp-pins span[data-bay]::after { display: none; }
+.mp-goal { padding: 13px 16px; gap: 22px; }
+.mp-travel { flex: 1; position: relative; height: 5px; border-radius: 4px; background: #314659; }
+.mp-travel > * { position: absolute; transform: translateX(-50%); }
+.mp-travel b { width: 2px; height: 17px; background: var(--amber); }
+.mp-travel i { width: 12px; height: 12px; border-radius: 100%; background: var(--cyan); box-shadow: 0 0 0 4px #75e0df26; z-index: 1; }
+#mp-remaining { min-width: 118px; text-align: right; }
+.mp-caption { border-top: 1px solid var(--line); padding: 9px 16px; font-size: 12px; }
+.mp-result { padding: 0 18px; }
+.mp-result .panel-header { padding: 16px 0 10px; }
+#mp-source, #mp-mode { color: var(--cyan); font-size: 13px; }
+#mp-source[data-backup="true"], #mp-error[data-ok="false"] { color: var(--amber); }
+.mp-primary { align-items: stretch; padding: 7px 0 14px; }
+.mp-primary > div + div { text-align: right; }
+.mp-primary strong { display: block; color: var(--cyan); font-size: clamp(20px,1.8vw,27px); }
+.mp-primary > div + div strong { color: var(--text); }
+#mp-readings { padding: 10px 0; border-block: 1px solid var(--line); }
+#mp-readings div { min-height: 28px; }
+#mp-readings dd { font-size: 14px; text-align: right; }
+.mp-chart { padding: 14px 0; }
+#mp-error { color: var(--cyan); font-weight: 600; }
+#mp-plot { width: 100%; display: block; margin: 5px 0; }
+#mp-plot rect { fill: #1a3842; fill-opacity: .68; }
+.mp-limits { stroke: var(--amber); stroke-dasharray: 4 5; opacity: .75; }
+.mp-zero { stroke: #607a8c; }
+#mp-plot text { fill: var(--muted); text-anchor: end; font-size: 12px; }
+#mp-line { fill: none; stroke: var(--cyan); stroke-width: 1.8; stroke-linejoin: round; }
+#mp-last { fill: var(--cyan); }
+#mp-info { border-top: 1px solid var(--line); padding: 12px 0 15px; }
+#mp-info p { margin-top: 5px; line-height: 1.7; }
+.mp-foot { margin: 13px 0; }
+@media (max-width: 1100px) {
+  .mp-tasks button { font-size: 14px; padding: 12px; gap: 9px; }
+  .mp-tasks svg { width: 24px; }
+}
+@media (max-width: 920px) {
+  .mp-grid { grid-template-columns: minmax(0, 1fr); }
+  .mp-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #mp-plot { max-width: 440px; margin: auto; }
+}
+@media (max-width: 540px) {
+  .mp-actions { gap: 6px; justify-content: start; }
+  .mp-actions .run-state { width: 100%; padding: 3px 0; }
+  .mp-actions label { font-size: 0 !important; gap: 0; }
+  #msps select { font-size: 13px; padding: 5px; }
+  .mp-actions .button { padding: 5px 10px; }
+  .mp-tasks { gap: 6px; }
+  .mp-tasks svg, .mp-travel { display: none; }
+  .mp-tasks button { padding: 8px; font-size: 13px; }
+  .mp-goal { padding: 10px; gap: 5px; font-size: 12px; }
+  #mp-remaining { min-width: 0; }
+  #mp-overlay { font-size: 10px; }
+  #mp-pins span { transform: translate(-50%, 15px); }
+  #mp-pins span::before { top: -15px; }
+  #mp-pins span::after { top: -19px; }
+}

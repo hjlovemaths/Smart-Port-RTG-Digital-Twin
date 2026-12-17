@@ -63,6 +63,8 @@ def active_simulation(stage):
 def launch_simulation(stage, *, restart=False, subscribe=True, db_path=None, config=None, guard=None, shadow_store=None):
     old = getattr(builtins, '_iecs_runtime', None)
     if old and not old.closed:
+        if restart and getattr(old, 'aiv', None):
+            raise ValueError('请先复位 AIV 动态调度')
         if restart:
             old.close()
         elif old.stage == stage and bool(old.external) == bool(config):
@@ -123,7 +125,7 @@ class SurveyHandoff:
         self.event('session_started')
         self.layer = None
         self.motion = None
-        self.batch = None
+        self.batch = self.aiv = None
         self.batch_controls = batch_controls(stage)
         self.publish_elapsed = 0.
         self.publish()
@@ -283,9 +285,46 @@ class SurveyHandoff:
             self._reset()
             raise
 
-    def process(self, command):
+    def _dispatch_command(self, command, owner):
+        from iecs_dispatch_runtime import DispatchBatch, validate
+        from iecs_launch import survey_fleet_available
+
+        action = validate(command)
+        if self.external:
+            raise ValueError('请先关闭真实 IECS 接入')
+        if action == 'aiv_start':
+            if self.aiv:
+                return
+            if not survey_fleet_available(self.stage):
+                raise ValueError('AIV 动态调度需要外四 waisi.usda 场景')
+            if self.batch or self.steps or self.orders or self.motion:
+                raise ValueError('请先复位当前外高桥仿真')
+            from rtg06_driver_runtime import active_rtg06_driver
+            from sts_driver_runtime import active_sts_driver
+            from truck_driver_runtime import active_driver
+            from waigaoqiao_rtg_control import active_control
+
+            if (active_driver(self.stage) or active_rtg06_driver(self.stage)
+                    or active_sts_driver(self.stage) or active_control(self.stage)):
+                raise ValueError('请先退出驾驶或设备调试，再启动 AIV 动态调度')
+            self.aiv = self.batch = DispatchBatch(self, owner)
+            self.vehicles, self.containers = self.aiv.vehicles, self.aiv.cargo
+            self.last_error, self.paused, self.speed = '', False, 10
+            self.scene_report = dict(ok=True, errors=[], scenario='AIV 动态调度')
+        elif not self.aiv:
+            raise ValueError('请先启动 AIV 动态调度')
+        elif action == 'aiv_reset':
+            self._reset()
+        else:
+            self.aiv.process(command)
+
+    def process(self, command, *, owner=None):
         action = command['action']
-        if action == 'submit':
+        if action.startswith('aiv_'):
+            self._dispatch_command(command, owner)
+        elif self.aiv:
+            raise ValueError('请先复位 AIV 动态调度')
+        elif action == 'submit':
             self._submit(command)
         elif action in BATCH_COUNTS:
             self._start_batch(BATCH_COUNTS[action], command.get('crane', 'STS_01'))
@@ -303,6 +342,23 @@ class SurveyHandoff:
         self.publish()
 
     def advance(self, dt):
+        if self.aiv:
+            if not self.aiv.active or (self.paused and self.aiv.center):
+                return
+            elapsed = min(.1, max(0., dt))
+            loading = self.aiv.center is None
+            try:
+                self.aiv.advance(elapsed * self.speed)
+            except Exception as error:
+                self.paused = True
+                self.last_error = str(error) or type(error).__name__
+            if self.aiv.center:
+                self.time = self.aiv.center.elapsed
+            self.publish_elapsed += elapsed
+            if self.publish_elapsed >= .25 or not self.aiv.active or (loading and self.aiv.center):
+                self.publish_elapsed = 0.
+                self.publish()
+            return
         if self.batch:
             if self.paused or not self.batch.active:
                 return
@@ -366,7 +422,7 @@ class SurveyHandoff:
     def _reset(self):
         if self.batch:
             self.batch.close()
-            self.batch = None
+            self.batch = self.aiv = None
         if self.layer and self.layer.identifier in self.stage.GetSessionLayer().subLayerPaths:
             self.stage.GetSessionLayer().subLayerPaths.remove(self.layer.identifier)
         self.motion = self.layer = self.order = None

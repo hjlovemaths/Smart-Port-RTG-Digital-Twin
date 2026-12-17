@@ -26,14 +26,10 @@ def _vacant_stalls(group):
 
 
 def aiv_frame(stage):
-    # Asset axes are Y-up, with the flat loading pads at Y=243.2.
-    # Preserve the tyre contact plane and align the pads with the ITK deck.
-    from waigaoqiao_iecs_vehicles import TRUCK, TRUCK_RECORD, world
-    record = stage.GetPrimAtPath(TRUCK_RECORD)
-    deck = world(stage.GetPrimAtPath(TRUCK)).Transform(record.GetAttribute('vehicle:deckCenterLocal').Get())
-    height = deck[2] - record.GetAttribute('smartPort:siteAnchor').Get()[2]
-    frame = UsdGeom.Xformable(stage.GetPrimAtPath(PARKING_PATH + '/AGVFleet/AGV001/Body')).GetLocalTransformation()
-    return frame * Gf.Matrix4d().SetScale(Gf.Vec3d(1., 1., height/frame.Transform(Gf.Vec3d(0.,243.2,0.))[2]))
+    # The parking builder already maps all three CAD axes at the same scale
+    # and puts the lowest tyre points on the road. Preserve that frame.
+    body = stage.GetPrimAtPath(PARKING_PATH + '/AGVFleet/AGV001/Body')
+    return UsdGeom.Xformable(body).GetLocalTransformation()
 
 
 def dispatch_profiles(store):
@@ -70,8 +66,6 @@ class RegisteredParking:
                 paint = self.stage.GetPrimAtPath(PARKING_PATH + '/' + name)
                 if paint:
                     UsdGeom.Imageable(paint).CreateVisibilityAttr().Set('invisible')
-            color = self.stage.GetPrimAtPath('/ParkingVehicleAssets/AGV/BodyPaint/PreviewSurface')
-            color.GetAttribute('inputs:diffuseColor').Set(Gf.Vec3f(.015, .19, .82))
             for n, (x, y, heading) in enumerate(extra_truck_stalls(18), 13):
                 profile = profiles[f'AIV{n:02}']
                 kind = profile['vehicle_type']

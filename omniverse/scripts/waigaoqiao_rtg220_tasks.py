@@ -124,6 +124,7 @@ class SurveyTaskTruck:
         self.vehicle_label = ('', '')
         self.height = _task_container_height_m(task)
         with Usd.EditContext(stage, layer):
+            self._select_locks()
             self.truck.SetDisplayName('RTG_220 测试集卡')
             self.truck.CreateAttribute('smartPort:simulated', Sdf.ValueTypeNames.Bool, custom=True).Set(True)
             self.truck.CreateAttribute('smartPort:taskId', Sdf.ValueTypeNames.String, custom=True).Set(self.key[0])
@@ -170,10 +171,18 @@ class SurveyTaskTruck:
         self.slot, self.slot_forward, self.dock = slot, offset, dock
         self.exit = max(low, min(high, dock + self.direction * 26.))
 
+    def _select_locks(self):
+        locks = self.truck.GetVariantSet('deckLocks')
+        layout = 'ISO40' if self.size_ft == 40 else 'ISO20' + (self.slot or '').title()
+        if layout in locks.GetVariantNames():
+            locks.SetVariantSelection(layout)
+
     def set_slot(self, slot):
         if not slot or slot == self.slot or self.depart_requested:
             return
         self._set_dock(slot)
+        with Usd.EditContext(self.stage, self.layer):
+            self._select_locks()
         if self.phase == 'stopped' or (self.station - self.dock) * self.direction >= 0.:
             self.station = self.dock
             self.fleet.move(TRUCK_ID, self.deck(), self.heading)

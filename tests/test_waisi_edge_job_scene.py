@@ -182,6 +182,51 @@ def test_complete_manifest_routes_and_acknowledged_cargo_on_the_surveyed_stage()
     assert stage.GetRootLayer().ExportToString() == original
 
 
+def test_workbench_dispatch_prepositions_empty_spreaders_before_handoff(monkeypatch, tmp_path):
+    pytest.importorskip('pxr.Usd')
+    from pxr import Usd
+    import iecs_edge_orders
+    from iecs_edge_order_plan import default_manifest
+    from iecs_yard_devices import YardDeviceFleet
+    from waigaoqiao_iecs_edge_jobs import SurveyEdgeJobRuntime
+    from webrtc_device_store import DeviceStore
+
+    # Exercise the web action using one registered AIV on a surveyed ship-to-yard job.
+    job = dict(default_manifest()[0], vehicle='AIV21')
+    monkeypatch.setattr(iecs_edge_orders, 'mixed_manifest', lambda registry: [job])
+    reports = []
+    monkeypatch.setattr(iecs_edge_orders, 'write_report', reports.append)
+    fleet = YardDeviceFleet(port=0, first_device_port=0)
+    runtime = SurveyEdgeJobRuntime(Usd.Stage.Open(str(ROOT/'omniverse/scenes/waisi.usda')), subscribe=False,
+                                   fleet=fleet, registry_store=DeviceStore(tmp_path/'devices.sqlite'))
+    try:
+        runtime.process({'action':'speed', 'value':20})
+        runtime.dispatch_jobs()
+        with pytest.raises(ValueError, match='重复派单'):
+            runtime.dispatch_jobs()
+        observed = set()
+        deadline = time.monotonic() + 135.
+        while runtime.local_dispatch and time.monotonic() < deadline:
+            runtime.advance(.03)
+            scene = runtime.scene
+            for key, prep in scene.preparing_cranes.items():
+                observed.add(key)
+                if key == job['qc']:
+                    assert not scene.loads and not scene.quay_handoffs.active
+                if key == job['rtg']:
+                    assert not scene.yard_handoffs.active and not scene.cleared_trucks
+            assert not scene.scene_faults
+            time.sleep(.025)
+        assert observed == {job['qc'], job['rtg']}
+        assert len(reports) == 1 and reports[0]['completed'] == 1
+        assert len(reports[0]['prepositioned_s']) == 2
+        assert min(reports[0]['prepositioned_s'].values()) > 0.
+        assert reports[0]['orders'][0]['carrier_type'] == 'AIV'
+        assert not fleet.owner and not runtime.scene.loads
+    finally:
+        runtime.close()
+
+
 def test_real_feedback_controls_truck_cranes_and_carried_container(monkeypatch):
     Usd = pytest.importorskip('pxr.Usd')
     from pxr import Gf, UsdGeom

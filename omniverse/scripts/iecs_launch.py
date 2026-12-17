@@ -49,7 +49,7 @@ def _launch_survey_fleet(stage, restart, *, subscribe, db_path, config, guard, s
     return runtime
 
 
-def _launch_survey_edge_fleet(stage, restart, options, *, jobs=False):
+def _launch_survey_edge_fleet(stage, restart, options, *, jobs=False, aiv_only=False):
     from waigaoqiao_iecs_edge_fleet import SurveyEdgeFleetRuntime
     runtime_type = SurveyEdgeFleetRuntime
     if jobs:
@@ -59,14 +59,16 @@ def _launch_survey_edge_fleet(stage, restart, options, *, jobs=False):
     old = getattr(builtins, '_iecs_runtime', None)
     if old and not old.closed:
         if (old.stage == stage and isinstance(old, runtime_type)
-                and getattr(old, 'protocol_jobs', False) == jobs):
+                and getattr(old, 'protocol_jobs', False) == jobs
+                and getattr(old, 'aiv_only', False) == aiv_only):
             return old
         if old.external or not restart or old.stage != stage:
             raise ValueError('请先关闭当前 IECS 接入')
         if any(order['status'] != 'completed' for order in old.engine.orders.values()):
             raise ValueError('请先完成或复位当前模拟任务')
         old.close()
-    runtime = runtime_type(stage, subscribe=options.get('subscribe', True), guard=options.get('external_guard'))
+    extra = {'aiv_only': True} if aiv_only else {}
+    runtime = runtime_type(stage, subscribe=options.get('subscribe', True), guard=options.get('external_guard'), **extra)
     builtins._iecs_runtime = runtime
     return runtime
 
@@ -81,14 +83,21 @@ def launch(restart=False,stage=None,**runtime_options):
     fleet = runtime_options.pop('fleet', False)
     edge_fleet = runtime_options.pop('edge_fleet', False)
     edge_jobs = runtime_options.pop('edge_jobs', False)
+    aiv_only = runtime_options.pop('aiv_scale', False)
+    if aiv_only and edge_jobs:
+        raise ValueError('请在 76 台混编和 96 台 AIV 测试中选择一种')
+    edge_jobs = edge_jobs or aiv_only
+    old = getattr(builtins, '_iecs_runtime', None)
+    if old and not old.closed and getattr(old, 'aiv', None) and (restart or fleet or edge_fleet or edge_jobs):
+        raise ValueError('请先复位 AIV 动态调度')
     if edge_fleet or edge_jobs:
         if not (survey_layout(stage) and survey_fleet_available(stage)):
-            raise ValueError('76 台边缘联测需要打开本机 waisi.usda 场景')
+            raise ValueError('边缘联测需要打开本机 waisi.usda 场景')
         if (fleet or (edge_fleet and edge_jobs) or runtime_options.get('edge')
                 or runtime_options.get('edge_config') or runtime_options.get('external_config')):
-            raise ValueError('76 台边缘联测使用独立的本机设备配置，请选择一种接入模式')
+            raise ValueError('边缘联测使用独立的本机设备配置，请选择一种接入模式')
         _add_services_path()
-        return _launch_survey_edge_fleet(stage, restart, runtime_options, jobs=edge_jobs)
+        return _launch_survey_edge_fleet(stage, restart, runtime_options, jobs=edge_jobs, aiv_only=aiv_only)
     if fleet and not (survey_layout(stage) and survey_fleet_available(stage)):
         raise ValueError('五单接入需要打开已标定的本机 waisi.usda 场景')
     if survey_layout(stage):

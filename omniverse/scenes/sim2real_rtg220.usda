@@ -10,7 +10,7 @@
         }
     }
     defaultPrim = "World"
-    endTimeCode = 1376.75
+    endTimeCode = 1604
     framesPerSecond = 30
     metersPerUnit = 1
     startTimeCode = 0

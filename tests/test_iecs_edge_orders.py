@@ -18,6 +18,33 @@ from iecs_edge_orders import OrderDispatcher, request
 from iecs_motion_fleet import motion_time
 
 
+def test_mixed_dispatch_uses_registry_types_and_preserves_explicit_vehicle():
+    from iecs_mixed_dispatch import mixed_manifest, dispatch_queue
+    from iecs_edge_order_plan import batch_orders
+    registry = {f'AIV{i:02}': dict(vehicle_type='aiv' if i % 3 == 0 else 'internal_truck',
+                                   registry_number=f'YARD-{i}') for i in range(1, 31)}
+    jobs = mixed_manifest(registry)
+    carriers = [j['vehicle'] for j in jobs if 'vehicle' in j]
+    assert len(carriers) == len(set(carriers)) == 30
+    assert set(carriers) == set(registry)
+    assert {j['flow'] for j in jobs if 'vehicle' in j and registry[j['vehicle']]['vehicle_type'] == 'aiv'} == {
+        'load', 'unload', 'transfer'}
+    assert [j for j in jobs if 'external_vehicle' in j] == [j for j in default_manifest() if 'external_vehicle' in j]
+    orders = batch_orders(registered_names(), jobs, (), 'run')
+    first = next(j for j in orders if j.get('vehicle') == 'AIV03')
+    second = next(j for j in orders if j.get('vehicle') == 'AIV02')
+    pair = [second, first]
+    timings = {s['command_id']: 1 for j in pair for s in j['steps']}
+    assert dispatch_queue(pair, registry, timings, set())[0] is first
+    assert dispatch_queue(pair, registry, timings, {'AIV03'})[0] is second
+    explicit = [dict(default_manifest()[0], vehicle='AIV02')]
+    state = dict(devices=[dict(id=k, port=49000+i) for i,k in enumerate(sorted(registered_names()))],
+                 scene_routes=True, registry_devices=registry)
+    with closing(OrderDispatcher(state, explicit, gateway_port=48672)) as dispatcher:
+        assert not dispatcher.auto_assign
+        assert dispatcher.orders[0]['vehicle'] == 'AIV02'
+
+
 def test_layout_message_distinguishes_unknown_fresh_and_stale_workbench():
     assert '尚未收到工作台状态' in iecs_edge_orders.layout_message(None, 3.)
     scene = dict(phase='装载岸桥', completed=4, total=16, age_s=1.)

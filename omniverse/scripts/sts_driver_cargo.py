@@ -187,7 +187,16 @@ class STSCargo:
         return stock
 
     def _site_truck_pads(self, truck, transforms):
-        """Measure the four authored container seats in the moving trailer frame."""
+        """Measure the container seats in the moving trailer frame."""
+        locks = truck.GetChild('DeckLocks')
+        if locks and truck.GetAttribute('vehicle:shortSlotOffsetM').Get():
+            from truck_deck_layout import ROWS, RAISED
+            # Keep the existing 170 mm landing tolerance band around each
+            # crossbar, including both inner rows and the shared outer rows.
+            deck = transforms.GetLocalToWorldTransform(locks)
+            rows = [((Gf.Matrix4d().SetTranslate(Gf.Vec3d(0., y, -.048)) * deck).GetInverse(),
+                     Gf.Vec3d(1.24, .085, .048), 1.) for y in ROWS]
+            return {20: rows, 40: [rows[i] for i in RAISED['ISO40']]}
         group = truck.GetChild('ContainerSeat')
         pads = {}
         for prim in group.GetChildren() if group else ():

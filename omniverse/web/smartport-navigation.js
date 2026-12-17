@@ -1,4 +1,4 @@
-import {createSceneInspector} from './smartport-device-map.js?v=11';
+import {createSceneInspector} from './smartport-device-map.js?v=12';
 
 // Model-view controls run before the SDK's document handlers, including when
 // its transparent cursor layer (rather than the video) receives the event.
@@ -19,6 +19,7 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   const inspector = createSceneInspector(api, zoomFromWheel);
   function consume(e) {e.preventDefault(); e.stopImmediatePropagation();}
   function editing(e) {
+    if(e.target?.closest?.('#iecs-aiv-card')) return true;
     return e.target?.closest?.('input,textarea,select,[contenteditable="true"],#web-agent,#web-agent-settings,#web-agent-response,#web-live-camera,#web-ship-scan,#web-yard-scan,.sts-report-panel,#web-navigation,#web-container-info,#web-device-map,#web-device-map-toggle,#transfer-cinema,#iecs-workbench,#spectator-fullscreen,form[action="/auth/logout"]');
   }
   function settingsOpen() {
@@ -30,7 +31,8 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     const r = video.getBoundingClientRect();
     if(!r.width || !r.height || e.clientX<r.left || e.clientX>=r.right || e.clientY<r.top || e.clientY>=r.bottom) return false;
     const w = video.videoWidth || 2560, h = video.videoHeight || 1440;
-    const scale=(iecsView ? Math.max : Math.min)(r.width/w,r.height/h), width=w*scale, height=h*scale;
+    const cover=iecsView && getComputedStyle(video).objectFit!=='contain';
+    const scale=(cover ? Math.max : Math.min)(r.width/w,r.height/h), width=w*scale, height=h*scale;
     const left=r.left+(r.width-width)/2, top=r.top+(r.height-height)/2;
     const point={x:(e.clientX-left)/width,y:(e.clientY-top)/height,viewportWidth:r.width,viewportHeight:r.height};
     if(point.x<0 || point.x>=1 || point.y<0 || point.y>=1) return false;

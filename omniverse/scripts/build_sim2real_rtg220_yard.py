@@ -183,6 +183,7 @@ def add_surroundings(stage):
 def place_itt(stage, source, deck, road_z):
     """Use the IECS parking prototype and the same local body frame as T010."""
     from waigaoqiao_pavement_font import lettering
+    import sim2real_truck_locks
 
     root = f'{SITE}/Truck'
     truck = UsdGeom.Xform.Define(stage, root)
@@ -194,13 +195,14 @@ def place_itt(stage, source, deck, road_z):
     body.AddTransformOp().Set(frame)
     # Park with the front pair of 20 ft crossbars under the fixed-bay hoist.
     # Local -Y faces the cab; the 180 degree turn reverses it in the yard.
-    front_seat_center = (-4.47 + 1.40) / 2
+    front_seat_center = sim2real_truck_locks.FRONT_SLOT
     # Fit only the vertical axis from the tyres to the raised lock pads.
     pads = UsdGeom.Mesh.Get(stage, root + '/Body/Components/Iron')
     height = frame.Transform(Gf.Vec3d(pads.GetExtentAttr().Get()[1]))[2]
     truck.AddTranslateOp().Set(Gf.Vec3d(deck[0], deck[1] + front_seat_center, road_z))
     truck.AddRotateZOp().Set(180.)
     truck.AddScaleOp().Set(Gf.Vec3f(1., 1., (deck[2] - road_z) / height))
+    sim2real_truck_locks.build(stage)
 
     # Static local display only, without registering an active vehicle on IECS.
     bar = UsdGeom.Cube.Define(stage, root + '/DispatchBeacon')
@@ -315,6 +317,8 @@ def build():
     item, = mounted.referenceList.GetAddedOrExplicitItems()
     asset_layer = Sdf.Layer.FindOrOpen(Sdf.ComputeAssetPathRelativeToLayer(mounted.layer, item.assetPath))
     rig.GetReferences().AddReference(path_to(asset_layer), item.primPath)
+    rtk = UsdGeom.Xform.Define(stage, rig.GetPath().AppendChild('RTK'))
+    rtk.GetPrim().GetReferences().AddReference('./rtg220_hit_rtk.usdc')
     contact = fit_twenty_foot_spreader(rig)
     cables = rope_ends(UsdGeom.Mesh(rig.GetChild('Ropes')))
     anchor_z = mean([top for top, _ in cables])[2]

@@ -1,0 +1,29 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+    subLayers = [@./waisi.usda@]
+)
+
+over "World"
+{
+    over "ImportedCranes"
+    {
+        over "STS_02" (active = false) {}
+        over "STS_03" (active = false) {}
+        over "STS_04" (active = false) {}
+        over "STS_05" (active = false) {}
+        over "STS_06" (active = false) {}
+        over "STS_07" (active = false) {}
+        over "STS_08" (active = false) {}
+        over "STS_09" (active = false) {}
+        over "STS_10" (active = false) {}
+        over "STS_11" (active = false) {}
+        over "STS_12" (active = false) {}
+        over "STS_13" (active = false) {}
+        over "STS_14" (active = false) {}
+        over "STS_15" (active = false) {}
+        over "STS_16" (active = false) {}
+    }
+}

@@ -1,10 +1,11 @@
 """One private, read-only RTX product for the live Waisi yard."""
 
 import logging
+import re
 import secrets
 import time
 
-from sim2real_stream_gateway import StreamCommandError, _session_active, STARTUP_SECONDS
+from sim2real_stream_gateway import StreamCommandError, _session_active, STARTUP_SECONDS, check_new_view
 
 
 LOGGER = logging.getLogger(__name__)
@@ -19,22 +20,33 @@ class YardStream:
         self._factory = view_factory
         self._get_stage = get_stage
         self._view = self._stage = self._session = self._key = None
-        self._last = self._started = 0.
+        self._opened_at = self._last = self._started = 0.
         self._published = (None, None, 0, None)
         self._error = ''
 
     @staticmethod
     def validate(data):
-        if (isinstance(data, dict) and data.keys() == {'device', 'camera'}
+        if (isinstance(data, dict) and {'device', 'camera'} <= data.keys() <= {'device', 'camera', 'task', 'slot'}
                 and isinstance(data['device'], str) and len(data['device']) <= 64):
-            if not data['device'] and data['camera'] == 'overview':
+            task = data.get('task', 'scan')
+            if task == 'corners' and data['device'] and data['camera'] == 'follow':
+                if 'slot' not in data or (isinstance(data['slot'], str)
+                                          and re.fullmatch(r'[1-9][0-9]{0,2}/[1-9][0-9]?', data['slot'])):
+                    return data
+            elif 'slot' not in data and not data['device'] and task == 'scan' and data['camera'] == 'overview':
                 return data
-            if data['device'] and data['camera'] in ('follow', 'front', 'rear'):
+            elif ('slot' not in data and data['device'] and
+                  ((task in ('scan', 'height') and data['camera'] in ('follow', 'front', 'rear'))
+                   or (task == 'challenge' and data['camera'] == 'follow'))):
                 return data
         raise StreamCommandError('请选择有效的 RTG 和堆场视角。')
 
     def matches(self, token, view_id):
         return bool(view_id) and self._published[:2] == (token, view_id)
+
+    def release_for(self, token):
+        if self._view is not None and self._published[0] in (None, token):
+            self.close()
 
     def frame_for(self, token, view_id):
         owner, current, revision, frame = self._published
@@ -65,7 +77,9 @@ class YardStream:
         if not source:
             raise StreamCommandError('请先在 Omniverse 打开外四码头堆场场景。', 503)
         device, camera = payload['device'], payload['camera']
-        key = token, device, camera
+        task = payload.get('task', 'scan')
+        if self._view is None:
+            check_new_view()
         try:
             if self._view is None:
                 factory = self._factory
@@ -73,8 +87,10 @@ class YardStream:
                     from sim2real_yard_view import YardView
                     factory = YardView
                 self._view = factory(source)
+                self._opened_at = time.monotonic()
                 self._stage = source
-            result = self._view.sample(device, camera)
+            result = self._view.sample(device, camera, task, payload.get('slot'))
+            key = token, device, camera, task, result.get('cornerFocus'), result.get('scan', {}).get('area')
         except ValueError as error:
             # An RTG can leave its yard or disappear between two live samples.
             # Stop the former stream before publishing the missing-data state.

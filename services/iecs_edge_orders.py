@@ -14,8 +14,9 @@ import time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from iecs_edge_identity import translate, wire_name
-from iecs_edge_order_plan import WIRE, batch_orders, default_manifest, task_packet
+from iecs_edge_identity import translate, wire_name, vehicle_kind
+from iecs_mixed_dispatch import mixed_manifest, dispatch_queue
+from iecs_edge_order_plan import AIV_FLOWS, AIV_GROUPS, GROUPS, WIRE, batch_orders, default_manifest, task_packet
 from iecs_external_http import IECSHTTPServer
 
 
@@ -244,11 +245,20 @@ class OrderDispatcher:
     ):
         self.ports = port_map(devices)
         self.registry = devices.get("registry_devices", {}) if isinstance(devices, dict) else {}
-        if not 1 <= workers <= 76 or not 0 < timeout <= 3600:
+        aiv_only = isinstance(devices, dict) and devices.get("aiv_only")
+        if not 1 <= workers <= sum((AIV_GROUPS if aiv_only else GROUPS).values()) or not 0 < timeout <= 3600:
             raise ValueError("并发数或工步超时无效")
         self.run_id = run_id or uuid4().hex
         staging = devices.get("staging_stops", ()) if gateway_port and isinstance(devices, dict) else ()
+        self.coordinated = bool(gateway_port and isinstance(devices, dict) and devices.get('scene_routes'))
+        if aiv_only and manifest is None:
+            raise ValueError("全 AIV 模式需要提供场内任务清单")
+        self.auto_assign = self.coordinated and manifest is None
+        if self.auto_assign:
+            manifest = mixed_manifest(self.registry)
         orders = batch_orders(self.ports, manifest, staging, self.run_id)
+        if aiv_only and any(job["flow"] not in AIV_FLOWS for job in orders):
+            raise ValueError("全 AIV 模式仅允许卸船、装船和场内转栈")
         self.orders = orders
         self.stats = {key: dict(commands=0, accepted=0, completed=0, confirmed=0) for key in self.ports}
         self.gateway_port = gateway_port
@@ -318,6 +328,8 @@ class OrderDispatcher:
                 peak_concurrent=self.max_active,
                 error=self.error,
                 layout_pending=self.layout_pending,
+                coordinated=self.coordinated,
+                auto_assign=self.auto_assign,
                 layout_ready_after_s=self.layout_ready_after_s,
                 scene_status=deepcopy(self.layout_scene_status),
                 callback_url=f"http://127.0.0.1:{self.callback_port}/process",
@@ -789,6 +801,9 @@ class OrderDispatcher:
                 self.return_timings = layout.get("return_timings", {})
                 self.staged_times = layout.get("staged_timings", {})
                 for job in self.orders:
+                    if self.coordinated:
+                        job['carrier_type'] = (vehicle_kind(self.registry.get(job.get('vehicle'), {}))
+                                               if job.get('vehicle') else 'OTK')
                     if lane := layout.get("quay_lanes", {}).get(job["id"]):
                         job["quay_lane"] = lane
                     if job.get("stage_slot"):
@@ -849,7 +864,9 @@ class OrderDispatcher:
                         busy = set().union(*(self._resources(j, remaining=True) for j in active))
                         staged_work = set().union(*(self._resources(j, remaining=True, after_staging=True)
                             for j in active if j.get("staging_wait")))
-                        for job in self.orders:
+                        queue = (dispatch_queue(self.orders, self.registry, self.travel_times, busy | staged_work)
+                                 if self.auto_assign else self.orders)
+                        for job in queue:
                             if job["status"] != "queued":
                                 continue
                             required = self._resources(job, remaining=True)
@@ -955,6 +972,15 @@ class OrderDispatcher:
         self.listener.join()
 
 
+def write_report(state, path=None):
+    path = path or Path(__file__).resolve().parents[1] / "outputs" / "iecs" / "edge_jobs" / (
+        state["run_id"] + ".json"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gateway", help="本机业务网关的 HTTP 源地址")
@@ -1038,11 +1064,7 @@ def main():
     state.update(first_aiv_motion_s=first_aiv_motion_s, first_aiv=first_aiv)
     if cold_first_aiv_s is not None:
         state['cold_first_aiv_s'] = cold_first_aiv_s
-    path = args.report or Path(__file__).resolve().parents[1] / "outputs" / "iecs" / "edge_jobs" / (
-        state["run_id"] + ".json"
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    path = write_report(state, args.report)
     print(f"联测报告 {path.resolve()}", flush=True)
     print(
         f"{state['status']}: {state['completed']}/{state['total']}；{sum(d['completed'] > 0 for d in state['devices'].values())} 台有完工回执",

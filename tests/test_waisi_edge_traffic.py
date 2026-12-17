@@ -609,7 +609,7 @@ def test_terminal_orders_keep_stopped_trucks_but_release_their_claims(terminal_s
     actor = {'floor': (1., 2., 3.), 'heading': 0.}
     scene = SimpleNamespace(traffic=Traffic(), traffic_time=None, paths={'AIV01'},
         external_trucks={'EXT-001':('02','entry',.2,None)},
-        trucks=SimpleNamespace(vehicles={'AIV01':actor,'EXT-001':actor},deck_height=1.),
+        trucks=SimpleNamespace(vehicles={'AIV01':actor,'EXT-001':actor},deck_height_for=lambda key: 1.),
         _waiting_departures=lambda orders,gates: {})
     EdgeJobScene.advance_traffic(scene, state)
     assert not scene.travel_approvals and not scene.gate_approvals

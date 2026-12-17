@@ -1,6 +1,7 @@
 .smartport-iecs { --iecs-width: min(440px, 38vw); }
 .smartport-iecs .container { right: var(--iecs-width); width: auto; }
 .smartport-iecs #remote-video { width: 100%; height: 100%; object-fit: cover; }
+.smartport-iecs:has([data-scale-panel]:not([hidden])) #remote-video { object-fit: contain; }
 .smartport-iecs #spectator-fullscreen { right: calc(var(--iecs-width) + 14px); }
 .smartport-iecs #web-device-map-toggle, .smartport-iecs #web-device-map {
   right: calc(var(--iecs-width) + 12px);
@@ -26,6 +27,13 @@
 #iecs-workbench button { cursor: pointer; }
 #iecs-workbench button:disabled { opacity: .45; cursor: default; }
 #iecs-workbench button.iecs-primary { background: #096a81; border-color: #4f9aae; }
+#iecs-workbench button.iecs-scale-inactive { display: none; }
+#iecs-workbench .iecs-scale { margin: 12px 0; padding: 12px; border: 1px solid #355b6b; border-radius: 6px; background: #122c3a; }
+#iecs-workbench .iecs-scale-line { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+#iecs-workbench .iecs-scale strong { color: #74e4d2; }
+#iecs-workbench .iecs-scale p { font-size: 13px; color: #bad2de; }
+#iecs-workbench .iecs-scale progress { width: 100%; height: 8px; accent-color: #46c5ad; }
+#iecs-workbench .iecs-scale .iecs-toolbar { margin-bottom: 0; }
 #iecs-workbench .iecs-modes button { flex: 1 1 auto; }
 #iecs-workbench .iecs-modes button[aria-pressed="true"] { background: #096a81; border-color: #4f9aae; }
 #iecs-workbench .iecs-link-details {

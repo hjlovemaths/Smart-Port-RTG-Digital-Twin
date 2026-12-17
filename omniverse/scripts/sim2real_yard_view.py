@@ -4,11 +4,14 @@ from pxr import Gf, Sdf, Usd, UsdGeom
 
 from sim2real_stream_view import Sim2RealStreamView
 from sim2real_yard_cloud import OFFSETS, sample_cloud
+from sim2real_yard_corners import CornerDetector
 from sim2real_yard_data import catalog, scan
+from sim2real_yard_height import height_challenge, height_report
 
 
 UP = Gf.Vec3d.ZAxis()
 ASPECT = 16 / 9
+GROUND_WIDTH = 8.5
 
 
 def overview(devices):
@@ -43,12 +46,30 @@ def camera_pose(data, camera):
     return Gf.Matrix4d(1).SetLookAt(eye, eye - UP, -span if camera == 'front' else span), 13.
 
 
+def corner_view(data, readings, requested):
+    """Frame a surveyed slot without moving the trolley or the port camera."""
+    slots = {f"{bay['bay']}/{row['row']}": row for bay in data['bays'] for row in bay['rows']}
+    if requested not in slots:
+        def rank(item):
+            return (item['status'] not in ('ok', 'offset'), item['status'] == 'occupied',
+                    item['bay'] != data['bay'], item['row'])
+        best = min(readings, key=rank)
+        requested = f"{best['bay']}/{best['row']}"
+    # Look straight down. Along-bay is screen right, across-row is screen down.
+    # Fly just over an occupied roof and withhold any ground measurement.
+    target = Gf.Vec3d(*slots[requested]['position'])
+    eye = target + UP * 4.
+    up = Gf.Cross(UP, Gf.Vec3d(*data['axis'], 0))
+    return requested, Gf.Matrix4d(1).SetLookAt(eye, target, up), 36. * 4. / GROUND_WIDTH
+
+
 class YardView(Sim2RealStreamView):
     def __init__(self, source):
         self._source = source
         self._layer = None
         self._selection = self._subscription = None
         self._draws = 0
+        self._corners = CornerDetector()
         super().__init__((1280, 720), 15, use_port_context=True)
 
     def _open_scene(self):
@@ -64,7 +85,7 @@ class YardView(Sim2RealStreamView):
             self._lens.CreateVerticalApertureAttr(36. / ASPECT)
             self._lens.CreateClippingRangeAttr(Gf.Vec2f(.1, 4000))
 
-    def sample(self, device, camera):
+    def sample(self, device, camera, task='scan', slot=None):
         if not device:
             devices = catalog(self._source)
             view, focal = overview(devices)
@@ -72,15 +93,25 @@ class YardView(Sim2RealStreamView):
         else:
             data = scan(self._source, device)
             view, focal = camera_pose(data, camera)
-            eyes = {name: list(camera_pose(data, mode)[0].GetInverse().ExtractTranslation())
-                    for name, mode in (('C1', 'rear'), ('C2', 'front'))}
-            # The same pose projects the cloud in the browser over the live JPEG.
-            result = {'scan': data, 'cloud': sample_cloud(data), 'cameras': eyes,
-                      'projection': {'matrix': [list(row) for row in view], 'focal': focal}}
+            if task == 'challenge':
+                result = height_challenge(data)
+            else:
+                result = {'scan': data, 'cloud': sample_cloud(data)}
+                if task == 'corners':
+                    result['corners'] = self._corners.sample(self._source, data)
+                    focus, view, focal = corner_view(data, result['corners'], slot)
+                    result.update(cornerFocus=focus, groundWidth=GROUND_WIDTH)
+                else:
+                    result['cameras'] = {name: list(camera_pose(data, mode)[0].GetInverse().ExtractTranslation())
+                                         for name, mode in (('C1', 'rear'), ('C2', 'front'))}
+                    if task == 'height':
+                        result['height'] = height_report(data, result['cloud'])
+                result['projection'] = {'matrix': [list(row) for row in view], 'focal': focal}
+        selection = (device, camera, task, result.get('cornerFocus'), result.get('scan', {}).get('area'))
         pose = view.GetInverse()
         with Usd.EditContext(self.stage, self._layer):
-            if self._selection != (device, camera):
-                self._selection = (device, camera)
+            if self._selection != selection:
+                self._selection = selection
                 self._camera = self._requested_camera = camera
                 self._lens.CreateFocalLengthAttr().Set(focal)
                 self._draws = 0
@@ -112,7 +143,9 @@ class YardView(Sim2RealStreamView):
     def close(self):
         self._subscription = None
         super().close()
-        if self._layer:
+
+    def _release_scene(self):
+        if self._layer and self._source:
             session = self._source.GetSessionLayer()
             # Hydra can author camera overrides in the session itself.
             # This randomly named camera belongs only to this render product.
@@ -122,4 +155,4 @@ class YardView(Sim2RealStreamView):
                     self._source.RemovePrim(path)
             if self._layer.identifier in session.subLayerPaths:
                 session.subLayerPaths.remove(self._layer.identifier)
-            self._layer = None
+        self._layer = self._source = None

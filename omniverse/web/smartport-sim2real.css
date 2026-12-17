@@ -42,6 +42,22 @@ a { color: var(--cyan); text-underline-offset: 4px; }
 }
 .workbench-nav a:hover { color: var(--text); }
 .workbench-nav a[aria-current] { border-bottom-color: currentColor; color: var(--cyan); }
+.module-transition {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+  padding: 10px 16px; gap: 12px; background: var(--panel); color: var(--amber); border-bottom: 1px solid var(--line);
+}
+main[inert] { opacity: .55; }
+@media (min-width: 1391px) {
+  .topbar .workbench-nav { gap: clamp(7px, 10vw - 132px, 12px); font-size: 13px; }
+  .topbar .session { min-width: 0; overflow-wrap: anywhere; }
+}
+@media (max-width: 560px) {
+  .topbar .workbench-nav {
+    display: grid; grid-template-columns: 8fr 9fr 8fr; gap: 0 2px;
+    font-size: clamp(11px, 3.15vw, 13px);
+  }
+  .topbar .workbench-nav a { justify-content: center; padding: 7px 0; white-space: normal; text-align: center; }
+}
 .session { color: var(--muted); font-size: 13px; flex-wrap: wrap; justify-content: flex-end; }
 .button {
   border: 1px solid #415768; border-radius: 6px; background: #1a2b3a; color: var(--text);

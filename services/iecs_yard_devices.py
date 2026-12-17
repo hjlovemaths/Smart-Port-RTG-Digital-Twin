@@ -12,6 +12,7 @@ import time
 
 from iecs_edge_identity import translate, wire_name, vehicle_kind
 from iecs_edge_device import device_kind
+from iecs_edge_order_plan import AIV_FLOWS, AIV_GROUPS, YARD_TEST_SLOTS
 from iecs_motion_fleet import HOST, MotionDevice, MotionFleet, MotionHandler, motion_time, validate_speed
 
 
@@ -74,6 +75,15 @@ class YardDevice(MotionDevice):
         if (str(row.get('taskType', std_type[0])), str(row.get('soaTaskType', std_type[1]))) != std_type:
             raise ValueError('仅接受新下发的作业任务')
         truck = row.get('vehicleNo') or row.get('soaTruckHb') or packet.get('vehicleNo')
+        if self.fleet.aiv_only:
+            if flow not in AIV_FLOWS:
+                raise ValueError('全 AIV 模式不接收外集卡作业')
+            if self.kind != 'AIV' and (
+                    truck not in self.fleet.aiv_slots
+                    or row.get('soaTruckHb', truck) != truck
+                    or row.get('vehicleType', 'AIV') != 'AIV'
+                    or row.get('soaTruckType', 'AIV') != 'AIV'):
+                raise ValueError('吊机须与本批次登记的 AIV 交接')
         if self.kind == 'QC':
             if flow == 'unload' and not truck:
                 raise ValueError('卸船放箱申请需要已派车辆编号')
@@ -97,6 +107,10 @@ class YardDevice(MotionDevice):
                 self.name, order, flow, box):
             raise ValueError('手册任务的设备、TOS 任务号、作业类型或箱号与已登记工单不符')
         operation = context.get('operation', packet.get('operation', default_operation))
+        if self.fleet.aiv_only and context and self.kind != 'AIV':
+            assigned = context['targetDevice'] if operation == 'pick' else context['sourceDevice']
+            if truck != assigned:
+                raise ValueError('吊机交接车辆与已登记的 AIV 不符')
         if operation not in STROKE_SECONDS:
             raise ValueError('未知业务流程或工步')
         if self.kind == 'QC' and flow not in ('load', 'unload'):
@@ -231,7 +245,14 @@ class YardDevice(MotionDevice):
                         and previous_fields['orderId'] == fields['orderId']
                         and previous_fields['runId'] == fields['runId']):
                     duration = fields['staged_seconds']
-            cmd = dict(fields=fields, port=port, start=self.clock.elapsed(motion_time()),
+            # Only Kit can certify motion already made by the empty QC spreader.
+            # RTGs instead recalculate their stroke from the actual current axes.
+            credit = 0.
+            if self.kind == 'QC' and fields.get('scene_controlled'):
+                with self.fleet.state_lock:
+                    if self.fleet.owner == fields['runId']:
+                        credit = self.fleet.prepositioned.get(key, 0.)
+            cmd = dict(fields=fields, port=port, start=self.clock.elapsed(motion_time()) - credit,
                        duration=duration,
                        issued_at=str(packet.get('curTime', '')),
                        done=False, reports={}, confirmed=set(), arrived=False, arrival_confirmed=False, landing='pending' if
@@ -385,12 +406,15 @@ class YardDeviceFleet(MotionFleet):
     device_type = YardDevice
     handler_type = YardHandler
 
-    def __init__(self, port=None, first_device_port=None, *, callback_port=None, speed=10., token=None):
+    def __init__(self, port=None, first_device_port=None, *, callback_port=None, speed=10., token=None,
+                 aiv_only=False):
         if port is None:
             port = int(os.getenv('SMARTPORT_IECS_YARD_PORT', '48672'))
         if first_device_port is None:
             first_device_port = int(os.getenv('SMARTPORT_IECS_YARD_FIRST_DEVICE_PORT', '48901'))
-        super().__init__(port, first_device_port)
+        self.aiv_only = aiv_only
+        super().__init__(port, first_device_port, groups=AIV_GROUPS if aiv_only else None)
+        self.aiv_slots = {d.name for d in self.devices if d.role == 'AIV'}
         self.token = os.getenv('SMARTPORT_IECS_TOKEN', '') if token is None else token
         self.start_speed = validate_speed(speed)
         self.configured_callback = None
@@ -401,6 +425,20 @@ class YardDeviceFleet(MotionFleet):
         self.navigation = {}
         self.planned = {}
         self.registry_devices = {}
+        if aiv_only:
+            # Internal two-digit keys remain stable for the road graph. The
+            # web workbench, PID messages and 3D labels use the same aliases.
+            for device in self.devices:
+                vehicle = device.role == 'AIV'
+                if vehicle:
+                    name = f'AIV{device.index:03}'
+                elif device.role == 'RTG':
+                    # The surveyed RTG labels use the yard block, e.g. 1D.
+                    name = 'RTG_' + YARD_TEST_SLOTS[device.index - 1][:2]
+                else:
+                    name = f'STS_{device.index:02}'
+                self.registry_devices[device.name] = dict(
+                    scene_id=name, registry_number=name, display_name=name, vehicle_type='aiv' if vehicle else '')
         self.layout_required = False
         self.staging_stops = ()
         self.layout = {}
@@ -412,6 +450,7 @@ class YardDeviceFleet(MotionFleet):
         self.gates = {}
         self.gate_durations = {}
         self.scene_progress = {}
+        self.prepositioned = {}
         self.cleared_trucks = set()
         self.gate_progress = {}
         self.traffic_wait = {}
@@ -442,14 +481,21 @@ class YardDeviceFleet(MotionFleet):
                 return (identifier(run, 'runId') if run is not None else f'local-{port}'), {}
             raise ValueError('工步不属于当前已登记的 IECS/回调端口')
 
-    @staticmethod
-    def task_index(batch):
+    def task_index(self, batch):
         planned = {}
         for order in batch.get('orders', []):
+            if self.aiv_only and (order.get('flow') not in AIV_FLOWS or 'external_vehicle' in order
+                                  or order.get('vehicle') not in self.aiv_slots):
+                raise ValueError('全 AIV 模式仅允许登记 AIV 的卸船、装船和场内转栈任务')
             for step in order['steps']:
                 key = identifier(step['command_id'], 'command_id')
                 if key in planned:
                     raise ValueError('批次中存在重复工步号')
+                if self.aiv_only:
+                    carrier = order['vehicle']
+                    expected = {'pick': 'target_device', 'place': 'source_device'}.get(step['operation'], 'device')
+                    if step[expected] != carrier or step['device'] not in self.registry_devices:
+                        raise ValueError('工步设备或 AIV 与已登记的工单不符')
                 planned[key] = dict(order=order['id'], flow=order['flow'], container=order['container'],
                                     device=step['device'], operation=step['operation'], source=step['source'],
                                     target=step['target'], sourceDevice=step['source_device'], targetDevice=step['target_device'])
@@ -501,11 +547,16 @@ class YardDeviceFleet(MotionFleet):
         return dict(self.scene_status, age_s=round(max(0., time.monotonic() - self.scene_status_at), 1))
 
     def acknowledge_scene(self, run, tasks, gates, *, waits=None, moving=0, moving_ids=(), cleared_trucks=(),
-                          quay_returns=None):
+                          quay_returns=None, prepositioned=None):
         with self.state_lock:
             if not run or run != self.owner:
                 return
             self.traffic_wait = dict(waits or {})
+            for key, seconds in (prepositioned or {}).items():
+                duration = self.layout.get('timings', {}).get(key, 0.)
+                if (self.planned.get(key, {}).get('operation') in ('pick', 'place')
+                        and 0. < seconds < .7 * duration):
+                    self.prepositioned[key] = seconds
             if quay_returns and self.layout.get('quay_returns') != quay_returns:
                 self.layout = dict(self.layout, quay_returns={k: v.copy() for k, v in quay_returns.items()})
             self.traffic_moving = moving
@@ -513,7 +564,8 @@ class YardDeviceFleet(MotionFleet):
             if moving and self.registered_at is not None and 'first_motion_s' not in self.layout:
                 self.layout = dict(self.layout, first_motion_s=round(time.monotonic() - self.registered_at, 2))
             if moving and self.registered_at is not None and 'first_aiv_motion_s' not in self.layout:
-                if ids := sorted(key for key in moving_ids if key.startswith('AIV')):
+                if ids := sorted(key for key in moving_ids if key.startswith('AIV')
+                                 and vehicle_kind(self.registry_devices.get(key, {})) != 'ITK'):
                     now = time.monotonic()
                     self.layout = dict(self.layout, first_aiv=ids[0],
                                        first_aiv_motion_s=round(now - self.registered_at, 2))
@@ -586,6 +638,7 @@ class YardDeviceFleet(MotionFleet):
                     self.gates = {}
                     self.gate_durations = {}
                     self.scene_progress = {}
+                    self.prepositioned.clear()
                     self.cleared_trucks.clear()
                     self.gate_progress = {}
                     self.traffic_wait = {}
@@ -698,7 +751,8 @@ class YardDeviceFleet(MotionFleet):
         state = super().snapshot()
         with self.state_lock:
             now = state['sample_time']
-            state.update(mode='yard_protocol_fleet', registry_devices=self.registry_devices, job_batch=self.job_batch,
+            state.update(mode='yard_protocol_fleet', aiv_only=self.aiv_only,
+                         registry_devices=self.registry_devices, job_batch=self.job_batch,
                          job_layout=self.layout, scene_routes=self.layout_required,
                          scene_status=self._scene_status(),
                          staging_stops=self.staging_stops,

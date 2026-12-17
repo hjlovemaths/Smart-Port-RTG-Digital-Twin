@@ -151,7 +151,7 @@ class EdgeQuayJobs:
             x, y, ground, yaw = dock
             seat = self.scene.trucks.short_slot_forward('front')
             deck = Gf.Vec3d(x + math.cos(yaw) * seat, y + math.sin(yaw) * seat,
-                           ground + self.scene.trucks.deck_height)
+                           ground + self.scene.trucks.deck_height_for(vehicle))
             loading = order['flow'] == 'load'
             reference = self._axis_reference(crane)
             berth, stock, surfaces = yield from self._berth(
@@ -192,6 +192,7 @@ class EdgeQuayJobs:
             else:
                 self.scene.cargo_sources[order['container']] = stock + '/Geometry'
             self.plans[command]['cargo'] = self._cargo(self.plans[command], command)
+            self.plans[command]['duration'] = total
             timings[command] = total
             yield
 
@@ -228,6 +229,27 @@ class EdgeQuayJobs:
                for pin in crane.spreader.roof_points()):
             raise ValueError(f'{crane.path} 的吊具四角锁头未与箱孔对齐')
 
+    def preposition(self, command, seconds):
+        """Stop at the high point over the source, before lowering or locking."""
+        plan = self.plans[command]
+        key = plan['order']['qc']
+        end = plan['stops'][2] * plan['duration']
+        elapsed = min(seconds, end)
+        progress = elapsed / plan['duration']
+        index = 0 if progress < plan['stops'][1] else 1
+        a, b = plan['stops'][index:index+2]
+        u, v = plan['poses'][index:index+2]
+        axes = tuple(x + (y-x)*(progress-a)/(b-a) for x, y in zip(u, v))
+        if self.axes.get(key) != axes:
+            crane = self.scene.cranes[key][0]
+            with Sdf.ChangeBlock():
+                crane.set_axes(*axes)
+                if self.lock_angles.get(key) != 0.:
+                    crane.spreader.apply(0., 20)
+                    self.lock_angles[key] = 0.
+            self.axes[key] = axes
+        return elapsed, end
+
     def apply(self, row):
         command = row['commandId']
         key = row['id']
@@ -241,7 +263,7 @@ class EdgeQuayJobs:
         if not previous:
             truck = scene.trucks.vehicles.get(plan['vehicle'])
             x, y, ground, yaw = plan['dock']
-            dock = Gf.Vec3d(x, y, ground + scene.trucks.deck_height)
+            dock = Gf.Vec3d(x, y, ground + scene.trucks.deck_height_for(plan['vehicle']))
             if not truck or (truck['floor'] - dock).GetLength() > .06 or abs(math.sin(truck['heading'] - yaw)) > .015:
                 raise ValueError(f'{key} 等待 {plan["vehicle"]} 在岸桥作业车道停车对位')
         times, poses = plan['stops'], plan['poses']

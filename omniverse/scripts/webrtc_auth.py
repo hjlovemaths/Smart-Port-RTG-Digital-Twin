@@ -15,6 +15,10 @@ from sim2real_stream_gateway import METHODS as SIM2REAL_STREAM_METHODS
 STORE=Path(__file__).resolve().parents[2]/'.cache/webrtc-auth/accounts.sqlite3'
 COOKIE='smartport_session'
 TTL=8*3600
+PRODUCT_PATH='/product'
+PRODUCT_API='/api/product'
+PRODUCT_ASSETS=frozenset(('/static/smartport-product.js', '/static/smartport-product.css'))
+PRODUCT_METHODS={f'{PRODUCT_API}/view': ('POST',), f'{PRODUCT_API}/stream': ('GET',)}
 SIM2REAL_PATH='/sim2real'
 SIM2REAL_PHYSX_PATH='/api/sim2real/physx'
 SIM2REAL_ASSETS=frozenset('/static/' + name for name in (
@@ -23,11 +27,17 @@ SIM2REAL_ASSETS=frozenset('/static/' + name for name in (
     'smartport-sim2real-rtg220.bin',
     'smartport-ship-scan.css', 'smartport-ship-scan-view.js', 'smartport-ship-scan.js',
     'smartport-ship-usd.js', 'smartport-ship-usd.bin',
-    'smartport-yard-scan.css', 'smartport-yard-scan.js',
+    'smartport-yard-scan.css', 'smartport-yard-detection.js', 'smartport-yard-scan.js',
+    'smartport-msps.css', 'smartport-msps.js',
+    'smartport-gmss.css', 'smartport-gmss.js',
+    'smartport-airs.css', 'smartport-airs.js',
+    'smartport-aiss.css', 'smartport-aiss.js',
+    'smartport-cpgs.css', 'smartport-cpgs.js',
+    'smartport-amls.css', 'smartport-amls.js',
 ))
 HOME={'admin':'/','viewer':'/?spectator=1','driver':'/driver','rtg_driver':'/rtg-driver',
       'rtg06_driver':'/rtg06-driver','sts_driver':'/sts-driver','iecs':'/iecs?spectator=1','sim':'/sim?spectator=1',
-      'sim2real':SIM2REAL_PATH}
+      'sim2real':SIM2REAL_PATH,'product':PRODUCT_PATH}
 ACCOUNT_ROLES={'/auth/driver-account':'driver','/auth/rtg-driver-account':'rtg_driver',
                '/auth/rtg06-driver-account':'rtg06_driver','/auth/sts-driver-account':'sts_driver',
                '/auth/iecs-account':'iecs','/auth/sim-account':'sim'}
@@ -276,6 +286,15 @@ class ViewerAuth:
             if session.get('spectator_port'):session['lease_until']=time.time()+90
             return JSONResponse({'username':session['username'],'role':session['role'],'device_id':session.get('device_id'),
                                  'initial_view_pending':session.get('initial_view_pending',False)})
+        if path == PRODUCT_PATH or path in PRODUCT_ASSETS or path in PRODUCT_METHODS:
+            if session['role'] not in ('admin', 'product'):
+                if path == PRODUCT_PATH:
+                    return RedirectResponse(home, 303)
+                return JSONResponse({'detail':'需要产品展示权限'}, 403)
+            methods = PRODUCT_METHODS.get(path, ('GET', 'HEAD'))
+            if r.method not in methods:
+                return JSONResponse({}, 405, headers={'Allow':', '.join(methods)})
+            return None
         if path == SIM2REAL_PATH or path in SIM2REAL_ASSETS:
             if session['role'] not in ('admin', 'sim2real'):
                 if path == SIM2REAL_PATH:
@@ -296,9 +315,11 @@ class ViewerAuth:
             if r.method != method:
                 return JSONResponse({}, 405, headers={'Allow':method})
             return None
-        if session['role'] == 'sim2real':
+        if session['role'] in ('sim2real', 'product'):
             if path in ('/', '/index.html', '/iecs', '/sim'):
                 return RedirectResponse(home, 303)
+            if session['role'] == 'product':
+                return JSONResponse({'detail':'产品展示账号仅可浏览产品'}, 403)
             return JSONResponse({'detail':'Sim2Real 账号仅可访问仿真工作台'}, 403)
         if path.startswith(('/api/iecs/','/api/sim/')):
             role='iecs' if path.startswith('/api/iecs/') else 'sim'
@@ -425,6 +446,7 @@ def activate_pending_sts_account(accounts):
 def _activate_pending_accounts(store):
     store.activate_pending_sts_account()
     store.activate_pending_sim2real_account()
+    store.activate_pending_product_account()
 
 
 def install_auth(app):

@@ -86,6 +86,19 @@ def bind_truck(stage,path,truck_path):
     truck=stage.GetPrimAtPath(truck_path) if truck_path else None
     inverse=world(truck).GetInverse() if truck else None
     with Usd.EditContext(stage,stage.GetSessionLayer()):
+        if truck and truck.HasVariantSets():
+            box = stage.GetPrimAtPath(path)
+            size = attr(box, 'ship:sizeFt') or attr(box, 'live:containerSizeFt')
+            locks = truck.GetVariantSet('deckLocks')
+            layout = f'ISO{size}'
+            deck = truck.GetChild('DeckLocks')
+            offset = attr(truck, 'vehicle:shortSlotOffsetM')
+            if size == 20 and deck and offset:
+                y = world(deck).GetInverse().Transform(world(box).ExtractTranslation())[1]
+                if abs(y) > offset / 2:
+                    layout += 'Front' if y < 0 else 'Rear'
+            if layout in locks.GetVariantNames():
+                locks.SetVariantSelection(layout)
         for prim in members(stage,path):
             prim.CreateAttribute(TRUCK_OWNER,Sdf.ValueTypeNames.String).Set(truck_path or '')
             if inverse is not None:prim.CreateAttribute(TRUCK_REL,Sdf.ValueTypeNames.Matrix4d).Set(world(prim)*inverse)

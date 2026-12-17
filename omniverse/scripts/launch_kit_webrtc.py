@@ -105,6 +105,10 @@ def main() -> int:
     fleet_mode = parser.add_mutually_exclusive_group()
     fleet_mode.add_argument("--start-edge-fleet", action="store_true",
                             help="Start the local 76-device synchronized motion test when the Waisi IECS workbench opens")
+    fleet_mode.add_argument("--start-aiv-scale", action="store_true",
+                            help="Mount 50 numbered AIVs and 46 cranes on 96 edge ports, waiting for dispatch")
+    parser.add_argument("--run-aiv-follow", action="store_true",
+                        help="With --start-aiv-scale, dispatch the 1000-order test and follow a moving AIV at 1x")
     fleet_mode.add_argument("--start-edge-jobs", action="store_true",
                             help="Open 76 digital equipment endpoints and wait for the external IECS job script")
     parser.add_argument("--render-profile", choices=("scene", *PACED_RENDER_PROFILES), default="scene",
@@ -120,11 +124,13 @@ def main() -> int:
         args.stage = config_path.parent / project.get("webStage", project["stage"])
     if min(args.width, args.height, args.fps) <= 0 or args.width % 2 or args.height % 2:
         parser.error("Width and height must be positive even numbers; FPS must be positive")
-    if (args.start_edge_fleet or args.start_edge_jobs) and (
+    if (args.start_edge_fleet or args.start_edge_jobs or args.start_aiv_scale) and (
             args.live_twin or args.stage.name.casefold() != 'waisi.usda'):
-        parser.error("76-device modes require the waisi.usda stage without --live-twin")
+        parser.error("Edge fleet modes require the waisi.usda stage without --live-twin")
     if args.start_edge_fleet and not args.iecs_primary:
         parser.error("The automatic motion test requires --iecs-primary")
+    if args.run_aiv_follow and not (args.start_aiv_scale and args.iecs_primary):
+        parser.error("--run-aiv-follow requires --start-aiv-scale and --iecs-primary")
     if any(not 1 <= port <= 65535 for port in (args.http_port, args.signal_port, args.stream_port)):
         parser.error("Ports must be between 1 and 65535")
     command = build_command(args.kit_root.resolve(), args.width, args.height, args.fps,
@@ -139,7 +145,7 @@ def main() -> int:
     # when admin watches the primary stream and IECS uses a spectator stream.
     # Set both Composer settings before loading its scene, without persisting them
     # to the desktop application's preferences. An explicit USD override wins.
-    fleet_renderer = ((args.iecs_primary or args.start_edge_jobs) and stage_name == "waisi.usda"
+    fleet_renderer = ((args.iecs_primary or args.start_edge_jobs or args.start_aiv_scale) and stage_name == "waisi.usda"
                       and not args.live_twin and not args.usd_scene_delegate)
     usd_scene_delegate = args.usd_scene_delegate or (stage_name == "waisi.usda" and not fleet_renderer)
     if fleet_renderer:
@@ -150,7 +156,9 @@ def main() -> int:
         print(json.dumps({"command": command, "stage": str(args.stage.resolve()),
                           "render_profile": args.render_profile, "usd_scene_delegate": usd_scene_delegate,
                           "live_twin": args.live_twin, "iecs_primary": args.iecs_primary, "start_edge_fleet": args.start_edge_fleet,
-                          "start_edge_jobs": args.start_edge_jobs, "iecs_vehicle_type": iecs_vehicle_type,
+                          "start_edge_jobs": args.start_edge_jobs, "start_aiv_scale": args.start_aiv_scale,
+                          "run_aiv_follow": args.run_aiv_follow,
+                          "iecs_vehicle_type": iecs_vehicle_type,
                           "viewer_url": f"http://localhost:{args.http_port}"}, indent=2))
         return 0
     # Refuse to steal the existing stream or discard an open USD session.
@@ -174,7 +182,8 @@ def main() -> int:
               "render_profile": args.render_profile,
               "signal_port": args.signal_port, "stream_port": args.stream_port,
               "usd_scene_delegate": usd_scene_delegate, "live_twin": args.live_twin, "start_edge_fleet": args.start_edge_fleet,
-              "start_edge_jobs": args.start_edge_jobs,
+              "start_edge_jobs": args.start_edge_jobs, "start_aiv_scale": args.start_aiv_scale,
+              "run_aiv_follow": args.run_aiv_follow,
               "status_path": str(status_path)}
     environment = dict(os.environ, SMARTPORT_HEADLESS_CONFIG=json.dumps(config),
                        SMARTPORT_IECS_VEHICLE_TYPE=iecs_vehicle_type)

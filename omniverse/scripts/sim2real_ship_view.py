@@ -29,6 +29,7 @@ class ShipView(Sim2RealStreamView):
         self._draws = self._needed = 0
         self._not_before = 0.
         self._capturing = False
+        self._reset_product = False
         self._last_angle = self._last_run = None
         self._last_index = None
         super().__init__(resolution=(1280, 720), fps=60)
@@ -69,12 +70,22 @@ class ShipView(Sim2RealStreamView):
             # stop even with FXAA and no USD drawables. Discard just this
             # texture's history after readback, retaining the rig and engine.
             # Only needed on a cache miss (e.g. an early stop or a seek).
-            self._subscription = self._texture = None
-            self._texture_name = f'{self._context_name}_rtx_{self.frames}'
+            self._subscription = None
+            self._reset_product = True
         self._needed = 6 if switch or laser_off else 3 if jump else 1
         self._last_run = run
         self._last_angle = camera
         self._last_index = index
+
+    def tick(self):
+        if self.closed:
+            return
+        if self._reset_product:
+            if not self._retire_texture():
+                return
+            self._reset_product = False
+            self._texture_name = f'{self._context_name}_rtx_{self.frames}'
+        super().tick()
 
     def _drawn(self, _event):
         self._draws += 1
@@ -108,11 +119,9 @@ class ShipView(Sim2RealStreamView):
     def close(self):
         self._subscription = None
         self._last_run = None
-        # Release the product before removing the rig's anonymous motion layer.
-        self._texture = None
+        super().close()
+
+    def _release_scene(self):
         scene, self._scene = self._scene, None
-        try:
-            if scene is not None:
-                scene.close()
-        finally:
-            super().close()
+        if scene is not None:
+            scene.close()

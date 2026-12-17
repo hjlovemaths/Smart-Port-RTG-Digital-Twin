@@ -12,6 +12,8 @@ import time
 
 from starlette.responses import JSONResponse, Response
 
+import sim2real_render_guard as render_guard
+
 
 LOGGER = logging.getLogger(__name__)
 HEADERS = {'Cache-Control': 'private, no-store'}
@@ -29,6 +31,7 @@ def _error(code, message):
 
 @dataclass
 class Request:
+    token: str
     run: dict
     index: int
     camera: str
@@ -50,7 +53,8 @@ class ShipFrames:
     def __init__(self, view_factory=None):
         self._view_factory = view_factory
         self._view = self._current = None
-        self._idle_since = 0.
+        self._last_token = None
+        self._opened_at = self._idle_since = 0.
         self._lock = threading.Lock()
         self._queue = deque()
         self._runs = OrderedDict()
@@ -125,7 +129,7 @@ class ShipFrames:
             while self._image_bytes > MAX_JPEG_BYTES:
                 self._image_bytes -= len(self._images.popitem(last=False)[1])
 
-    async def handle(self, request):
+    async def handle(self, request, *, still_current=None):
         body = bytearray()
         async for chunk in request.stream():
             if len(body) + len(chunk) > 1024:
@@ -144,6 +148,9 @@ class ShipFrames:
         session = request.scope['smartport_session']
         now = time.monotonic()
         with self._lock:
+            if still_current and not still_current():
+                return JSONResponse({'detail': '页面已切换。'}, 409,
+                                    headers={**HEADERS, 'X-Sim2Real-Stale': '1'})
             entry = self._runs.get(key)
             if not entry or token != entry[0] or now - entry[1] >= RUN_TTL:
                 return _error(410, '扫描记录已失效，请重新扫描。')
@@ -160,7 +167,7 @@ class ShipFrames:
                 return Response(self._images[cache_key], media_type='image/jpeg', headers=HEADERS)
             if len(self._queue) >= 2:
                 return _error(409, 'Omniverse 正在处理其他画面，请稍后重试。')
-            job = Request(run, index, data['camera'], session, now + MAX_WAIT, cache_key)
+            job = Request(token, run, index, data['camera'], session, now + MAX_WAIT, cache_key)
             self._queue.append(job)
         try:
             return await asyncio.wait_for(asyncio.wrap_future(job.result), MAX_WAIT)
@@ -172,11 +179,20 @@ class ShipFrames:
         if self._view is not None and self._view.crane != crane:
             self._release()
         if self._view is None:
+            if render_guard.cleanup_pending() and not render_guard.cleanup_stalled():
+                return
+            problem = render_guard.opening_problem()
+            if problem:
+                job.finish(_error(503, problem))
+                self._current = None
+                return
             if self._view_factory is None:
                 from sim2real_ship_view import ShipView
 
                 self._view_factory = ShipView
             self._view = self._view_factory(crane)
+            self._opened_at = time.monotonic()
+        self._last_token = job.token
         self._view.show(job.run, job.index, job.camera)
 
     def _next_request(self, crane=None):
@@ -189,6 +205,7 @@ class ShipFrames:
     def tick(self):
         now = time.monotonic()
         try:
+            start = self._current is None or self._view is None
             if self._current is None:
                 with self._lock:
                     pending = next(iter(self._loading.items()), None)
@@ -203,11 +220,13 @@ class ShipFrames:
                     if self._view and now - self._idle_since >= VIEW_IDLE:
                         self._release()
                     return
-                self._start(self._current)
-
-            job = self._current
-            if now > job.deadline:
+            if now > self._current.deadline:
                 raise TimeoutError('No new ship drawable')
+            if start:
+                self._start(self._current)
+                if self._view is None:
+                    return
+            job = self._current
             self._view.tick()
             if self._view.error:
                 raise RuntimeError(self._view.error)
@@ -232,7 +251,27 @@ class ShipFrames:
                 self._current = None
             self._release()
 
+    def release_for(self, token):
+        """Drop only this tab's work, preserving replay data and other readers."""
+        with self._lock:
+            cancelled = [job for job in self._queue if job.token == token]
+            self._queue = deque(job for job in self._queue if job.token != token)
+        if self._current and self._current.token == token:
+            cancelled.append(self._current)
+            self._current = None
+        if self._last_token == token:
+            self._release()
+        for job in cancelled:
+            job.finish(_error(409, '已离开船扫画面。'))
+
+    def stop_rendering(self, message):
+        if self._current:
+            self._current.finish(_error(503, message))
+            self._current = None
+        self._release()
+
     def _release(self):
+        self._last_token = None
         view, self._view = self._view, None
         if view is not None:
             try:

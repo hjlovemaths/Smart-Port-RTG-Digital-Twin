@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -79,6 +80,22 @@ def test_yard_view_borrows_port_context_and_only_removes_its_camera(stage, monke
         assert sample['cameras']['C2'] == pytest.approx(list(camera._pose.Get().ExtractTranslation()))
         assert sample['cameras']['C1'][2] == pytest.approx(sample['cameras']['C2'][2] - 2.05)
         assert camera.sample('RTG_23', 'rear')['cloud']['points']
+        snapshot = camera.sample('RTG_220', 'follow', 'height')
+        assert snapshot['height']['measured'] > 0
+        demo = camera.sample('RTG_220', 'follow', 'challenge')
+        assert demo['height']['alarms'] and demo['height']['stop']
+        assert camera.sample('RTG_220', 'follow')['scan'] == snapshot['scan']
+        corners = camera.sample('RTG_220', 'follow', 'corners')
+        assert corners['cornerFocus'].startswith(str(corners['scan']['bay']) + '/')
+        focus = next(r for r in corners['corners'] if f"{r['bay']}/{r['row']}" == corners['cornerFocus'])
+        assert focus['status'] == 'ok'
+        view = camera._pose.Get().GetInverse()
+        axis = Gf.Vec3d(*corners['scan']['axis'], 0)
+        assert tuple(view.TransformDir(axis)) == pytest.approx((1., 0., 0.))
+        assert tuple(view.Transform(Gf.Vec3d(*focus['center']))) == pytest.approx((0, 0, -4), abs=.005)
+        assert camera.sample('RTG_220', 'follow', 'corners', '15/5')['cornerFocus'] == '15/5'
+        assert camera.sample('RTG_220', 'follow', 'corners', '111/9')['cornerFocus'] == corners['cornerFocus']
+        json.dumps([snapshot, demo, corners], allow_nan=False)
         with Usd.EditContext(stage, session):
             stage.OverridePrim(path).SetDisplayName('Render override')
     finally:

@@ -1,4 +1,4 @@
-"""Five IECS job chains and their device protocol messages for the local 76-edge exercise."""
+"""IECS job chains and their device protocol messages for the surveyed edge fleets."""
 
 import time
 
@@ -25,6 +25,8 @@ PICK_SLOTS = {
     29:"204732", 30:"3D4713", 31:"1D4723", 32:"1B4723", 33:"1A4743", 34:"1E5131",
 }
 GROUPS = {"STS": 16, "RTG": 30, "AIV": 30}
+AIV_GROUPS = {**GROUPS, "AIV": 50}
+AIV_FLOWS = frozenset(("load", "unload", "transfer"))
 WIRE = {
     "STS": ("QC", 114, 115, 116, 146),
     "RTG": ("RTG", 211, 212, 213, 229),
@@ -45,8 +47,9 @@ JOB_FIELDS = {
 }
 
 
-def registered_names():
-    return {f"{kind}{i:02}" for kind, n in GROUPS.items() for i in range(1, n + 1)}
+def registered_names(*, aiv_only=False):
+    groups = AIV_GROUPS if aiv_only else GROUPS
+    return {f"{kind}{i:02}" for kind, n in groups.items() for i in range(1, n + 1)}
 
 
 def default_manifest():

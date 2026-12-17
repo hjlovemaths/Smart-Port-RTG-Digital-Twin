@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>RTG 220 · 整机展示</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/smartport-product.css">
+  <script type="module" src="/static/smartport-product.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+      <symbol id="crane" viewBox="0 0 32 32">
+        <path d="M2 5h28v4H2zM6 9 4 23h5V9m17 0 2 14h-5V9M14 5V2h5v3m-4 4v8m3-8v8m-5 0h7v2h-7zM2 23h9v3H2zm19 0h9v3h-9zM4 27v2m5-2v2m14-2v2m5-2v2"/>
+      </symbol>
+      <symbol id="left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+      <symbol id="right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></symbol>
+      <symbol id="exit" viewBox="0 0 24 24"><path d="M11 4H4v16h7m-1-8h11m-4-4 4 4-4 4"/></symbol>
+      <symbol id="areas" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></symbol>
+      <symbol id="pin" viewBox="0 0 24 24"><circle cx="7" cy="16" r="3.5"/><path d="m9.5 13.5 6-7H21"/></symbol>
+      <symbol id="orbit" viewBox="0 0 24 24"><path d="M16 17c3.5-.9 6-2.7 6-5 0-3-4.5-5.5-10-5.5S2 9 2 12s4.5 5.5 10 5.5m-3-3 3 3-3 3"/><circle cx="12" cy="12" r="1.4"/></symbol>
+      <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+      <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
+      <symbol id="reset" viewBox="0 0 24 24"><path d="M4 4v6h6m-6 0a8.3 8.3 0 1 1 .7 6.4"/></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="mouse" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 7v3"/></symbol>
+    </defs>
+  </svg>
+  <main id="stage" aria-label="RTG 220 三维展示">
+    <img id="frame" alt="" draggable="false">
+    <div id="markers" aria-label="安装区域与设备点位"></div>
+    <div class="dock glass" role="toolbar" aria-label="视图控制">
+      <button id="browse" aria-expanded="false"><svg><use href="#areas"/></svg>子系统</button>
+      <button id="labels" aria-pressed="true" title="显示或隐藏点位"><svg><use href="#pin"/></svg>标注</button>
+      <button id="solo" aria-pressed="false" title="仅显示选中的设备与支架" hidden><svg><use href="#cube"/></svg>单独查看</button>
+      <button id="rotate" aria-pressed="false" title="自动环绕"><svg><use href="#orbit"/></svg>环绕</button>
+      <button id="light" aria-pressed="false" title="增强环境光"><svg><use href="#sun"/></svg>补光</button>
+      <span class="divider"></span>
+      <button id="minusBtn" class="zoom" aria-label="缩小" title="缩小"><svg><use href="#minus"/></svg></button>
+      <button id="plusBtn" class="zoom" aria-label="放大" title="放大"><svg><use href="#plus"/></svg></button>
+      <button id="home" title="复位当前视角" aria-label="复位当前视角"><svg><use href="#reset"/></svg></button>
+    </div>
+    <nav id="menu" aria-label="全部子系统" class="glass" hidden></nav>
+    <div id="loading" role="status">
+      <span class="spinner"></span><span id="message">正在加载 RTG 220</span>
+      <button id="reconnect" hidden>重新连接</button>
+    </div>
+  </main>
+  <header>
+    <div class="identity">
+      <button id="overview" title="查看整机" aria-label="查看整机">
+        <svg><use href="#crane"/></svg>
+        <span><strong>RTG 220</strong><span>轮胎式集装箱门式起重机</span></span>
+      </button>
+      <button id="back" hidden><svg><use href="#left"/></svg><span></span></button>
+    </div>
+    <div class="tools">
+      <span id="status">Omniverse RTX</span>
+      <a id="port" href="/" hidden>返回港区</a>
+      <button id="fullscreen" title="切换全屏" aria-label="切换全屏"><svg><use href="#expand"/></svg></button>
+      <form method="post" action="/auth/logout"><button title="退出登录" aria-label="退出登录"><svg><use href="#exit"/></svg></button></form>
+    </div>
+  </header>
+  <aside id="panel" class="glass" aria-label="设备信息" hidden>
+    <button id="dismiss" title="返回上一级" aria-label="返回上一级"><svg><use href="#close"/></svg></button>
+    <div id="details" aria-live="polite"></div>
+    <div id="list"></div>
+    <div id="paging" hidden>
+      <button id="previous" aria-label="上一台设备"><svg><use href="#left"/></svg></button>
+      <span></span>
+      <button id="next" aria-label="下一台设备"><svg><use href="#right"/></svg></button>
+    </div>
+  </aside>
+  <footer>
+    <span class="hint"><svg><use href="#mouse"/></svg>拖动环绕　滚轮缩放　双击复位</span>
+    <span id="source">HIT 方案 · 点位示意</span>
+  </footer>
+</body>
+</html>

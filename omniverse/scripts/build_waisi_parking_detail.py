@@ -311,6 +311,10 @@ def fixtures(stage):
 
 def tractor():
     """A detailed shared tractor and skeletal trailer inside the original 2.6 by 15.2 m bounds."""
+    from truck_deck_layout import ROWS as lock_rows
+    from waigaoqiao_iecs_routes import PARKING_DECK_OFFSET
+    from waigaoqiao_survey_spreader import LOCK_WIDTH
+
     p = Parts()
     p.box("Graphite", (0, -4.69, 0.67), (1.82, 5.39, 0.38), 0.15)
     p.box("Enamel", (0, -6.1, 1.376), (1.94, 2.72, 1.66), 0.20)
@@ -361,10 +365,15 @@ def tractor():
                     6,
                     0,
                 )
-    for y in (-4.47, -1.61, 1.4, 4.43, 7.49):
+    for station in lock_rows:
+        y = PARKING_DECK_OFFSET + station
         p.box("Orange", (0, y, 1.202), (2.37, 0.2, 0.208))
         for sign in (-1, 1):
-            p.box("Iron", (sign * 1.103, y, 1.341), (0.14, 0.15, 0.075))
+            # A pocket between two steel lips keeps the retracted head visible.
+            x = sign * LOCK_WIDTH / 2
+            p.box("Iron", (x, y, 1.327), (.20, .23, .046), .01)
+            for edge in (-1, 1):
+                p.box("Iron", (x, y + edge * .109, 1.364), (.20, .012, .029), .004)
     p.box("Graphite", (0, 7.429, 0.655), (2.46, 0.27, 0.29))
     for sign in (-1, 1):
         p.box("Stop", (sign * 0.925, 7.579, 0.654), (0.35, 0.034, 0.13))
@@ -386,6 +395,22 @@ def fleet(stage):
     stage.OverridePrim("/ParkingVehicleAssets/Truck").GetReferences().SetReferences(
         [Sdf.Reference(primPath=Sdf.Path(model))]
     )
+    # Both parked and dispatched AIVs instance this paint. Match the cab
+    # enamel without changing the CAD materials on the wheels or bumpers.
+    color, roughness, metallic = LOOKS["Enamel"]
+    body_paint = UsdShade.Shader.Get(stage, "/ParkingVehicleAssets/AGV/BodyPaint/PreviewSurface")
+    body_paint.GetInput("diffuseColor").Set(rgb(color))
+    body_paint.GetInput("roughness").Set(roughness)
+    body_paint.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(metallic)
+    # The three door pairs and the louvred covers have their own baked
+    # finishes. Keep their normal maps and the separate latch and lamp meshes.
+    for panel in ("Slice", "Slice_001", "Cube_002", "Cube_003"):
+        path = f"/ParkingVehicleAssets/AGV/Materials/{panel}_Bake1_baked/pbr_shader"
+        shader = UsdShade.Shader.Get(stage, path)
+        for channel in ("diffuseColor", "roughness", "metallic"):
+            paint_input = shader.GetInput(channel)
+            paint_input.DisconnectSource()
+            paint_input.Set(body_paint.GetInput(channel).Get())
     # The old door stencil sat behind the front tire. Retain the separate
     # NumberPaint prim so that dispatch can hide the original labels as before.
     decals = []
@@ -408,7 +433,7 @@ def fleet(stage):
         pose = UsdGeom.Xformable(agv.GetChild("Body")).GetLocalTransformation() * UsdGeom.Xformable(agv).GetLocalTransformation()
         for face in vehicle_numbers("AGV", agv.GetAttribute("vehicle:number").Get()):
             decals.append([pose.Transform(Gf.Vec3d(*point)) for point in face])
-    patch(stage, PARKING_PATH + "/AGVNumberPaint", decals, "Enamel")
+    patch(stage, PARKING_PATH + "/AGVNumberPaint", decals, "Graphite")
 
 
 def build():

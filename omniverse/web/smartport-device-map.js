@@ -335,9 +335,10 @@ export function createSceneInspector(api, zoomScene) {
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(point),signal:request.signal,
       });
       if(!response.ok) throw new Error(`场景点选失败（${response.status}）`);
-      const {rows,device} = await response.json();
+      const {rows,device,aiv} = await response.json();
       if(picking !== request) return;
-      if(device) selectDevice(device);
+      if(aiv) window.dispatchEvent(new CustomEvent('iecs-pick-aiv',{detail:aiv}));
+      else if(device) selectDevice(device);
       else if(rows.length) showPanel('箱信息',rows);
     } catch(error) {
       if(!request.signal.aborted) console.warn(error);

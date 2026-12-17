@@ -51,7 +51,8 @@ def map_camera_state(stage, viewport):
     right = matrix.TransformDir(Gf.Vec3d.XAxis())
     east, north = (right[0], right[1]) if survey else (right[1], -right[0])
     heading = math.degrees(math.atan2(north, east))
-    result = {"map_heading_deg": heading, "map_heading_time": time.monotonic()}
+    # Adjacent frames can share a Windows tick. Order map updates at sub-frame resolution.
+    result = {"map_heading_deg": heading, "map_heading_time": time.perf_counter()}
 
     eye = matrix.ExtractTranslation()
     forward = -matrix.TransformDir(Gf.Vec3d.ZAxis()).GetNormalized()
@@ -335,6 +336,32 @@ class ViewportNavigation:
         return {"ok": True, "distance_m": self.distance, "pitch_deg": self.pitch,
                 "height_m": float(eye[2]), "pan_m": list(self.pan),
                 "camera_path": CAMERA_PATH, "eye_m": list(eye), "target_m": list(center), "focus_path": self.focus_path}
+
+    def track_aiv(self, stage, viewport, path, deck):
+        """Adopt the exact deck anchor. The usual orbit/zoom still tracks it."""
+        from pxr import Gf, UsdGeom
+        prim = stage.GetPrimAtPath(path)
+        if not prim:
+            raise ValueError('当前场景中没有这辆 AIV')
+        pose = UsdGeom.XformCache().GetLocalToWorldTransform(prim)
+        self._attach(stage, viewport)
+        self.focus_local = tuple(pose.GetInverse().Transform(Gf.Vec3d(*deck)))
+        self.focus_path, self.focus_world, self.focus_radius = path, tuple(deck), 8.
+        self.distance, self.pitch, self.pan = 37., 38., [0., 0.]
+        self.lens = (36., 20.25, 33.)
+        self.min_distance, self.max_distance = 8., max(self.max_distance, 160.)
+        self.max_pitch = max(self.max_pitch, 82.)
+        self.home = self.yaw, self.pitch, self.distance
+        self.last_pose = None
+        return self._write()
+
+    def release_aiv(self, path):
+        if self.focus_path == path:
+            self.focus_world = tuple(self.last_anchor or self._anchor(self.stage))
+            self.focus_path = ''
+            self.last_pose = None
+            if str(self.viewport.camera_path) == CAMERA_PATH:
+                self._write()
 
     def execute(self, payload):
         action = payload.get("action", "move")
