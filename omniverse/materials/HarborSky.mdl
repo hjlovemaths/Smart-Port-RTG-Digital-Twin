@@ -41,6 +41,8 @@ export material HarborSky(
     uniform float twilight = 0.0,
     uniform float daylight = 1.0,
     uniform float cloud_phase = 0.0,
+    uniform float rain_strength = 0.0,
+    uniform float cloud_cover = -1.0,
     uniform texture_2d cloud_map = texture_2d()
 ) = let {
     base::texture_coordinate_info uvw = base::coordinate_source(base::texture_coordinate_object, 0);
@@ -71,9 +73,10 @@ export material HarborSky(
     float ray_km=2.62/(math::max(p.y,0.)+slope);
     float2 xy=float2(p.x/26.,p.z/34.);
     float2 center=xy*ray_km+drift;
-    float density=harbor_density(cloud_map,center);
+    uniform float cover_shift=cloud_cover<0. ? 0. : .50*(cloud_cover-.44);
+    float density=harbor_density(cloud_map,center)+.15*rain_strength+cover_shift;
     float2 dx=xy*(.0525/math::max(slope,.34));
-    float depth=.41/math::max(slope,.27);
+    float depth=(.41+.23*rain_strength)/math::max(slope,.27);
     float2 low=harbor_over(harbor_cloud_step(cloud_map,center-3.*dx,density,depth,sun,.125),
                            harbor_cloud_step(cloud_map,center-dx,density,depth,sun,.375));
     float2 high=harbor_over(harbor_cloud_step(cloud_map,center+dx,density,depth,sun,.625),
@@ -90,6 +93,21 @@ export material HarborSky(
     color direct_dusk=twilight*color(.86,.27,.092)*(.28+.74*phase);
     color lit=diffuse*cloud+math::lerp(direct_dusk,direct_day,daylight)*(air*volume.y);
     float core=harbor_ease(.999965,.999990,mu)*harbor_ease(-.3,1.5,elevation);
-    color radiance=(clear+color(32.,24.,13.)*core)*(1.-cloud)+lit;
+    color fair=(clear+color(32.,24.,13.)*core)*(1.-cloud)+lit;
+
+    // A continuous lower deck obscures both the blue sky and the solar
+    // disc. Retain the drift, self-shadowing and sunward glow from the
+    // same four samples so the reflected sky matches the visible clouds.
+    float relief=math::clamp(1.08-.40*(density-.5)-.33*(1.-volume.x)+.48*volume.y,.48,1.22);
+    color veil=math::lerp(color(.88,.96,1.03),color(.46,.55,.63),rain_strength);
+    color ceiling=math::lerp(color(.44,.52,.61),color(.19,.24,.31),rain_strength);
+    color scatter_day=beam*(.10+.24*glow)*(1.-.84*rain_strength);
+    color storm_day=math::lerp(veil,1.38*ceiling*relief,air)+scatter_day;
+    color storm_night=1.5*ambient_night*relief+horizon*color(.031,.027,.020);
+    color storm_dusk=storm_night+twilight*(color(.064,.074,.105)*relief
+                     +horizon*color(.26,.14,.105)*(.65+.73*glow));
+    // Dry broken cloud retains openings. Full cloud obscures the solar core.
+    float veil_weight=rain_strength>0. ? 1. : harbor_ease(.55,1.,cloud_cover);
+    color radiance=math::lerp(fair,math::lerp(storm_dusk,storm_day,daylight),veil_weight);
 } in material(surface: material_surface(emission: material_emission(
     emission: df::diffuse_edf(), intensity: radiance)));

@@ -2,12 +2,32 @@
 
 通过 Smart Port Kit 启动外四 `waisi.usda` 或经典港区，默认跟随北京时间（UTC+8）。运行中的旧实例需重新启动 Kit 才能加载新脚本。普通 USD 查看器只显示静态场景。
 
+## 上海实况天气
+
+外四桌面版和默认 WebRTC 服务打开 `waisi.usda` 时自动跟随上海天气。时钟立即按当前日期和时间初始化。后台首次取得有效观测后更新天气，无需等待用户登录或配置大模型。不会为经典演示、Sim2Real、其他引用外四的场景或离线渲染发起查询。
+
+在桌面的 **RTG Control → Environment** 中切换 **Follow Shanghai weather**。手动设置晴雨、雨量或风速会暂停天气跟随，手动调时间只暂停时钟。两项选择在本次会话内独立生效。桌面和管理网页的 Agent 支持以下本机指令，无需模型 API Key。
+
+| 输入 | 场景响应 |
+| --- | --- |
+| 当前天气 | 显示观测站、观测时间、天气、风速和场景时钟，手动或离线时说明当前状态 |
+| 切换到大雨 / 关闭降雨 | 进入手动天气，保留时钟设置 |
+| 恢复自动天气 | 重新跟随天气，保留已选时间 |
+| 跟随上海时间 | 只恢复时钟 |
+| 同步上海天气和时间 | 同时恢复自动天气和时钟 |
+
+天气来自 [NOAA Aviation Weather Center 的 METAR 观测](https://aviationweather.gov/data/api/)。优先选上海浦东机场（ZSPD），缺少有效数据时使用虹桥机场（ZSSS）。机场与码头的天气可能有差异，尤其是局地阵雨。按[观测中的天气现象与强度](https://aviationweather.gov/help/data/)匹配雨量档位，强阵雨和强雷阵雨使用暴雨档。云量、能见度和风速分别作用于天空与直射光、距离雾和雨线。风速上限为 20 米/秒。雾天不自动开启降雨。雪、冰雹可显示观测名称，目前没有独立的雪粒、冰雹或闪电效果。
+
+服务每 10 分钟查询一次，网络异常时 2 分钟后重试。观测时间与查询时间可能不同。无有效数据时保留时钟并显示同步状态。已应用的旧观测超过 90 分钟后撤掉实况天气效果，恢复普通昼夜照明，直到收到新数据。只需服务主机能通过 HTTPS 访问 `aviationweather.gov`。
+
+## 时钟和光照
+
 - 在 **RTG Control → Environment** 勾选 **Follow Beijing time (UTC+8)** 进入实时模式。拖动滑块可固定在任意时刻，重新勾选立即回到当前时间。
 - 桌面和 WebRTC 的中文 Agent 支持“把港区时间固定在晚上十点”和“让港区光照跟随北京时间”。对应接口为 `set_time_of_day(hour=22)` 和 `set_time_of_day(hour="auto")`。可通过 `get_scene_status` 查看 `time_follows_clock` 和 `time_of_day_hours`。
 - 时钟读取 Kit 主机的系统时间并换算到 UTC+8。每半秒检查一次，分钟变化才更新照明。启动、换场景和视口就绪时主动同步。暂停仿真、调节仿真倍速不影响时钟，休眠恢复后自动追上实际时间。
 - 实时模式使用项目外高桥四期测绘原点（东经 121.6457°、北纬 31.3348°），按当天日期和 [NOAA 太阳位置近似算法](https://gml.noaa.gov/grad/solcalc/solareqns.PDF) 计算太阳方位和高度，驱动直射光、云层、天空和环境光。太阳高度从 +3° 降至 −4° 时，路灯平滑增亮到夜间功率，清晨反向渐灭。该模型没有接入现场照度计。
 - 外四手动预览也使用当天日照轨迹。外四的 179 盏道路灯、15 盏码头灯和 145 组高杆灯沿用模型灯位。每杆一个向下照射的无阴影光源，灯头材质同步发光。夜间另有 16 台岸桥的 64 盏作业灯。
-- 经典港区的手动预览沿用固定 06:00 日出、18:00 日落的演示轨迹。晴天路灯和设备灯在夜晚达到原始功率的 70%。雨雾预设仍保留局部作业照明。外四不加载经典港区的雨雾或远海模型。
+- 经典港区的手动预览沿用固定 06:00 日出、18:00 日落的演示轨迹。晴天路灯和设备灯在夜晚达到原始功率的 70%。雨雾预设仍保留局部作业照明。外四使用独立的[四档雨天照明与地面积水](rain_modes.md)，首次打开 Rain 时复用经典港区的雨滴分布，保留外四的天空和江面。雨天仍跟随当前时钟，Clear 恢复对应时刻的晴天。
 - 时间和模式写入 USD 会话层的 `smartPort:timeOfDayHours` 和 `smartPort:followClock`，不保存到港区源文件。已有时间但缺少模式的旧会话按手动模式保留。
 
 实现位于 `omniverse/scripts/smart_port_time_of_day.py`、`harbor_sun.py`、`harbor_daylight.py` 和 `waisi_streetlights.py`。Kit 的 RTG Bridge 扩展调用 `build_controls` 和 `tick`。测试见 `tests/test_time_of_day.py`、`tests/test_harbor_daylight_usd.py` 和 `tests/test_waisi_streetlights_usd.py`，后两个需要 OpenUSD Python 绑定。
@@ -22,7 +42,7 @@
 
 ## 外四水面、大气和环境光
 
-外四的 **RTG Control → Environment → Detailed night lighting (lower FPS)** 可切换夜景采样。默认优先保持操作流畅，勾选后能更清楚地看见远处码头和堆场的光斑。两种模式的灯位、功率和跟钟方式一致。仅在太阳高度低于 +3° 时区分采样设置，通过外四视口的 `omni:rtx:rtpt:lightcache:cached:enabled` 控制。开关只在当前会话内生效。
+外四的 **RTG Control → Environment → Detailed lighting in rain and at night (lower FPS)** 可切换雨天和夜景采样。默认优先保持操作流畅，勾选后能更清楚地看见远处码头和堆场的光斑。两种模式的灯位、功率和跟钟方式一致。雨天或太阳高度低于 +3° 时区分采样设置，通过外四视口的 `omni:rtx:rtpt:lightcache:cached:enabled` 控制。开关只在当前会话内生效。
 
 外四保留近水与远水的几何、水位和泥沙颜色。两块水面共用 `WGQ_Estuary_Water`，由 `waisi_water.py` 在会话层连接 96 米周期的法线贴图，叠加不同方向的长波、短波和风纹。贴图坐标和尾流每秒最多更新 8 次。切换到产品展示等将主视口待机阈值调至 30 帧以内的节能模式时，两者停止更新。水面动画只表现外观，不计算潮位、波浪对船体施力或实时风场。
 

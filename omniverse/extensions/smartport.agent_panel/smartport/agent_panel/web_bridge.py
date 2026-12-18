@@ -1104,7 +1104,8 @@ class AgentWebBridge:
             if action == "send":
                 if not text.strip():
                     raise ValueError("请输入内容")
-                if (not agent_api.rtg_view_id(text) and not agent_api.is_ship_scan_prompt(text)
+                if (not agent_api.local_environment_command(text) and not agent_api.rtg_view_id(text)
+                        and not agent_api.is_ship_scan_prompt(text)
                         and agent_api.yard_scan_bay(text) is None):
                     endpoint = panel._endpoint_model.get_value_as_string().strip()
                     agent_api.validate_endpoint(endpoint)

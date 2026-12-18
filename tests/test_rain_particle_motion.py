@@ -1,9 +1,10 @@
 import numpy as np
+import pytest
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'omniverse/scripts'))
 from build_weather_effects import rain_streak_quads
-from rain_particle_motion import RainPointBatch, RainSplashPool
+from rain_particle_motion import RainPointBatch, RainSplashPool, landing_heights
 
 
 def test_every_drop_reaches_road_before_respawning_without_group_reset():
@@ -82,3 +83,103 @@ def test_splash_pool_expires_and_stays_bounded_under_torrential_bursts():
     counts, indices = pool.topology()
     assert sum(n-2 for n in counts) == 2048
     assert sum(counts) == len(indices) == 128*36
+
+
+def test_wind_steers_the_whole_ribbon_and_the_leading_tip_stays_at_contact():
+    points = np.asarray(rain_streak_quads()[:2], dtype=np.float32)
+    batch = RainPointBatch(points)
+    for wind in (0., 12.):
+        batch.set_surfaces([], wind_speed=wind)
+        impact = float(batch.phase[0] - batch.length[0])
+        for offset in (-.04, .01, .08):
+            drop = batch.update(impact + offset, wind)
+            tail, tip = drop[:2].mean(axis=0), drop[2:4].mean(axis=0)
+            expected = (tail[2] - tip[2])*wind*np.array([.035, .011])
+            np.testing.assert_allclose(tip[:2] - tail[:2], expected, atol=3e-6)
+            if offset > 0.:
+                np.testing.assert_allclose(tip, batch.landing_points[0], atol=3e-6)
+
+
+def test_deck_and_sea_levels_clip_streaks_and_are_cached_across_roof_changes():
+    batch = RainPointBatch(rain_streak_quads()[:6])
+    calls = []
+    floor = np.array([-.033, .045, -5.4], dtype=np.float32)
+
+    def ground(xy):
+        calls.append(xy)
+        return floor
+
+    batch.set_surfaces([(-100, -100, 100, 100, 4.)], ground=ground)
+    batch.set_surfaces([], ground=ground)
+    assert len(calls) == 1
+    np.testing.assert_array_equal(batch.landing_z, floor)
+    contacts = []
+    for distance in np.arange(0., 35., .1):
+        points = batch.update(distance, 4.5).reshape(-1, 8, 3)
+        assert np.all(points[:, :, 2] >= floor[:, None])
+        contacts.extend(batch.contacts[:, 2])
+    assert set(contacts) == set(floor)
+    batch.set_surfaces([], anchor=(10., 0.), ground=ground)
+    assert len(calls) == 2
+
+
+def test_rotated_roof_rejects_empty_corners_of_its_world_bounding_box():
+    c = 2**-.5
+    roofs = [(50., 50., 1.2, 6., 8., c, c)]
+    xy = np.array([(47., 53.), (53., 53.), (50., 50.)])
+    result = landing_heights(roofs, xy, np.zeros(3))
+    np.testing.assert_array_equal(result, [8., 0., 8.])
+
+
+def test_waisi_pavement_includes_raised_tracks_and_sea_below_quay():
+    pytest.importorskip('pxr.Usd')
+    from pxr import Sdf, Usd, UsdGeom
+    from rain_surface_effects import _survey_ground
+
+    stage = Usd.Stage.CreateInMemory()
+    for role, size, z in [('Water', 40., -5.4), ('Landside', 30., -.035),
+                          ('Roads', 20., .045), ('FittedBays', 10., .112)]:
+        mesh = UsdGeom.Mesh.Define(stage, '/World/' + role)
+        mesh.GetPrim().CreateAttribute('userProperties:site_role', Sdf.ValueTypeNames.String).Set(role)
+        mesh.CreatePointsAttr([(0., 0., z), (size, 0., z), (size, size, z), (0., size, z)])
+        mesh.CreateFaceVertexCountsAttr([4])
+        mesh.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+        mesh.CreateExtentAttr([(0., 0., z), (size, size, z)])
+    sample = _survey_ground(stage)
+    np.testing.assert_allclose(sample([[5., 5.], [15., 5.], [25., 5.], [35., 5.]]),
+                               [.112, .045, -.035, -5.4])
+
+
+def test_live_waisi_stacks_honor_hidden_ids_high_cube_scales_and_rotations():
+    pytest.importorskip('pxr.Usd')
+    from pxr import Gf, Usd, UsdGeom, UsdShade
+    from rain_surface_effects import RainSurfaceEffects, YARD_ROOTS
+
+    stage = Usd.Stage.CreateInMemory()
+    UsdShade.Material.Define(stage, '/World/SMART_PORT_WEATHER/Looks/RainStreakMaterial')
+    stage.DefinePrim('/World/Landside', 'Mesh')  # Survey can still be loading.
+    field = UsdGeom.PointInstancer.Define(stage, YARD_ROOTS[1] + '/Yard_4C')
+    field.AddTranslateOp().Set(Gf.Vec3d(20., 30., -.033))
+    field.AddRotateZOp().Set(45.)
+    field.CreatePrototypesRel().SetTargets([field.GetPath().AppendChild('C40_blue')])
+    field.CreatePositionsAttr([(0., 0., 0.), (0., 0., 2.591)])
+    field.CreateScalesAttr([(1., 1., 1.), (1., 1., 2.896/2.591)])
+    field.CreateProtoIndicesAttr([0, 0])
+    field.CreateIdsAttr([411, 412])
+    field.CreateExtentAttr([(-1.219, -6.096, 0.), (1.219, 6.096, 5.487)])
+    effects = RainSurfaceEffects(stage)
+    try:
+        effects.refresh((20., 30.), 0.)
+        assert effects.ground is None
+        assert len(effects.roofs) == 1
+        x, y, half_x, half_y, z, c, s = effects.roofs[0]
+        np.testing.assert_allclose((x, y, half_x, half_y, z), (20., 30., 1.219, 6.096, 5.454))
+        np.testing.assert_allclose((c, s), (2**-.5, 2**-.5))
+        field.CreateInvisibleIdsAttr([412])
+        effects.refresh((20., 30.), .6)
+        assert effects.roofs[0][4] == pytest.approx(2.558)
+        field.CreateVisibilityAttr().Set('invisible')
+        effects.refresh((20., 30.), 1.2)
+        assert effects.roofs == []
+    finally:
+        effects.close()

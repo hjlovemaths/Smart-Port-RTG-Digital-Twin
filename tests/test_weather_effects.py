@@ -24,7 +24,8 @@ def test_smart_port_opens_in_day_mode_with_default_dome_background():
         encoding="utf-8"
     )
     assert 'custom token smartPort:environmentMode = "day"' in stage_source
-    assert 'int "rtx:background:source:type" = 0' in stage_source
+    # The current stage authors the RenderProduct token directly.
+    assert 'token omni:rtx:background:source:type = "domeLight"' in stage_source
     assert 'token omni:rtx:background:source:type = "color"' not in stage_source
 
 

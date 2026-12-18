@@ -110,6 +110,8 @@ def bind_sky(stage, dome, profile, material_path, intensity=400.):
     updates = []
     for name, val in (('elevation', profile['elevation']), ('azimuth', profile['rotation'][2]),
                       ('twilight', profile['twilight']), ('daylight', profile['sky_daylight']),
+                      ('rain_strength', profile.get('rain_strength', 0.)),
+                      ('cloud_cover', profile.get('cloud_cover', -1.)),
                       ('cloud_phase', (profile['hour'] % 24.) / 24. * 6.283185307179586)):
         spec = target.GetAttributeSpecForScenePath(shader.GetPath().AppendProperty('inputs:' + name))
         if spec:
@@ -153,23 +155,45 @@ def _estuary_haze(product):
     """Keep near cranes clear. Match distant air to the shared dome, even in driver views."""
     from pxr import Gf
     import smart_port_environment as w
-    shader = product.GetStage().GetPrimAtPath(w.WAISI_DAYLIGHT_PATH + '/Looks/HarborProceduralSky/Shader')
+    from waisi_rain import current_amount
+    from shanghai_weather import current
+    stage = product.GetStage()
+    shader = stage.GetPrimAtPath(w.WAISI_DAYLIGHT_PATH + '/Looks/HarborProceduralSky/Shader')
     day = w._get_attribute_value(shader, 'inputs:daylight', 1.)
     twilight = w._get_attribute_value(shader, 'inputs:twilight', 0.)
     angle = w._get_attribute_value(shader, 'inputs:elevation', 65.)
     # The RTPT many-light cache resolves distant pools more clearly, but
     # costs several times more on the test GPU when all 403 lamps are lit.
-    root = product.GetStage().GetPrimAtPath(w.WAISI_DAYLIGHT_PATH)
+    root = stage.GetPrimAtPath(w.WAISI_DAYLIGHT_PATH)
     detail = w._get_attribute_value(root, NIGHT_DETAIL, False)
-    w._set_attribute_if_changed(product, 'omni:rtx:rtpt:lightcache:cached:enabled', angle >= 3. or detail, 'Bool')
-    low = max(0., min(1., 1. - angle / 22.))
-    tint = Gf.Vec3f(.52, .65, .78) * (1. - low) + Gf.Vec3f(.89, .54, .28) * low
-    dusk = Gf.Vec3f(.012, .021, .043) + Gf.Vec3f(.27, .14, .12) * twilight
+    amount = current_amount(stage)
+    cached = (angle >= 3. and not amount) or detail
+    w._set_attribute_if_changed(product, 'omni:rtx:rtpt:lightcache:cached:enabled', cached, 'Bool')
+    if amount:
+        # Driver views can be created mid-shower. Derive the full distance
+        # band from the shared session each time a product synchronizes.
+        _, _, color, end, density, _ = w.RAIN_ATMOSPHERE_PROFILES[amount]
+        start = 4. if amount == 'torrential' else 12.
+        tint = Gf.Vec3f(*color)
+        dusk = Gf.Vec3f(.015, .021, .033) + Gf.Vec3f(.15, .087, .076) * twilight
+    else:
+        start, end, density = 410., 3450., .078125
+        low = max(0., min(1., 1. - angle / 22.))
+        tint = Gf.Vec3f(.52, .65, .78) * (1. - low) + Gf.Vec3f(.89, .54, .28) * low
+        dusk = Gf.Vec3f(.012, .021, .043) + Gf.Vec3f(.27, .14, .12) * twilight
+    observation = current(stage)
+    if observation:
+        # Actual optical range can differ greatly from a demonstration grade.
+        end = max(50., min(16000., observation.visibility_m))
+        mist = max(0., 1. - end / 4000.)
+        start = min(start, .04 * end)
+        density = .13 + .84 * mist + (.12 if amount else 0.)
+        tint = tint * (1. - mist) + Gf.Vec3f(.64, .68, .71) * mist
     for key, value, kind in (
         ('color', dusk * (1. - day) + tint * day, 'Color3f'),
         ('colorIntensity', 1., 'Float'),
-        ('distanceDensity', .078125, 'Float'),
-        ('start:distance', 410., 'Float'), ('endDist', 3450., 'Float'),
+        ('distanceDensity', density, 'Float'),
+        ('start:distance', start, 'Float'), ('endDist', end, 'Float'),
         ('height:density', 0., 'Float'), ('zUp:enabled', True, 'Bool'),
     ):
         w._set_attribute_if_changed(product, 'omni:rtx:fog:' + key, value, kind)

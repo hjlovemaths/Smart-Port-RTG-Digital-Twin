@@ -138,7 +138,38 @@ def containers():
     Image.fromarray(roughness).resize((768, 768)).save(OUT / 'waisi_boxes_roughness.png')
 
 
+def runoff():
+    """Tangent-space slopes of one 3.05 m × 2.59 m sheet, roughly 2 mm per texel."""
+    rng = np.random.default_rng(2914)
+    rows, cols = 1280, 1536
+    height = np.zeros((rows, cols), dtype='f')
+    # Narrow, wandering streams start below the top rail. Some end in a bead.
+    for x in rng.uniform(0, cols, 78):
+        end = rng.integers(140, rows)
+        y = np.arange(end)
+        centre = x + np.interp(y, np.arange(0, end, 64), rng.normal(0, 1.7, len(y[::64])))
+        u = np.rint(centre).astype(int)[:, None] + np.arange(-12, 13)
+        width = rng.uniform(1., 3.5) * (1. - .45 * y / end)
+        stream = np.exp(-np.square((u - centre[:, None]) / width[:, None]))
+        height[y[:, None], u % cols] += rng.uniform(.16, .57) * stream
+    # Fine, isolated droplets cling to the paint between runs. Heights in mm.
+    for _ in range(3600):
+        x, y = rng.integers(0, cols), rng.integers(0, rows)
+        rx = rng.uniform(.65, 2.45)
+        ry = rx * rng.uniform(1., 1.85)
+        dx, dy = np.arange(-3, 4), np.arange(-5, 6)[:, None]
+        bead = unit(1. - (dx / rx)**2 - (dy / ry)**2)
+        height[(y + dy) % rows, (x + dx) % cols] += bead * rx * .47
+    du = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) / 4.
+    # Image row numbers increase downwards, opposite texture V.
+    dv = np.gradient(height, 2., axis=0)
+    normal = np.stack((-du, dv, np.ones_like(du)), axis=-1)
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    Image.fromarray(np.rint(127.5 + 127.5 * normal).astype('uint8')).save(OUT / 'waisi_runoff.png')
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True, parents=True)
     hull()
     containers()
+    runoff()

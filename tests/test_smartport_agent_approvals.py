@@ -3,9 +3,11 @@ import ast
 import json
 from pathlib import Path
 import queue
+import sys
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock, call
 import urllib.request
 
 import pytest
@@ -47,7 +49,10 @@ class Widget:
 
 
 @pytest.fixture
-def panel():
+def panel(monkeypatch):
+    monkeypatch.syspath_prepend(str(SOURCE.parents[2]))
+    from smartport.agent_panel import agent_api, runtime_catalog
+
     # Importing omni.ui requires Kit. Compile the production class unchanged,
     # replacing only its extension base and external UI/runtime dependencies.
     tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
@@ -56,10 +61,12 @@ def panel():
     module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), cls], type_ignores=[])
     clock = SimpleNamespace(monotonic=time.monotonic)
     scope = {"threading": threading, "time": clock, "json": json, "queue": queue, "urllib": urllib,
+             "agent_api": agent_api, "runtime_catalog": runtime_catalog,
              "ui": SimpleNamespace(VStack=Widget, HStack=Widget, Label=Widget, Button=Widget, Pixel=lambda value: value),
              "_APPROVAL_TIMEOUT_SECONDS": .04}
     exec(compile(ast.fix_missing_locations(module), str(SOURCE), "exec"), scope)
     instance = scope[cls.name]()
+    instance._settings = {}
     instance._approval_frame = Widget(visible=False)
     instance._pending_approval = None
     instance._approval_ui_dirty = False
@@ -82,9 +89,7 @@ def request(panel, duration=30):
             "expires_at": panel.clock.monotonic() + duration}
 
 
-def test_numbered_rtg_prompt_selects_equipment_without_a_model_call(panel, monkeypatch):
-    monkeypatch.syspath_prepend(str(SOURCE.parents[2]))
-    from smartport.agent_panel import agent_api
+def test_numbered_rtg_prompt_selects_equipment_without_a_model_call(panel):
     from smartport.agent_panel.web_bridge import AgentWebBridge, IECSConversation
 
     text = "切到rtg_10"
@@ -93,7 +98,6 @@ def test_numbered_rtg_prompt_selects_equipment_without_a_model_call(panel, monke
         get_value_as_string=lambda: panel._input_model.value,
         set_value=lambda value: setattr(panel._input_model, "value", value),
     )
-    monkeypatch.setitem(panel._send_message.__globals__, "agent_api", agent_api)
     calls = []
     panel._execute_tool = lambda name, args: calls.append((name, args))
 
@@ -102,7 +106,158 @@ def test_numbered_rtg_prompt_selects_equipment_without_a_model_call(panel, monke
     iecs = IECSConversation().handle(panel, "send", {"text": text}, lambda: True)
     assert not iecs["busy"]
     assert "设备 RTG_10" in iecs["chat"][-1]["text"]
-    assert calls == [("set_viewport_view", {"target": "rtg", "rtg_id": "RTG_10"})] * 3
+    assert calls == [("set_viewport_view", {"target": "rtg", "rtg_id": "RTG_10", "follow": False})] * 3
+
+
+@pytest.fixture
+def offline_panel(panel):
+    from smartport.agent_panel import agent_api
+
+    panel._input_model = SimpleNamespace(
+        value="切换到雨天",
+        get_value_as_string=lambda: panel._input_model.value,
+        set_value=lambda value: setattr(panel._input_model, "value", value),
+    )
+    panel._endpoint_model = SimpleNamespace(get_value_as_string=lambda: agent_api.DEFAULT_ENDPOINT)
+    panel._model_model = SimpleNamespace(get_value_as_string=lambda: agent_api.DEFAULT_MODEL)
+    panel._key_model = SimpleNamespace(get_value_as_string=lambda: "")
+    panel._last_status = "Request failed"
+    panel._execute_tool = Mock(return_value={"mode": "rain"})
+    panel._request_completion = Mock(side_effect=AssertionError("Unexpected Agent API request"))
+    yield panel
+    panel._request_completion.assert_not_called()
+    assert not panel._busy
+
+
+def test_rain_local_in_native_and_web_but_not_iecs(offline_panel):
+    from smartport.agent_panel.web_bridge import AgentWebBridge, IECSConversation, IECS_AGENT_TOOLS
+
+    panel = offline_panel
+    payload = {"text": panel._input_model.value}
+    assert panel._send_message()
+    assert panel._input_model.value == "" and panel._last_status == "Ready"
+    assert panel._chat_lines[-1] == ("Agent", "已切换到雨天。")
+    assert AgentWebBridge.execute(panel, "send", payload)["accepted"]
+    assert not {"set_environment", "set_weather"} & IECS_AGENT_TOOLS
+    with pytest.raises(ValueError, match="API Key"):
+        IECSConversation().handle(panel, "send", payload, lambda: True)
+    assert panel._execute_tool.call_args_list == [call("set_environment", {"mode": "rain"})] * 2
+
+
+@pytest.mark.parametrize("grade,amount", [
+    ("小雨", "light"), ("中雨", "medium"), ("大雨", "heavy"), ("暴雨", "torrential"),
+])
+def test_set_grade_before_enabling_rain(offline_panel, grade, amount):
+    panel = offline_panel
+    panel._input_model.set_value(f"请把港区天气切换到{grade}。")
+    assert panel._send_message()
+    assert panel._execute_tool.call_args_list == [
+        call("set_weather", {"rain_amount": amount}), call("set_environment", {"mode": "rain"}),
+    ]
+    assert grade in panel._chat_lines[-1][1]
+
+
+def test_clear_can_return_night_without_setting_the_clock(offline_panel):
+    panel = offline_panel
+    panel._input_model.set_value("关闭降雨")
+    panel._execute_tool.return_value = {"mode": "night"}
+    assert panel._send_message()
+    panel._execute_tool.assert_called_once_with("set_environment", {"mode": "day"})
+    assert panel._chat_lines[-1] == ("Agent", "已关闭降雨。")
+
+
+@pytest.mark.parametrize("text", [
+    "不要切换到雨天", "怎么切换到雨天？", "切换到雨天并移动RTG",
+    "如何跟随上海天气？", "恢复自动天气吗", "跟随上海时间？", "不要同步上海天气和时间",
+    "跟随上海天气并切到RTG_10", "同步北京天气", "明天上海天气怎么样", "上海天气怎么样并切换到雨天",
+])
+def test_environment_mentions_do_not_change_scene_locally(offline_panel, text):
+    from smartport.agent_panel import agent_api
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+
+    assert agent_api.local_environment_command(text) is None
+    offline_panel._input_model.set_value(text)
+    assert not offline_panel._send_message()
+    with pytest.raises(ValueError, match="API Key"):
+        AgentWebBridge.execute(offline_panel, "send", {"text": text})
+    offline_panel._execute_tool.assert_not_called()
+
+
+@pytest.fixture
+def shanghai(offline_panel, monkeypatch):
+    stage = object()
+    context = SimpleNamespace(get_stage=lambda: stage)
+    omni = SimpleNamespace(usd=SimpleNamespace(get_context=lambda: context))
+    monkeypatch.setitem(offline_panel._send_message.__globals__, "omni", omni)
+    follow = Mock(return_value={})
+    monkeypatch.setitem(sys.modules, "shanghai_weather", SimpleNamespace(follow=follow))
+    return stage, follow
+
+
+@pytest.mark.parametrize("text,sync_time", [
+    ("跟随上海天气", False), ("恢复自动天气", False), ("请让港区天气跟随上海。", False),
+    ("同步上海天气和时间", True), ("请帮我跟随上海的时间与天气！", True),
+])
+def test_shanghai_weather_starts_locally_without_claiming_data(offline_panel, shanghai, text, sync_time):
+    from smartport.agent_panel.web_bridge import AgentWebBridge, IECSConversation
+
+    stage, follow = shanghai
+    offline_panel._input_model.set_value(text)
+    assert offline_panel._send_message()
+    assert AgentWebBridge.execute(offline_panel, "send", {"text": text})["accepted"]
+    with pytest.raises(ValueError, match="API Key"):
+        IECSConversation().handle(offline_panel, "send", {"text": text}, lambda: True)
+    assert follow.call_args_list == [call(stage, sync_time=sync_time)] * 2
+    offline_panel._execute_tool.assert_not_called()
+    speaker, answer = offline_panel._chat_lines[-1]
+    assert speaker == "Agent" and "收到天气数据后" in answer
+    assert ("时间" in answer) == sync_time
+
+
+def test_shanghai_clock_alone_leaves_weather_unchanged(offline_panel, shanghai):
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+
+    _, follow = shanghai
+    assert AgentWebBridge.execute(offline_panel, "send", {"text": "跟随上海时间"})["accepted"]
+    offline_panel._execute_tool.assert_called_once_with("set_time_of_day", {"hour": "auto"})
+    follow.assert_not_called()
+    assert "上海时间" in offline_panel._chat_lines[-1][1]
+
+
+@pytest.mark.parametrize("text", ["当前天气", "现在天气怎么样？", "天气同步状态", "请问上海现在天气如何?"])
+def test_current_weather_describes_stage_without_starting_sync(offline_panel, shanghai, text):
+    from smartport.agent_panel.web_bridge import AgentWebBridge, IECSConversation
+
+    stage, follow = shanghai
+    describe = Mock(return_value="场景正在使用手动天气。")
+    sys.modules["shanghai_weather"].describe = describe
+    offline_panel._input_model.set_value(text)
+    assert offline_panel._send_message()
+    assert AgentWebBridge.execute(offline_panel, "send", {"text": text})["accepted"]
+    with pytest.raises(ValueError, match="API Key"):
+        IECSConversation().handle(offline_panel, "send", {"text": text}, lambda: True)
+    assert describe.call_args_list == [call(stage), call(stage)]
+    assert offline_panel._chat_lines[-1] == ("Agent", describe.return_value)
+    follow.assert_not_called()
+    offline_panel._execute_tool.assert_not_called()
+
+
+def test_shanghai_follow_failure_does_not_claim_success(offline_panel, shanghai):
+    _, follow = shanghai
+    follow.side_effect = RuntimeError("不支持当前场景")
+    offline_panel._input_model.set_value("同步上海天气")
+    assert offline_panel._send_message()
+    assert offline_panel._chat_lines[-1][0] == "Agent Error"
+    assert "不支持当前场景" in offline_panel._chat_lines[-1][1]
+    assert not offline_panel._history
+
+
+@pytest.mark.parametrize("result", [RuntimeError("No USD stage is open"), {"mode": "day"}])
+def test_rain_failure_never_claims_success(offline_panel, result):
+    offline_panel._execute_tool.side_effect = [result]
+    assert offline_panel._send_message()
+    assert [speaker for speaker, _ in offline_panel._chat_lines] == ["You", "Agent Error"]
+    assert not offline_panel._history
 
 
 @pytest.mark.parametrize(("prompt", "crane"), [

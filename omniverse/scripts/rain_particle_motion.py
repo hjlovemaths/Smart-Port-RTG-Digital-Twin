@@ -6,60 +6,86 @@ buffer per visible batch changes; there are no per-drop USD prims/collisions.
 import numpy as np
 
 
+def landing_heights(roofs, xy_at_zero, floor, wind=(0., 0.)):
+    """Highest hit along a slanted ray, shared by streaks and fine droplets.
+
+    Project the roof centres to Z=0 along the rainfall direction. The resulting
+    2D test also works for the angled stack rows at Waigaoqiao.
+    """
+    if not len(roofs):
+        return floor.copy()
+    rects = np.asarray(roofs, dtype=np.float32)
+    if rects.shape[1] == 5:  # Legacy axis-aligned container bounds.
+        x0, y0, x1, y1, z = rects.T
+        x, y = (x0 + x1)*.5, (y0 + y1)*.5
+        half_x, half_y = (x1 - x0)*.5, (y1 - y0)*.5
+        c, s = 1., 0.
+    else:
+        x, y, half_x, half_y, z, c, s = rects.T
+    dx = xy_at_zero[:, 0, None] - (x + z*wind[0])
+    dy = xy_at_zero[:, 1, None] - (y + z*wind[1])
+    hit = (np.abs(dx*c + dy*s) <= half_x) & (np.abs(dy*c - dx*s) <= half_y)
+    return np.maximum(floor, np.where(hit, z, -np.inf).max(axis=1))
+
+
 class RainPointBatch:
     def __init__(self, points, phase=0.0, surface_z=.13, ceiling_z=28.0):
         self.base = np.asarray(points, dtype=np.float32).reshape(-1, 8, 3).copy()
         self.points = self.base.copy()
         self.surface_z = surface_z
+        self.ceiling_z = ceiling_z
+        self.floor = np.full(len(self.base), surface_z, dtype=np.float32)
         self.height = ceiling_z - surface_z
         # Each ribbon pair is one drop. Seed its phase from the original
         # emitter height, spreading all drops over the whole rain column.
         top = self.base[:, 0, 2]
-        self.phase = np.remainder((top - 20.0)/8.0 + phase, 1.0)*self.height
+        self.fraction = np.remainder((top - 20.0)/8.0 + phase, 1.0)
+        self.phase = self.fraction*self.height
         self.local_z = self.base[:, :, 2] - top[:, None]
         self.length = -self.local_z.min(axis=1)
-        self.landing_z = np.full(len(top), surface_z, dtype=np.float32)
+        # Keep the authored ribbon widths, but replace the baked lean with
+        # the actual trajectory. A windless drop should be vertical.
+        self.origin = (self.base[:, 0, :2] + self.base[:, 1, :2])*.5
+        head_xy = (self.base[:, 2, :2] + self.base[:, 3, :2])*.5
+        self.base[:, [2, 3, 6, 7], :2] += (self.origin - head_xy)[:, None, :]
+        self.landing_z = self.floor.copy()
         self.landing_points = np.zeros((len(top), 3), dtype=np.float32)
         self.previous_cycles = None
         self.contacts = np.empty((0, 3), dtype=np.float32)
         self.surface_key = None
+        self.ground_key = None
 
-    def set_surfaces(self, roofs, anchor=(0., 0.), wind_speed=4.5):
+    def set_surfaces(self, roofs, anchor=(0., 0.), wind_speed=4.5, ground=None):
         """Intersect each slanted trajectory with the highest horizontal roof.
 
-        roofs contain world-space xmin,ymin,xmax,ymax,z. This only runs when
-        the anchor, wind or container layout changes, never once per frame.
+        Only re-sample the static pavement on anchor or wind changes. Moving
+        boxes can invalidate a roof without changing any of the roads.
         """
-        self.landing_z.fill(self.surface_z)
-        head_xy = (self.base[:, 2, :2] + self.base[:, 3, :2])*.5
         wind = np.array([.035, .011], dtype=np.float32)*wind_speed
-        for xmin, ymin, xmax, ymax, z in roofs:
-            travel = self.height + self.surface_z - z - self.length
-            xy = head_xy + travel[:, None]*wind + anchor
-            hit = ((xy[:, 0] >= xmin) & (xy[:, 0] <= xmax)
-                   & (xy[:, 1] >= ymin) & (xy[:, 1] <= ymax)
-                   & (z > self.landing_z) & (travel >= 0))
-            self.landing_z[hit] = z
-        travel = self.height + self.surface_z - self.landing_z - self.length
-        self.landing_points[:, :2] = head_xy + travel[:, None]*wind
+        xy = self.origin + self.ceiling_z*wind + np.asarray(anchor, dtype=np.float32)
+        key = ground, tuple(anchor), wind_speed
+        if key != self.ground_key:
+            self.floor[:] = ground(xy) if ground else self.surface_z
+            self.height = self.ceiling_z - self.floor
+            self.phase = self.fraction*self.height
+            self.ground_key = key
+        self.landing_z = landing_heights(roofs, xy, self.floor, wind)
+        self.landing_points[:, :2] = self.origin + (self.ceiling_z - self.landing_z[:, None])*wind
         self.landing_points[:, 2] = self.landing_z
         # Changing surfaces must not create a burst of retrospective impacts.
         self.previous_cycles = None
 
     def update(self, fall_travel, wind_speed):
-        tail_height = np.remainder(self.phase - fall_travel, self.height)
-        fallen = self.height - tail_height
-        stop_travel = self.height + self.surface_z - self.landing_z - self.length
-        drift = np.minimum(fallen, stop_travel)
-        self.points[:, :, 0] = self.base[:, :, 0] + (drift*wind_speed*.035)[:, None]
-        self.points[:, :, 1] = self.base[:, :, 1] + (drift*wind_speed*.011)[:, None]
+        tail_z = np.remainder(self.phase - fall_travel, self.height) + self.floor
         # Clip the leading end at the road while the tail finishes falling.
         # A drop only respawns when its *entire* streak has reached the road.
-        np.maximum(tail_height[:, None] + self.local_z + self.surface_z,
-                   self.landing_z[:, None], out=self.points[:, :, 2])
-        consumed = tail_height + self.surface_z <= self.landing_z
+        np.maximum(tail_z[:, None] + self.local_z, self.landing_z[:, None], out=self.points[:, :, 2])
+        drift = (self.ceiling_z - self.points[:, :, 2])*wind_speed
+        self.points[:, :, 0] = self.base[:, :, 0] + drift*.035
+        self.points[:, :, 1] = self.base[:, :, 1] + drift*.011
+        consumed = tail_z <= self.landing_z
         self.points[consumed] = self.landing_points[consumed, None, :]
-        threshold = self.landing_z - self.surface_z + self.length
+        threshold = self.landing_z - self.floor + self.length
         cycles = np.floor((fall_travel - self.phase + threshold)/self.height)
         hit = (cycles > self.previous_cycles) if self.previous_cycles is not None else np.zeros(len(cycles), dtype=bool)
         self.contacts = self.landing_points[hit].copy()
@@ -80,12 +106,17 @@ class RainSplashPool:
         self.points = np.zeros((self.CAPACITY, self.VERTICES, 3), dtype=np.float32)
         self.cursor = 0
         self.total_ground = self.total_roof = 0
-        angles = np.arange(7)*np.pi/3
-        self.ring = np.array([(np.cos(a), np.sin(a)) for i in range(6)
-                              for a in (angles[i], angles[i+1], angles[i+1], angles[i])], dtype=np.float32)
+        # Decorrelate the small rings and the ballistic fans even in a burst.
+        # Precompute directions once; the render thread only updates radii.
+        rng = np.random.default_rng(1247)
+        rotation = rng.uniform(0., 2*np.pi, (self.CAPACITY, 1))
+        self.spread = rng.uniform(.68, 1.08, self.CAPACITY).astype(np.float32)
+        angles = rotation - (np.repeat(np.arange(6), 4) + np.tile([0, 1, 1, 0], 6))*np.pi/3
+        self.ring = np.stack((np.cos(angles), np.sin(angles)), axis=-1).astype(np.float32)
         self.outer = np.tile([0., 0., 1., 1.], 6).astype(np.float32)
-        angles = np.arange(4)*np.pi/2 + .3
-        self.spray = np.column_stack((np.cos(angles), np.sin(angles))).astype(np.float32)
+        angles = rotation + np.arange(4)*np.pi/2 + rng.uniform(-.5, .5, (self.CAPACITY, 4))
+        self.spray = np.stack((np.cos(angles), np.sin(angles)), axis=-1).astype(np.float32)
+        self.speed = rng.uniform(.65, 1.3, (self.CAPACITY, 4)).astype(np.float32)
 
     def spawn(self, positions, now, scale=1.):
         if not len(positions):
@@ -103,18 +134,20 @@ class RainSplashPool:
         age = np.clip(now-self.born, 0., self.LIFETIME)
         t = (age/self.LIFETIME).astype(np.float32)
         active = (t < 1).astype(np.float32)
-        radius = (.014 + .115*t)*active
-        width = .009*(1-t)*active
+        radius = (.008 + .105*t)*self.spread*active
+        width = .006*(1-t)*active
         self.points[:] = self.centers[:, None, :]
-        self.points[:, :24, :2] += self.ring[None, :, :]*(radius[:, None, None]+self.outer[None, :, None]*width[:, None, None])
-        self.points[:, :24, 2] += .008*active[:, None]
+        self.points[:, :24, :2] += self.ring*(radius[:, None, None]+self.outer[None, :, None]*width[:, None, None])
+        # A shallow crest catches a moving highlight on top of the wet film.
+        self.points[:, :24, 2] += .002*active[:, None] + .12*width[:, None]*(1-self.outer)
         spray = self.points[:, 24:, :].reshape(self.CAPACITY, 4, 3, 3)
-        spray[:, :, :, :2] += self.spray[None, :, None, :]*(radius[:, None, None, None]*.8)
-        h = np.maximum(0., 1.25*age - 4.905*age*age)*active
-        spray[:, :, :, 2] += (h + .008*active)[:, None, None]
-        spray[:, :, 0, 0] -= width[:, None]*.6
-        spray[:, :, 1, 0] += width[:, None]*.6
-        spray[:, :, 2, 2] += .026*(1-t[:, None])*active[:, None]
+        spray[:, :, :, :2] += self.spray[:, :, None, :]*(radius[:, None, None, None]*.8)
+        h = np.maximum(0., age[:, None]*(self.speed - 4.905*age[:, None]))
+        size = width[:, None]*(h > 0.)
+        spray[:, :, :, 2] += h[:, :, None]
+        spray[:, :, 0, :2] -= self.spray*size[:, :, None]*.6
+        spray[:, :, 1, :2] += self.spray*size[:, :, None]*.6
+        spray[:, :, 2, 2] += .026*(1-t[:, None])*(h > 0.)
         self.points[:] = self.centers[:, None, :] + (self.points-self.centers[:, None, :])*self.scales[:, None, None]
         return self.points.reshape(-1, 3)
 

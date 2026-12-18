@@ -22,6 +22,47 @@ from . import runtime_catalog
 DEFAULT_ENDPOINT = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-flash"
 MAX_HISTORY_MESSAGES = 48
+RAIN_AMOUNTS = {"小雨": "light", "中雨": "medium", "大雨": "heavy", "暴雨": "torrential"}
+
+
+def rain_command(text: str) -> str | None:
+    """Only handle a single explicit weather change, never a question or a mention."""
+    text = re.sub(r"\s+", "", text).rstrip("。！!")
+    match = re.fullmatch(
+        r"(?:请)?(?:帮我)?(?:(?:把|将)?(?:港区|场景)?(?:的)?(?:天气|环境|雨量)?)"
+        r"(?:切(?:换)?(?:到|成|为|回)|改成|调(?:到|成|为)|设(?:置)?(?:为|成)|换成|开启|打开|恢复(?:到)?)"
+        r"(雨天|下雨|晴天|小雨|中雨|大雨|暴雨)(?:模式)?",
+        text,
+    )
+    if match:
+        return "雨天" if match[1] == "下雨" else match[1]
+    if re.fullmatch(r"(?:请)?(?:帮我)?(?:停止|关闭|取消|结束)(?:下雨|降雨|雨天(?:模式)?)", text):
+        return "晴天"
+    return None
+
+
+def local_environment_command(text: str) -> str | None:
+    """Distinguish read-only current conditions from explicit changes and forecasts."""
+    if rain := rain_command(text):
+        return rain
+    text = re.sub(r"\s+", "", text).rstrip("。！!")
+    if re.fullmatch(
+        r"(?:请问|请?(?:帮我)?(?:查询|查看|查一下))?(?:上海市?|港区|场景)?"
+        r"(?:(?:当前|现在)(?:上海市?)?的?天气(?:怎么样|如何|是什么)?|天气(?:怎么样|如何|同步状态))[？?]?",
+        text,
+    ):
+        return "天气同步状态"
+    text = re.sub(r"^(?:请)?(?:帮我)?(?:让(?:场景|港区))?", "", text)
+    target = r"(天气(?:[和与及、]时间)?|时间(?:[和与及、]天气)?)"
+    match = re.fullmatch(
+        r"(?:(?:恢复|开启|打开)自动|(?:恢复)?(?:自动)?(?:跟随|同步)上海(?:市)?的?(?:实时|当前)?)"
+        + target, text,
+    )
+    if not match:
+        match = re.fullmatch(target + r"(?:自动)?(?:跟随|同步)上海(?:市)?", text)
+    if not match:
+        return None
+    return {"天气": "上海天气", "时间": "上海时间"}.get(match[1], "上海天气和时间")
 
 
 def ship_scan_crane(text: str) -> str | None:

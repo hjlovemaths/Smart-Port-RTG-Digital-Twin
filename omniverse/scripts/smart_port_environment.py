@@ -469,7 +469,10 @@ def _configure_rain_surface_and_lights(stage: Any, amount: str) -> None:
     """Reuse existing texture samples/lights; author only on weather changes."""
     wetness = float(RAIN_AMOUNT_PROFILES[amount]["wetness"])
     base = "/World/PortRealism/Looks/asphalt"
-    # Preserve the existing aggregate/repair texture variation under the film.
+    if stage.GetPrimAtPath(base):
+        from rain_pavement import wet_materials
+        wet_materials(stage, amount, surveyed=False)
+    # Read the original albedo above before tinting the preview fallback.
     darken = .82 - wetness * .35
     rough_scale = .80 - wetness * .90
     for suffix, scale in (("color", darken), ("roughness", rough_scale)):
@@ -1096,6 +1099,10 @@ def _update_rain_point_batches(stage: Any, visible_count: int, fall_travel: floa
         from rain_surface_effects import RainSurfaceEffects
         if stage not in _RAIN_SURFACE_EFFECTS:
             _RAIN_SURFACE_EFFECTS[stage] = RainSurfaceEffects(stage)
+            if stage.GetPrimAtPath(WAISI_DAYLIGHT_PATH):
+                from waisi_rain import current_amount, light_drops
+                sky = stage.GetPrimAtPath(WAISI_DAYLIGHT_PATH + "/Looks/HarborProceduralSky/Shader")
+                light_drops(stage, current_amount(stage), _get_attribute_value(sky, "inputs:daylight", 1.))
         surfaces = _RAIN_SURFACE_EFFECTS[stage]
         surfaces.refresh(camera_anchor, elapsed)
     batches = _RAIN_PARTICLE_BATCHES.setdefault(stage, {})
@@ -1121,7 +1128,8 @@ def _update_rain_point_batches(stage: Any, visible_count: int, fall_travel: floa
             attr, batch = batches[path]
             surface_key = (surfaces.version if surfaces else 0, camera_anchor, wind_speed)
             if batch.surface_key != surface_key:
-                batch.set_surfaces(surfaces.roofs if surfaces else (), camera_anchor, wind_speed)
+                batch.set_surfaces(surfaces.roofs if surfaces else (), camera_anchor, wind_speed,
+                                   ground=surfaces.ground if surfaces else None)
                 batch.surface_key = surface_key
             points = batch.update(fall_travel, wind_speed)
             pending.append((attr, points if surfaces else pack(points)))
@@ -1162,12 +1170,16 @@ def update_weather_animation(stage: Any, elapsed_seconds: float) -> bool:
             # Both the bridge and Live receiver can call this in one frame.
             # Throttle before camera queries, overlay work and profile reads.
             return True
-        _update_atmosphere_overlay_transform(stage, elapsed)
+        environment = stage.GetPrimAtPath(ENVIRONMENT_ROOT_PATH)
+        if environment:
+            _update_atmosphere_overlay_transform(stage, elapsed)
+        else:
+            # The surveyed terminal extends far beyond the classic weather box.
+            environment = _valid_prim(stage, WAISI_DAYLIGHT_PATH)
         rain_root = _valid_prim(stage, RAIN_EFFECT_PATH)
         if _get_attribute_value(rain_root, "visibility", "inherited") == "invisible":
             _RAIN_LAST_ANIMATION_UPDATE[stage_id] = elapsed
             return True
-        environment = _valid_prim(stage, ENVIRONMENT_ROOT_PATH)
         wind_speed = float(
             _get_attribute_value(environment, WIND_SPEED_ATTRIBUTE, DEFAULT_WIND_SPEED_MPS)
         )
@@ -1412,7 +1424,8 @@ def apply_weather_controls(
     """Persist weather controls in the session layer and apply them immediately."""
 
     with _session_edit_context(stage):
-        environment = _valid_prim(stage, ENVIRONMENT_ROOT_PATH)
+        surveyed = bool(stage.GetPrimAtPath(WAISI_DAYLIGHT_PATH))
+        environment = _valid_prim(stage, WAISI_DAYLIGHT_PATH if surveyed else ENVIRONMENT_ROOT_PATH)
         current_wind = float(
             _get_attribute_value(environment, WIND_SPEED_ATTRIBUTE, DEFAULT_WIND_SPEED_MPS)
         )
@@ -1433,17 +1446,23 @@ def apply_weather_controls(
         _set_attribute(environment, RAIN_AMOUNT_ATTRIBUTE, rain, "Token")
         _set_attribute(environment, FOG_AMOUNT_ATTRIBUTE, fog, "Token")
         mode = current_environment_mode(stage)
-        _configure_rain_layers(stage, rain, mode == "rain")
-        if mode == "rain":
-            _configure_rain_surface_and_lights(stage, rain)
-        elif mode == "fog":
-            _configure_weather_local_lights(stage)
-    _configure_rtx_fog(ENVIRONMENT_PRESETS[mode], fog, stage)
-    with _session_edit_context(stage):
-        _configure_fog_background(stage, ENVIRONMENT_PRESETS[mode], fog)
-        _configure_rain_atmosphere(stage, ENVIRONMENT_PRESETS[mode], rain)
-        _configure_render_product_fog(stage, ENVIRONMENT_PRESETS[mode], fog, rain)
-        _configure_atmosphere_overlay(stage, ENVIRONMENT_PRESETS[mode], rain, fog)
+        if surveyed:
+            from shanghai_weather import manual
+            manual(stage)
+            if mode == "rain":
+                from waisi_rain import configure
+                configure(stage, rain)
+        else:
+            _configure_rain_layers(stage, rain, mode == "rain")
+            if mode == "rain":
+                _configure_rain_surface_and_lights(stage, rain)
+            elif mode == "fog":
+                _configure_weather_local_lights(stage)
+            _configure_rtx_fog(ENVIRONMENT_PRESETS[mode], fog, stage)
+            _configure_fog_background(stage, ENVIRONMENT_PRESETS[mode], fog)
+            _configure_rain_atmosphere(stage, ENVIRONMENT_PRESETS[mode], rain)
+            _configure_render_product_fog(stage, ENVIRONMENT_PRESETS[mode], fog, rain)
+            _configure_atmosphere_overlay(stage, ENVIRONMENT_PRESETS[mode], rain, fog)
     from smart_port_time_of_day import reapply_if_set
     reapply_if_set(stage)
     return {
@@ -1497,6 +1516,12 @@ def apply_environment_mode(stage: Any, mode: Any) -> str:
     """Apply a registered preset and return its normalized key."""
 
     normalized = normalize_environment_mode(mode)
+    if stage.GetPrimAtPath(WAISI_DAYLIGHT_PATH):
+        from waisi_rain import set_mode
+        return set_mode(stage, normalized, manual=True)
+    if normalized != "rain" and stage.GetPrimAtPath("/World/PortRealism/Looks/asphalt"):
+        from rain_pavement import remove_rain_layer
+        remove_rain_layer(stage)
     preset = ENVIRONMENT_PRESETS[normalized]
     with _session_edit_context(stage):
         if normalized not in ("rain", "fog") or current_environment_mode(stage) != normalized:

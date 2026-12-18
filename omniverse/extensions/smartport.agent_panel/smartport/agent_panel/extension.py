@@ -389,6 +389,31 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         self._render_chat()
         self._set_status("Chat cleared")
 
+    def _apply_environment_command(self, command: str) -> str:
+        # Both the viewport and the web bridge dispatch here on Kit's main thread.
+        if command == "上海时间":
+            self._execute_tool("set_time_of_day", {"hour": "auto"})
+            return "场景时间已跟随上海时间。"
+        if command in {"上海天气", "上海天气和时间", "天气同步状态"}:
+            import shanghai_weather
+
+            stage = omni.usd.get_context().get_stage()
+            if stage is None:
+                raise RuntimeError("请先打开港区场景。")
+            if command == "天气同步状态":
+                return shanghai_weather.describe(stage)
+            shanghai_weather.follow(stage, sync_time=command == "上海天气和时间")
+            return f"已开启{command}自动同步。收到天气数据后会更新场景。"
+
+        if amount := agent_api.RAIN_AMOUNTS.get(command):
+            self._execute_tool("set_weather", {"rain_amount": amount})
+        mode = "day" if command == "晴天" else "rain"
+        result = self._execute_tool("set_environment", {"mode": mode})
+        # Clear preserves the surveyed port's clock and can return night.
+        if result["mode"] not in ({"day", "night"} if mode == "day" else {"rain"}):
+            raise RuntimeError("场景未切换到指定天气。")
+        return "已关闭降雨。" if mode == "day" else f"已切换到{command}。"
+
     def _send_message(self) -> bool:
         if self._busy:
             self._set_status("Please wait for the current response")
@@ -396,6 +421,19 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         prompt = self._input_model.get_value_as_string().strip()
         if not prompt:
             return False
+        if command := agent_api.local_environment_command(prompt):
+            self._input_model.set_value("")
+            self._append_chat("You", prompt)
+            try:
+                answer = self._apply_environment_command(command)
+            except Exception as exc:
+                self._append_chat("Agent Error", f"环境指令执行失败。{exc}")
+                self._set_status("Environment command failed")
+                return True
+            self._append_chat("Agent", answer)
+            self._history.extend([{"role": "user", "content": prompt}, {"role": "assistant", "content": answer}])
+            self._set_status("Ready")
+            return True
         if rtg_id := agent_api.rtg_view_id(prompt):
             self._input_model.set_value("")
             self._append_chat("You", prompt)

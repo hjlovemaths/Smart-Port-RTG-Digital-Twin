@@ -586,8 +586,10 @@ def test_rtg_twin_hud_does_not_duplicate_environment_buttons():
     source = (SCRIPT_DIR / "rtg_twin_state_receiver.py").read_text(encoding="utf-8")
     assert 'self._apply_environment_mode("day")' not in source
     assert 'self._apply_environment_mode("night")' not in source
-    # Five HUD/panel materials plus the remote-mode signal-link and truck panel helpers.
-    assert source.count('CreateInput("emissiveColor"') == 7
+    # Seven textured HUD helpers and a separate constant-colour signal link.
+    emission = 'CreateInput("emissiveColor", Sdf.ValueTypeNames.Color3f)'
+    assert source.count(emission + ".ConnectToSource(") == 7
+    assert source.count(emission + ".Set(") == 1
 
 
 def test_standalone_3d_panel_materials_are_self_illuminated():

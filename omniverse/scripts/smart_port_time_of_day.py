@@ -225,7 +225,9 @@ def set_night_detail(stage, enabled):
 
 def _apply_waisi(stage, profile, live):
     import smart_port_environment as w
+    import shanghai_weather
     from harbor_daylight import bind_sky
+    from waisi_rain import current_amount, light_drops
     from waisi_streetlights import set_streetlights
     from waisi_crane_lighting import set_crane_lights
     from waisi_horizon import set_horizon
@@ -236,12 +238,38 @@ def _apply_waisi(stage, profile, live):
     root = w._valid_prim(stage, path)
     sky = w._valid_prim(stage, path + "/DayHarborSky")
     sun = w._valid_prim(stage, path + "/DaySun")
-    d = profile["daylight"]
+    # Derive each change from the unfiltered solar profile. A minute tick
+    # must not clear a shower or progressively dim the scene.
+    amount = current_amount(stage)
+    observation = shanghai_weather.current(stage)
+    mode = "day" if profile["daylight"] > .05 else "night"
+    angle = .65
+    if amount:
+        mode = "rain"
+        strength = {"light": .34, "medium": .56, "heavy": .79, "torrential": 1.}[amount]
+        angle = 9. + 18. * strength
+        # Only a diffuse trace of the key survives under the lower deck.
+        # The port lights provide warm reflections even in daytime rain.
+        lamps = profile["lamp_fraction"]
+        profile = dict(profile, rain_strength=strength,
+                       sun=profile["sun"] * .35 * (1. - strength)**2,
+                       lamp_fraction=lamps + (1. - lamps) * .28 * strength)
+    elif observation:
+        # Keep overcast and fog dry. They change the visible sky, the shadow
+        # penumbra and the strength of direct sunlight independently of rain.
+        mist = max(0., 1. - observation.visibility_m / 4000.)
+        cover = max(observation.cloud, mist)
+        angle += 17. * cover**3
+        profile = dict(profile, cloud_cover=cover,
+                       sun=profile["sun"] * (1. - .97 * cover**3),
+                       lamp_fraction=profile["lamp_fraction"] + (1. - profile["lamp_fraction"]) * .16 * mist)
     with w._session_edit_context(stage):
         bind_sky(stage, sky, profile, path + "/Looks/HarborProceduralSky", intensity=750.)
+        if amount:
+            light_drops(stage, amount, profile["sky_daylight"])
         w._set_attribute(sun, "xformOp:rotateXYZ", profile["rotation"], "Float3")
         w._set_attribute(sun, "inputs:color", profile["color"], "Color3f")
-        w._set_attribute(sun, "inputs:angle", .65, "Float")
+        w._set_attribute(sun, "inputs:angle", angle, "Float")
         w._set_attribute(sun, "inputs:intensity", 1350 * profile["sun"], "Float")
         set_streetlights(stage, profile["lamp_fraction"])
         set_crane_lights(stage, profile["lamp_fraction"])
@@ -249,7 +277,7 @@ def _apply_waisi(stage, profile, live):
         configure_water(stage)
         configure_wear(stage)
         _configure_waisi_products(stage)
-        w._set_attribute_if_changed(root, w.ENVIRONMENT_MODE_ATTRIBUTE, "day" if d > .05 else "night", "Token")
+        w._set_attribute_if_changed(root, w.ENVIRONMENT_MODE_ATTRIBUTE, mode, "Token")
         _store_clock(root, profile, live)
     return profile
 
@@ -365,6 +393,24 @@ def build_controls(owner):
         owner._time_live = ui.CheckBox(width=20)
         owner._time_live.model.set_value(follows_clock(stage))
         ui.Label("Follow Beijing time (UTC+8)")
+    owner._shanghai_row = ui.HStack(height=22, spacing=6, visible=False)
+    with owner._shanghai_row:
+        owner._shanghai_live = ui.CheckBox(width=20)
+        ui.Label("Follow Shanghai weather")
+
+    def toggle_weather(model):
+        if owner._time_syncing:
+            return
+        import shanghai_weather
+        current = omni.usd.get_context().get_stage()
+        if shanghai_weather.supported(current):
+            if model.get_value_as_bool():
+                shanghai_weather.follow(current)
+            else:
+                shanghai_weather.manual(current)
+                reapply_if_set(current)
+
+    owner._shanghai_live.model.add_value_changed_fn(toggle_weather)
     with ui.HStack(height=28, spacing=6):
         ui.Label("Time of day", width=90)
         owner._time_slider = ui.FloatSlider(min=0, max=24, step=1/60, format="%.2f h")
@@ -376,7 +422,7 @@ def build_controls(owner):
     owner._night_row = ui.HStack(height=22, spacing=6, visible=False)
     with owner._night_row:
         owner._night_detail = ui.CheckBox(width=20)
-        ui.Label("Detailed night lighting (lower FPS)")
+        ui.Label("Detailed lighting in rain and at night (lower FPS)")
 
     def change_detail(model):
         if not owner._time_syncing:
@@ -443,6 +489,8 @@ def tick(owner):
         return
     if not _environment_ready(stage):
         owner._time_stage = None
+        if getattr(owner, "_shanghai_row", None) is not None:
+            owner._shanghai_row.visible = False
         return
     if pending is not None and now - owner._time_last_apply < .10:
         return
@@ -453,6 +501,9 @@ def tick(owner):
         import smart_port_environment as w
         root = _optional_prim(stage, w.WAISI_DAYLIGHT_PATH)
         owner._time_waisi = root is not None
+        if getattr(owner, "_shanghai_row", None) is not None:
+            import shanghai_weather
+            owner._shanghai_row.visible = owner._time_waisi and shanghai_weather.supported(stage)
         if getattr(owner, "_night_row", None) is not None:
             from harbor_daylight import NIGHT_DETAIL
             owner._night_row.visible = root is not None
@@ -503,6 +554,17 @@ def tick(owner):
             print(f"[Smart Port] Time of day: {exc}")
 
     if getattr(owner, "_time_waisi", False):
+        try:
+            from shanghai_weather import tick as weather_tick
+            weather_tick(owner, stage, now)
+        except Exception as exc:
+            # The stage or control window may be closing. Keep the RTG
+            # bridge and clock running independently of weather.
+            if not getattr(owner, "_weather_tick_failed", False):
+                print(f"[Smart Port] Shanghai weather update: {exc}")
+            owner._weather_tick_failed = True
+        else:
+            owner._weather_tick_failed = False
         try:
             from waisi_performance import update
             update(owner, stage, now)

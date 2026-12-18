@@ -135,6 +135,65 @@ class WaisiStreetlightsTests(unittest.TestCase):
         self.assertTrue(any(p.endswith("inputs:cloud_phase") for p in updates[0]))
         self.assertTrue(any(p.endswith("inputs:azimuth") for p in updates[0]))
 
+    def _select_rain_for_lighting(self, amount):
+        # This population mask has the actual lighting rig but deliberately
+        # excludes the yard, pavement and rain geometry.
+        root = self.stage.GetPrimAtPath(weather.WAISI_DAYLIGHT_PATH)
+        with weather._session_edit_context(self.stage):
+            if amount:
+                weather._set_attribute(root, weather.RAIN_AMOUNT_ATTRIBUTE, amount, "Token")
+            weather._set_attribute(root, weather.ENVIRONMENT_MODE_ATTRIBUTE, "rain" if amount else "day", "Token")
+
+    def test_rain_preserves_clock_and_restores_daylight_after_grade_changes(self):
+        stage = self.stage
+        product = stage.DefinePrim("/Render/Viewport", "RenderProduct")
+        stage.SetEditTarget(stage.GetRootLayer())
+        tod.apply_time(stage, 12)
+        root = weather.WAISI_DAYLIGHT_PATH
+        sky = stage.GetPrimAtPath(root + "/DayHarborSky")
+        binding = sky.GetRelationship("material:binding").GetTargets()
+        shader = stage.GetPrimAtPath(root + "/Looks/HarborProceduralSky/Shader")
+        strength = shader.GetAttribute("inputs:rain_strength")
+        sun = UsdLux.DistantLight.Get(stage, root + "/DaySun")
+        lamp = UsdLux.DiskLight.Get(stage, lights.SHARED).GetIntensityAttr()
+        fog = product.GetAttribute("omni:rtx:fog:endDist")
+        sampling = product.GetAttribute("omni:rtx:rtpt:lightcache:cached:enabled")
+
+        def values():
+            return (strength.Get(), sun.GetIntensityAttr().Get(), sun.GetAngleAttr().Get(),
+                    lamp.Get(), fog.Get(), product.GetAttribute("omni:rtx:fog:color").Get())
+
+        clear = previous = values()
+        for amount in ("light", "medium", "heavy", "torrential"):
+            self._select_rain_for_lighting(amount)
+            tod.apply_time(stage, 12)
+            self.assertFalse(tod.follows_clock(stage))
+            self.assertEqual(weather.current_environment_mode(stage), "rain")
+            self.assertEqual(sky.GetRelationship("material:binding").GetTargets(), binding)
+            self.assertGreater(strength.Get(), previous[0])
+            self.assertLess(sun.GetIntensityAttr().Get(), previous[1])
+            self.assertGreater(sun.GetAngleAttr().Get(), previous[2])
+            self.assertGreater(lamp.Get(), previous[3])
+            self.assertLess(lamp.Get(), lights.NIGHT_POWER)
+            self.assertLess(fog.Get(), previous[4])
+            self.assertFalse(sampling.Get())
+            previous = values()
+            tod.apply_time(stage, 12)
+            self.assertEqual(values(), previous)
+
+        with patch.object(tod, "port_now", return_value=datetime(2026, 6, 21, 23)):
+            tod.follow_clock(stage)
+        self.assertTrue(tod.follows_clock(stage))
+        self.assertEqual(weather.current_environment_mode(stage), "rain")
+        self.assertEqual(lamp.Get(), lights.NIGHT_POWER)
+        self.assertEqual(sun.GetIntensityAttr().Get(), 0.)
+        self.assertEqual(fog.Get(), previous[4])
+        self.assertLess(product.GetAttribute("omni:rtx:fog:color").Get()[0], .1)
+        self._select_rain_for_lighting(None)
+        tod.apply_time(stage, 12)
+        self.assertTrue(sampling.Get())
+        self.assertEqual(values(), clear)
+
     def test_night_detail_changes_only_sampling_and_survives_a_day_cycle(self):
         stage = self.stage
         product = stage.DefinePrim("/Render/Viewport", "RenderProduct")
@@ -181,6 +240,13 @@ class WaisiStreetlightsTests(unittest.TestCase):
         self.assertLess(product.GetAttribute("omni:rtx:fog:color").Get()[0], .1 * daytime[0])
         self.assertEqual(UsdLux.DiskLight.Get(driver, lights.SHARED).GetIntensityAttr().Get(), lights.NIGHT_POWER)
         self.assertEqual(tod.current_hour(driver), 0)
+        self._select_rain_for_lighting("heavy")
+        tod.apply_time(stage, 12)
+        with patch.dict(sys.modules, {"carb": carb, "carb.settings": carb.settings}):
+            self.assertTrue(tod.sync_stream_background(driver, product.GetPath()))
+        self.assertEqual(product.GetAttribute("omni:rtx:fog:endDist").Get(),
+                         weather.RAIN_ATMOSPHERE_PROFILES["heavy"][3])
+        self.assertEqual(product.GetAttribute("omni:rtx:background:source:type").Get(), "domeLight")
 
 
 if __name__ == "__main__":

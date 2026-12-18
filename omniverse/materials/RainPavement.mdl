@@ -1,0 +1,56 @@
+mdl 1.7;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+float wet_sample(uniform texture_2d tile, float2 uv) =
+    tex::lookup_float3(tile, uv, tex::wrap_repeat, tex::wrap_repeat).x;
+
+float wet_edge(float value) = let {
+    float t = math::clamp(value, 0., 1.);
+} in t*t*(3.-2.*t);
+
+// The original pavement UVs belong to the survey. The water table instead
+// uses metres so a pool continues across slab boundaries and painted lines.
+export material RainPavement(
+    uniform texture_2d albedo_map = texture_2d(),
+    uniform texture_2d basin_map = texture_2d(),
+    uniform texture_2d grain_map = texture_2d(),
+    uniform color tint = color(1.),
+    uniform float2 uv_scale = float2(1.),
+    uniform float3 weather = float3(.436, .66, .068)
+) = let {
+    float3 world = state::transform_point(state::coordinate_internal,
+                                         state::coordinate_world, state::position());
+    float2 xy = float2(world.x, world.y);
+    float2 quay = float2(.8797*xy.x-.4756*xy.y, .4756*xy.x+.8797*xy.y);
+    float3 st = state::texture_coordinate(0);
+    float2 uv = float2(st.x, st.y) * uv_scale;
+    color paving = tint * (tex::texture_isvalid(albedo_map) ?
+        tex::lookup_color(albedo_map, uv, tex::wrap_repeat, tex::wrap_repeat) : color(1.));
+    float3 grain = tex::lookup_float3(grain_map, xy/3.2, tex::wrap_repeat, tex::wrap_repeat) -
+                   float3(.5, .5, 1.);
+    float basin = .68*wet_sample(basin_map, quay/float2(53., 32.)) +
+                  .23*wet_sample(basin_map, xy/12.7 + float2(.27,.68)) +
+                  .09*wet_sample(basin_map, quay/2.39) + .38*grain.x;
+    float pool = wet_edge(.5 + (weather.x-basin)/.038);
+    float damp = wet_edge(.5 + (weather.x+.12-basin)/.21);
+    float saturation = weather.y*(.62+.38*damp);
+    color substrate = paving * (1.-.38*saturation) * (1.-.29*pool);
+
+    // Capillary ripples disturb the reflected silhouette far less than
+    // aggregate on exposed asphalt. Roughness is perceptual, GGX uses alpha.
+    float2 slope = float2(wet_sample(basin_map, xy/2.8)-.5,
+                          wet_sample(basin_map, quay/1.9)-.5);
+    float2 offset = math::lerp(2.5*float2(grain.x,grain.y), slope*(.005+.018*weather.y), pool);
+    float3 n = math::normalize(state::normal() + state::transform_vector(
+        state::coordinate_world, state::coordinate_internal, float3(offset.x, offset.y, 0.)));
+    float rough = math::lerp(.66-.32*saturation-.12*damp, weather.z, pool);
+    bsdf reflection = df::microfacet_ggx_smith_bsdf(roughness_u: rough*rough);
+    bsdf film = df::fresnel_layer(ior: 1.333, weight: .46+.40*saturation+.12*pool,
+        layer: reflection, base: df::diffuse_reflection_bsdf(tint: substrate));
+} in material(
+    ior: color(1.333),
+    surface: material_surface(scattering: film),
+    geometry: material_geometry(normal: n));

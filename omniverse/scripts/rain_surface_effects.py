@@ -1,11 +1,88 @@
-"""USD integration for cached container roofs and one pooled splash mesh."""
+"""USD integration for cached pavement, container roofs and one splash mesh."""
 import numpy as np
 from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdShade, Vt
-from rain_particle_motion import RainSplashPool
+from rain_particle_motion import RainSplashPool, landing_heights
 
 LIVE_ROOT = '/World/LiveContainers'
+YARD_ROOTS = ('/World/PortPopulation/Yards', '/World/RTG220TaskVisuals/Bays')
+STOCK_PATHS = tuple(map(Sdf.Path, (LIVE_ROOT, *YARD_ROOTS)))
 SPLASH_PATH = '/World/SMART_PORT_WEATHER/Rain/AirRain/ContactSplashes'
 MOTION_PATH = '/World/SMART_PORT_WEATHER/Rain/AirRain/FallingDrops'
+
+
+def _survey_ground(stage):
+    """Use the existing truck pavement index, including raised RTG wheel lanes."""
+    land = stage.GetPrimAtPath('/World/Landside')
+    if not land or not land.IsA(UsdGeom.Mesh):
+        return None
+    from waigaoqiao_driving import CELL, PAVEMENT, SurveyPavement
+
+    # Request all port cells once. Re-indexing 450k triangles as the camera
+    # crosses a grid line would stall the renderer.
+    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
+    bounds = cache.ComputeWorldBound(land).ComputeAlignedBox()
+    quay = stage.GetPrimAtPath('/World/MainlineQuay')
+    if quay:
+        bounds.UnionWith(cache.ComputeWorldBound(quay).ComputeAlignedBox())
+    if bounds.IsEmpty():
+        return None
+    lo, hi = bounds.GetMin(), bounds.GetMax()
+    targets = [(x, y) for x in np.arange(lo[0], hi[0]+CELL, CELL)
+               for y in np.arange(lo[1], hi[1]+CELL, CELL)]
+    water = stage.GetPrimAtPath('/World/Water')
+    water_bounds = cache.ComputeWorldBound(water).ComputeAlignedBox() if water else None
+    sea_z = water_bounds.GetMax()[2] if water_bounds and not water_bounds.IsEmpty() else lo[2]
+    roles = PAVEMENT | {'FittedBays', 'Markings', 'MappedBayOutlines'}
+    surfaces = (data for data in SurveyPavement.surfaces(stage, roles=roles) if all(data[:3]))
+    try:
+        pavement = SurveyPavement(stage, targets=targets, surfaces=surfaces)
+    except ValueError:  # Empty or partially loaded survey.
+        return None
+    return lambda xy: pavement.heights(xy, sea_z)
+
+
+def _yard_roofs(stage, anchor, cache):
+    """Read visible 20/40 ft stock in the yawed ENU frame of each stack field."""
+    transforms = UsdGeom.XformCache()
+    top = {}
+    for path in YARD_ROOTS:
+        root = stage.GetPrimAtPath(path)
+        if not root:
+            continue
+        for prim in root.GetChildren():
+            if not prim.IsA(UsdGeom.PointInstancer) or UsdGeom.Imageable(prim).ComputeVisibility() == 'invisible':
+                continue
+            bounds = cache.ComputeWorldBound(prim).ComputeAlignedBox()
+            lo, hi = bounds.GetMin(), bounds.GetMax()
+            if (lo[0] > anchor[0]+55 or hi[0] < anchor[0]-35
+                    or lo[1] > anchor[1]+35 or hi[1] < anchor[1]-25):
+                continue
+            field = UsdGeom.PointInstancer(prim)
+            positions = field.GetPositionsAttr().Get()
+            kinds = field.GetProtoIndicesAttr().Get()
+            scales = field.GetScalesAttr().Get()
+            prototypes = field.GetPrototypesRel().GetTargets()
+            if (not positions or not kinds or len(kinds) != len(positions)
+                    or (scales and len(scales) != len(positions))):
+                continue
+            matrix = np.asarray(transforms.GetLocalToWorldTransform(prim))
+            world = np.asarray(positions) @ matrix[:3, :3] + matrix[3, :3]
+            x, y, z = world.T
+            nearby = ((x > anchor[0]-35) & (x < anchor[0]+55) & (y > anchor[1]-25) & (y < anchor[1]+35))
+            visible = field.ComputeMaskAtTime(Usd.TimeCode.Default())
+            if visible:
+                nearby &= visible
+            c, s = matrix[0, :2]
+            for i in np.flatnonzero(nearby).tolist():
+                if not 0 <= kinds[i] < len(prototypes):
+                    continue
+                length = 12.192 if prototypes[kinds[i]].name.startswith('C40_') else 6.058
+                sx, sy, sz = scales[i] if scales else (1., 1., 1.)
+                height = z[i] + 2.591*sz
+                key = x[i], y[i]
+                if .5 < height < 27 and (key not in top or height > top[key][4]):
+                    top[key] = (*key, 1.219*sx, .5*length*sy, height, c, s)
+    return list(top.values())
 
 
 class RainSurfaceEffects:
@@ -16,6 +93,8 @@ class RainSurfaceEffects:
         self.version = 0
         self.last_scan = -1e9
         self.roofs = []
+        self.ground = _survey_ground(stage)
+        self.bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
         self.pool = RainSplashPool()
         self.last_splash_update = -1e9
         self.micro_points = np.zeros((512, 3), dtype=np.float32)
@@ -27,7 +106,7 @@ class RainSurfaceEffects:
         motion = UsdGeom.Mesh.Define(stage, MOTION_PATH)
         motion.CreateSubdivisionSchemeAttr('none')
         motion.CreateDoubleSidedAttr(True)
-        motion.CreateExtentAttr([Gf.Vec3f(-25, -19, .12), Gf.Vec3f(65, 40, 28)])
+        motion.CreateExtentAttr([Gf.Vec3f(-25, -19, -6), Gf.Vec3f(65, 40, 28)])
         motion.CreateVisibilityAttr('inherited')
         UsdShade.MaterialBindingAPI.Apply(motion.GetPrim()).Bind(UsdShade.Material(
             stage.GetPrimAtPath('/World/SMART_PORT_WEATHER/Looks/RainStreakMaterial')))
@@ -42,7 +121,7 @@ class RainSurfaceEffects:
         mesh.CreateFaceVertexCountsAttr(counts)
         mesh.CreateFaceVertexIndicesAttr(indices)
         self.points_attr = mesh.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(self.pool.update(0)))
-        mesh.CreateExtentAttr([Gf.Vec3f(-35, -25, .12), Gf.Vec3f(55, 35, 28)])
+        mesh.CreateExtentAttr([Gf.Vec3f(-35, -25, -6), Gf.Vec3f(55, 35, 28)])
         material = UsdShade.Material.Define(stage, SPLASH_PATH+'/Material')
         shader = UsdShade.Shader.Define(stage, SPLASH_PATH+'/Material/Surface')
         shader.CreateIdAttr('UsdPreviewSurface')
@@ -50,7 +129,8 @@ class RainSurfaceEffects:
             ('diffuseColor', Sdf.ValueTypeNames.Color3f, (.16, .19, .22)),
             ('emissiveColor', Sdf.ValueTypeNames.Color3f, (5., 5.3, 5.5)),
             ('opacity', Sdf.ValueTypeNames.Float, .38),
-            ('roughness', Sdf.ValueTypeNames.Float, .42),
+            ('roughness', Sdf.ValueTypeNames.Float, .14),
+            ('ior', Sdf.ValueTypeNames.Float, 1.333),
             ('metallic', Sdf.ValueTypeNames.Float, 0.)):
             shader.CreateInput(name, kind).Set(value)
         material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), 'surface')
@@ -60,8 +140,12 @@ class RainSurfaceEffects:
     def _changed(self, notice, sender):
         if self.dirty:
             return
-        for path in list(notice.GetResyncedPaths()) + list(notice.GetChangedInfoOnlyPaths()):
-            if path.HasPrefix(Sdf.Path(LIVE_ROOT)):
+        for path in notice.GetResyncedPaths():
+            if any(path.HasPrefix(root) or root.HasPrefix(path) for root in STOCK_PATHS):
+                self.dirty = True
+                return
+        for path in notice.GetChangedInfoOnlyPaths():
+            if any(path.HasPrefix(root) for root in STOCK_PATHS):
                 self.dirty = True
                 return
 
@@ -70,13 +154,18 @@ class RainSurfaceEffects:
         if not moved and (not self.dirty or now-self.last_scan < .5):
             return
         if moved:
-            self.pool = RainSplashPool()
+            # No old impacts should move along with the emitter, even between
+            # two 30 Hz splash updates. Reuse its precomputed fan directions.
+            self.pool.born.fill(-1e9)
+            self.last_splash_update = -1e9
+        if self.dirty:
+            self.bounds.Clear()
         self.anchor = anchor
         self.last_scan = now
         self.dirty = False
-        cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
+        cache = self.bounds
         root = self.stage.GetPrimAtPath(LIVE_ROOT)
-        roofs = []
+        roofs = _yard_roofs(self.stage, anchor, cache)
         if root:
             it = iter(Usd.PrimRange(root))
             for prim in it:
@@ -88,15 +177,15 @@ class RainSurfaceEffects:
                     if (lo[0] < anchor[0]+55 and hi[0] > anchor[0]-35
                             and lo[1] < anchor[1]+35 and hi[1] > anchor[1]-25
                             and .5 < hi[2] < 27):
-                        roofs.append((lo[0]+.02, lo[1]+.02, hi[0]-.02, hi[1]-.02, hi[2]))
+                        center = (lo + hi)*.5
+                        half = (hi - lo)*.5
+                        roofs.append((center[0], center[1], half[0]-.02, half[1]-.02, hi[2], 1., 0.))
                 it.PruneChildren()
         self.roofs = roofs
-        self.micro_points[:, 2] = .13
-        xy = self.micro_points[:, :2] + anchor
-        for xmin, ymin, xmax, ymax, z in roofs:
-            hit = ((xy[:, 0] >= xmin) & (xy[:, 0] <= xmax)
-                   & (xy[:, 1] >= ymin) & (xy[:, 1] <= ymax))
-            self.micro_points[hit, 2] = np.maximum(self.micro_points[hit, 2], z)
+        xy = self.micro_points[:, :2] + np.asarray(anchor, dtype=np.float32)
+        if moved:
+            self.micro_floor = self.ground(xy) if self.ground else np.full(len(xy), .13, dtype=np.float32)
+        self.micro_points[:, 2] = landing_heights(roofs, xy, self.micro_floor)
         self.version += 1
 
     def update_splashes(self, contacts, now, visible_layers):

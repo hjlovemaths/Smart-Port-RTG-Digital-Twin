@@ -18,7 +18,7 @@ def _surface(faces, offset=(0., 0., 0.)):
 
 
 def test_sparse_route_index_preserves_exact_edges_and_highest_deck(monkeypatch):
-    pytest.importorskip('numpy')
+    np = pytest.importorskip('numpy')
     lower = _surface([
         [(-96, -32, -.035), (96, -32, -.035), (96, 32, -.035), (-96, 32, -.035)],
         [(-96, -32, 7), (96, -32, 7.1), (0, 32, 7)],  # Sloped face
@@ -46,6 +46,9 @@ def test_sparse_route_index_preserves_exact_edges_and_highest_deck(monkeypatch):
     for x in (-96, -65, -64, -32, -1, 0, 32, 33, 34, 40, 47, 48, 64, 95, 96):
         for y in (-32, -1, 0, .5, 1.5, 2, 8, 16, 32):
             assert fast.height(x, y) == plain.height(x, y), (x, y)
+    samples = [(x, y) for x in range(-98, 99) for y in (-32, -1, 0, .5, 1.5, 2, 8, 16, 32)]
+    assert fast.heights([], -5.4).shape == (0,)
+    np.testing.assert_array_equal(fast.heights(samples, -5.4), plain.heights(samples, -5.4))
 
 
 def test_unrequested_and_submerged_faces_are_excluded():

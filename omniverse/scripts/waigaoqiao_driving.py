@@ -57,14 +57,14 @@ class SurveyPavement:
         return self._bounds
 
     @staticmethod
-    def surfaces(stage):
+    def surfaces(stage, roles=PAVEMENT):
         cache = UsdGeom.XformCache()
         surfaces = list(stage.GetPrimAtPath('/World').GetChildren())
         parking = stage.GetPrimAtPath(f'{PARKING_PATH}/Pavement')
         if parking:
             surfaces.append(parking)
         for prim in surfaces:
-            if prim.IsA(UsdGeom.Mesh) and prim.GetAttribute('userProperties:site_role').Get() in PAVEMENT:
+            if prim.IsA(UsdGeom.Mesh) and prim.GetAttribute('userProperties:site_role').Get() in roles:
                 mesh = UsdGeom.Mesh(prim)
                 yield (mesh.GetPointsAttr().Get(), mesh.GetFaceVertexIndicesAttr().Get(),
                        mesh.GetFaceVertexCountsAttr().Get(), cache.GetLocalToWorldTransform(prim))
@@ -184,6 +184,44 @@ class SurveyPavement:
                     in cell
                     if xmin <= x <= xmax and ymin <= y <= ymax and contains((x, y), polygon)),
                     None)
+
+    def heights(self, xy, fallback):
+        """Batch equivalent of height(), with an explicit value outside the mapped decks."""
+        import numpy as np
+
+        xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+        if self._polygons is None:
+            return np.array([fallback if (z := self.height(x, y)) is None else z for x, y in xy.tolist()])
+        result = np.full(len(xy), fallback, dtype=np.float64)
+        cells = np.floor(xy/CELL).astype(int)
+        for tile in np.unique(cells, axis=0):
+            cell = self.cells.get(tuple(tile))
+            if cell is None:
+                continue
+            keys = np.flatnonzero((cells == tile).all(axis=1))
+            x, y = xy[keys].T[:, :, None]
+            xmin, ymin, xmax, ymax, faces = cell
+            inside = (xmin <= x) & (x <= xmax) & (ymin <= y) & (y <= ymax)
+            candidates = inside.any(axis=0)
+            if not candidates.any():
+                continue
+            faces = faces[candidates]
+            inside = inside[:, candidates]
+            # Same ray parity rule as contains(), over all candidate polygons
+            # in this tile. Shorter faces repeat their first point after closing.
+            start, stop = self._start[faces], self._stop[faces]
+            parity = np.zeros_like(inside)
+            a, b = self._points[start].T
+            for offset in range(1, (stop-start).max()+1):
+                c, d = self._points[np.where(start+offset < stop, start+offset, start)].T
+                crossing = a + (c-a)*(y-b)/np.where(d == b, 1., d-b)
+                parity ^= ((b > y) != (d > y)) & (x < crossing)
+                a, b = c, d
+            inside &= parity
+            hit = inside.any(axis=1)
+            # Tile faces are already ordered from the highest pavement down.
+            result[keys[hit]] = self._z[faces[inside[hit].argmax(axis=1)]]
+        return result
 
 
 def yard_boxes(prim):
