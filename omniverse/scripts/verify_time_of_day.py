@@ -1,6 +1,5 @@
 """Run with runpy in Kit; restore the selected weather/hour after capture."""
 import asyncio
-import gc
 import importlib
 import json
 from pathlib import Path
@@ -22,13 +21,14 @@ async def verify():
     stage = omni.usd.get_context().get_stage()
     app = omni.kit.app.get_app()
     vp = get_active_viewport()
-    if not tod._environment_ready(stage) or vp is None:
+    if not tod._environment_ready(stage) or not stage.GetPrimAtPath(w.ENVIRONMENT_ROOT_PATH) or vp is None:
         raise RuntimeError("Wait for the harbor and active viewport to finish loading")
     OUT.mkdir(parents=True, exist_ok=True)
     before = stage.GetRootLayer().ExportToString()
     saved_mode, saved_hour = w.current_environment_mode(stage), tod.current_hour(stage)
     importlib.reload(harbor_daylight)
     importlib.reload(tod)
+    saved_live = tod.follows_clock(stage)
     report = {"resolution": list(vp.resolution), "camera": str(vp.camera_path),
               "samples": {}, "target_displayed_fps": 140,
               "fps_note": "Displayed estimate includes the existing frame-generation subframes; native FPS is recorded separately."}
@@ -86,15 +86,7 @@ async def verify():
     finally:
         if omni.usd.get_context().get_stage() is stage:
             w.apply_environment_mode(stage, saved_mode)
-            tod.apply_time(stage, saved_hour, configure=False)
-            for obj in gc.get_objects():
-                if type(obj).__name__ == "SmartPortRTGBridgeExtension" and getattr(obj, "_time_slider", None):
-                    obj._time_syncing = True
-                    try:
-                        obj._time_slider.model.set_value(saved_hour)
-                        obj._time_pending = None
-                    finally:
-                        obj._time_syncing = False
+            tod.restore_time(stage, saved_hour, saved_live)
             for _ in range(10): await app.next_update_async()
         report["root_layer_unchanged"] = before == stage.GetRootLayer().ExportToString()
         (OUT/"validation.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

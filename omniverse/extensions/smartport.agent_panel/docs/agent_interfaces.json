@@ -5,7 +5,7 @@
       "type": "function",
       "function": {
         "name": "get_scene_status",
-        "description": "Read the active USD stage, current environment/time, and primary RTG positions.",
+        "description": "Read the active USD stage, environment, scene hour, whether lighting follows Beijing time, and primary RTG positions.",
         "parameters": {
           "type": "object",
           "properties": {},
@@ -81,14 +81,24 @@
       "type": "function",
       "function": {
         "name": "set_time_of_day",
-        "description": "Set the Smart Port 24-hour lighting clock. Hour must be between 0 and 24.",
+        "description": "Set hour to 'auto' to follow Beijing time and switch streetlights automatically, or 0 to 24 for a fixed lighting preview.",
         "parameters": {
           "type": "object",
           "properties": {
             "hour": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 24
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 24
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto"
+                  ]
+                }
+              ]
             }
           },
           "required": [

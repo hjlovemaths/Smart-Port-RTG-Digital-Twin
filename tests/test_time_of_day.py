@@ -1,4 +1,5 @@
 import math
+from datetime import date, datetime
 import sys
 from types import ModuleType, SimpleNamespace
 import pytest
@@ -20,7 +21,8 @@ def test_startup_time_read_tolerates_unloaded_environment(stage_kind):
     tod.reapply_if_set(stage)
 
 
-def test_panel_builds_before_stage_load_and_syncs_without_writing_scene(monkeypatch):
+@pytest.fixture
+def panel(monkeypatch):
     class Widget:
         def __init__(self, *args, **kwargs):
             self.model = self
@@ -33,6 +35,7 @@ def test_panel_builds_before_stage_load_and_syncs_without_writing_scene(monkeypa
             for callback in self.callbacks:
                 callback(self)
         def get_value_as_float(self): return self.value
+        def get_value_as_bool(self): return bool(self.value)
         def add_value_changed_fn(self, callback): self.callbacks.append(callback)
 
     empty = FakeStage()
@@ -42,12 +45,17 @@ def test_panel_builds_before_stage_load_and_syncs_without_writing_scene(monkeypa
     usd = ModuleType("omni.usd")
     usd.get_context = lambda: context
     ui = ModuleType("omni.ui")
-    ui.HStack = ui.Label = ui.FloatSlider = Widget
+    ui.HStack = ui.Label = ui.FloatSlider = ui.CheckBox = Widget
     omni.usd, omni.ui = usd, ui
     for name, module in (("omni", omni), ("omni.usd", usd), ("omni.ui", ui)):
         monkeypatch.setitem(sys.modules, name, module)
     owner = SimpleNamespace()
     tod.build_controls(owner)
+    return owner, context, empty
+
+
+def test_panel_builds_before_stage_load_and_syncs_without_writing_scene(monkeypatch, panel):
+    owner, context, empty = panel
     assert owner._time_label.text == "12:00"
     assert owner._time_pending is None
     tod.tick(owner)
@@ -76,6 +84,7 @@ def test_panel_builds_before_stage_load_and_syncs_without_writing_scene(monkeypa
     # Creating a viewport after lighting initialization must bind it once,
     # without continuously rewriting lighting on every frame.
     monkeypatch.setattr(tod, "_viewport_product_key", lambda stage: "/Render/LateViewport")
+    monkeypatch.setattr(tod.time, "monotonic", lambda: owner._time_last_apply + 1)
     tod.tick(owner)
     assert applied[-1] == (loaded, 9.5)
     count = len(applied)
@@ -84,11 +93,13 @@ def test_panel_builds_before_stage_load_and_syncs_without_writing_scene(monkeypa
 
     # A product exists before its first rendered frame. Rebind once after
     # settling, preserving the stage hour rather than the slider default.
-    monkeypatch.setattr(tod.time, "monotonic", lambda: owner._time_settle_at + 1)
+    settled = owner._time_settle_at + 1
+    monkeypatch.setattr(tod.time, "monotonic", lambda: settled)
     monkeypatch.setattr(tod, "_viewport_is_rendering", lambda: False)
     tod.tick(owner)
     assert len(applied) == count
     monkeypatch.setattr(tod, "_viewport_is_rendering", lambda: True)
+    monkeypatch.setattr(tod.time, "monotonic", lambda: settled + 1)
     tod.tick(owner)
     assert len(applied) == count + 1
     assert applied[-1] == (loaded, 9.5)
@@ -96,6 +107,76 @@ def test_panel_builds_before_stage_load_and_syncs_without_writing_scene(monkeypa
     monkeypatch.setattr(tod.time, "monotonic", lambda: 1000)
     tod.tick(owner)
     assert len(applied) == count + 1
+
+
+def test_live_clock_startup_midnight_resume_and_manual_override(monkeypatch, panel):
+    owner, context, _ = panel
+    stage = FakeStage()
+    context.get_stage = lambda: stage
+    stamp = datetime(2026, 12, 31, 23, 59)
+    elapsed = 100.
+    monkeypatch.setattr(tod, "port_now", lambda: stamp)
+    monkeypatch.setattr(tod.time, "monotonic", lambda: elapsed)
+    calls = []
+    original = tod.follow_clock
+    def record(stage):
+        calls.append(stamp)
+        return original(stage)
+    monkeypatch.setattr(tod, "follow_clock", record)
+    tod.tick(owner)
+    assert owner._time_live.model.value and owner._time_label.text == "23:59"
+    assert value(stage, w.NIGHT_STREET_LIGHTS_PATH, "visibility") == "inherited"
+    elapsed += 5
+    tod.tick(owner)
+    assert len(calls) == 1
+    stamp = datetime(2027, 1, 1)
+    elapsed += 1
+    tod.tick(owner)
+    assert owner._time_label.text == "00:00"
+    assert len(calls) == 2
+    owner._time_slider.model.set_value(14)
+    tod.tick(owner)
+    assert not owner._time_live.model.value and not tod.follows_clock(stage)
+    stamp = datetime(2027, 1, 1, 5, 30)
+    elapsed += 10
+    tod.tick(owner)
+    assert tod.current_hour(stage) == 14
+    owner._time_live.model.set_value(True)
+    tod.tick(owner)
+    assert tod.current_hour(stage) == 5.5 and tod.follows_clock(stage)
+    # A stalled application must catch up to wall time without replaying hours.
+    stamp = datetime(2027, 1, 1, 12, 0)
+    elapsed += 1
+    tod.tick(owner)
+    assert owner._time_label.text == "12:00"
+    assert value(stage, w.NIGHT_STREET_LIGHTS_PATH, "visibility") == "invisible"
+    # Agent selections and weather changes must not be undone by the UI.
+    tod.apply_time(stage, 22)
+    elapsed += 1
+    tod.tick(owner)
+    assert not owner._time_live.model.value and owner._time_label.text == "22:00"
+    tod.follow_clock(stage)
+    w.apply_environment_mode(stage, "rain")
+    assert tod.follows_clock(stage) and w.current_environment_mode(stage) == "rain"
+    elapsed += 1
+    tod.tick(owner)
+    assert owner._time_live.model.value and owner._time_label.text == "12:00"
+
+
+def test_seasonal_sun_and_twilight_lamp_ramp():
+    summer, winter = date(2026, 6, 21), date(2026, 12, 21)
+    assert 81 < lighting_at(12, summer)["elevation"] < 83
+    assert 34 < lighting_at(12, winter)["elevation"] < 36
+    for hour in (6, 18):
+        assert lighting_at(hour, summer)["lamp_fraction"] == 0
+        assert lighting_at(hour, winter)["lamp_fraction"] == 1
+    assert lighting_at(8, winter)["rotation"][2] > 0 > lighting_at(16, winter)["rotation"][2]
+    for day in (summer, winter, date(2028, 2, 29)):
+        levels = [lighting_at(m / 60, day)["lamp_fraction"] for m in range(1441)]
+        assert levels[0] == levels[-1] == 1
+        assert levels[:721] == sorted(levels[:721], reverse=True)
+        assert levels[720:] == sorted(levels[720:])
+        assert max(abs(a - b) for a, b in zip(levels, levels[1:])) < .05
 
 
 def test_noon_restores_texture_fallback_without_usd_bindings(monkeypatch):

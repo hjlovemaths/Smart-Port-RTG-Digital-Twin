@@ -52,6 +52,7 @@ def test_balanced_launcher_matches_kit_render_and_update_rate_limits():
     assert '--/exts/omni.kit.livestream.app/spectatorStream/0/targetFps=30' in balanced
     performance = build_command(kit, 1920, 1080, 30, 8011, 49100, 47998, render_profile='performance')
     assert performance == balanced
+    assert build_command(kit, 1920, 1080, 30, 8011, 49100, 47998, render_profile='adaptive') == balanced
     scene = build_command(kit, 2560, 1440, 60, 8011, 49100, 47998)
     assert not any(argument.startswith('--/app/runLoops') for argument in scene)
     assert '--/app/viewport/defaults/tickRate=0' in scene

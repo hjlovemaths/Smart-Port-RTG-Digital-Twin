@@ -17,6 +17,9 @@
 | 跟随吊具 | `从右侧跟随 RTG 吊具。` |
 | 俯视指定贝位 | `俯视 4C41 贝位。` |
 | 看岸桥 | `从斜视角看 STS_04。` |
+| 预览夜间灯光 | `把港区时间固定在晚上 9 点半。` |
+| 恢复自动昼夜 | `让港区光照跟随北京时间，天黑自动开路灯。` |
+| 查询场景时间 | `港区现在几点？光照在跟随北京时间吗？` |
 | 演示船型扫描 | `用 STS_01 演示船型扫描` |
 | 演示堆场集装箱扫描 | `用 RTG 去 3C/002 演示堆场集装箱扫描` |
 | 移动后切换视角 | `将 RTG 在 5 秒内移动到 4C03 贝位中心，然后切换到 RTG 斜视角。` |
@@ -48,7 +51,7 @@
 | # | 接口 | 用途与主要参数 |
 | --- | --- | --- |
 | 1 | `get_agent_capabilities` | 当前完整工具目录、参数 schema 和运行条件。无需参数。 |
-| 2 | `get_scene_status` | 当前场景、环境、时间和主 RTG 位置。 |
+| 2 | `get_scene_status` | 当前场景、环境、时间（`time_of_day_hours`）、是否跟随北京时间（`time_follows_clock`）和主 RTG 位置。 |
 | 3 | `get_equipment_status` | RTG／岸桥实际位置、目标、限位、停止状态。`equipment=all/rtg/sts`，可选 `crane_id`。 |
 | | `query_equipment_directory` | 查询场景和台账中的 RTG、STS、车辆。可按 `category`、编号或名称 `identifier`、区域 `area` 筛选，使用 `next_offset` 翻页。返回安装区域、场景可见性及可用的场景位置和轴读数。 |
 | 4 | `get_current_tasks` | RTG 最新任务、仿真任务及队列、岸桥任务阶段、IECS 订单／车辆／暂停状态；保留数据时间。 |
@@ -71,7 +74,7 @@
 | 21 | `control_iecs` | `status/start/submit/mixed/port_batch/pause/resume/reset/speed/check_scene/inventory_preview/focus/stop`。`port_batch` 发布八场联动任务。单票指定 `port=true` 后可选来源场、目标场、岸桥、车道和尺型。卸船入场和堆场装船还可用 `vessel=berth_01/berth_02/berth_03` 选船。3 号泊位由 STS_08～STS_11 服务，使用 20 尺箱，订单按交接通道顺序放行。卸船入场、堆场装船和场内转栈可用 `truck_number=1..26` 指定车辆。21～26 号使用全港流程，支持单个 20 尺或 40 尺场景箱。倍率 1／5／10／20。`focus` 可带订单编号或列表序号。 |
 | 22 | `control_live_twin` | `action=status/start/stop`，控制已有本机 TwinState 接收器，接收真实数据并更新数字场景。 |
 | 23 | `set_environment` | `mode=day/night/rain/fog`，切换环境预设。 |
-| 24 | `set_time_of_day` | `hour=0..24`，设置港区时间和光照。 |
+| 24 | `set_time_of_day` | `hour="auto"` 恢复跟随北京时间，路灯随天色自动开关。`hour=0..24` 固定预览指定时刻的光照，例如 `21.5` 表示 21:30。 |
 | 25 | `set_weather` | `wind_speed_mps=0..20`、`rain_amount=light/medium/heavy/torrential`、`fog_amount=light/medium/heavy`。 |
 | 26 | `control_sea_motion` | `status/start/stop/pause/resume/strength/quality/hold/release`；海浪强度 0..3、平滑质量、指定现有船舶的 `ship_path`。 |
 | 27 | `control_camera_display` | `display=work_views/rtsp_popup/spreader_rtsp_grid/model_grid/virtual_cameras`，`action=status/start/stop/refresh`。`rtsp_popup` 使用 `camera_number=1..33` 打开单路，`spreader_rtsp_grid` 打开吊具四角。两种 RTSP 画面都在管理员网页浮层显示。`work_views` 为三维视口的正下视、侧面跟随和整台 RTG 斜视全景。 |

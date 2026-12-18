@@ -15,6 +15,7 @@ from typing import Any
 
 
 ENVIRONMENT_ROOT_PATH = "/World/Environment"
+WAISI_DAYLIGHT_PATH = "/World/KitDaylight"
 DAY_SKY_PATH = f"{ENVIRONMENT_ROOT_PATH}/DayHarborSky"
 DAY_SUN_PATH = f"{ENVIRONMENT_ROOT_PATH}/DaySun"
 NIGHT_STREET_LIGHTS_PATH = (
@@ -1273,7 +1274,7 @@ def _hide_viewport_light_icons() -> None:
 
 def current_environment_mode(stage: Any) -> str:
     try:
-        prim = _valid_prim(stage, ENVIRONMENT_ROOT_PATH)
+        prim = stage.GetPrimAtPath(ENVIRONMENT_ROOT_PATH) or _valid_prim(stage, WAISI_DAYLIGHT_PATH)
         attribute = prim.GetAttribute(ENVIRONMENT_MODE_ATTRIBUTE)
         value = attribute.Get() if attribute else None
         return normalize_environment_mode(value)

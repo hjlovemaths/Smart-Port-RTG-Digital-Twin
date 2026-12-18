@@ -1,36 +1,46 @@
-# Manual time of day
+# 港区实时时钟与昼夜照明
 
-RTG Control → Environment now provides a **Time of day** slider from 00:00 to
-24:00, replacing the Day and Night buttons. Clear, Rain and Fog choose weather;
-the selected hour remains when weather or its intensity changes. Dragging the
-slider applies the latest value at most ten times per second. There is no
-automatic clock advance and no dependency on the simulation timeline.
+通过 Smart Port Kit 启动外四 `waisi.usda` 或经典港区，默认跟随北京时间（UTC+8）。运行中的旧实例需重新启动 Kit 才能加载新脚本。普通 USD 查看器只显示静态场景。
 
-The sun follows an artistic harbor day: sunrise near 06:00, solar noon at 12:00,
-sunset near 18:00. This is not a latitude/date-based astronomical simulation.
-Sun elevation, intensity, warm low-angle color and ambient fill interpolate
-continuously. Direct sunlight fades through atmospheric extinction near the
-horizon and is zero below it. Clear-weather lamps ease in through dusk, reaching
-70% of authored power at night; each change uses the saved base intensity so
-repeated drags do not compound the dimming. Midnight and 24:00 have
-identical lighting. Rain and fog retain their existing local working lights and
-adjust illumination and fog color with the hour.
+- 在 **RTG Control → Environment** 勾选 **Follow Beijing time (UTC+8)** 进入实时模式。拖动滑块可固定在任意时刻，重新勾选立即回到当前时间。
+- 桌面和 WebRTC 的中文 Agent 支持“把港区时间固定在晚上十点”和“让港区光照跟随北京时间”。对应接口为 `set_time_of_day(hour=22)` 和 `set_time_of_day(hour="auto")`。可通过 `get_scene_status` 查看 `time_follows_clock` 和 `time_of_day_hours`。
+- 时钟读取 Kit 主机的系统时间并换算到 UTC+8。每半秒检查一次，分钟变化才更新照明。启动、换场景和视口就绪时主动同步。暂停仿真、调节仿真倍速不影响时钟，休眠恢复后自动追上实际时间。
+- 实时模式使用项目外高桥四期测绘原点（东经 121.6457°、北纬 31.3348°），按当天日期和 [NOAA 太阳位置近似算法](https://gml.noaa.gov/grad/solcalc/solareqns.PDF) 计算太阳方位和高度，驱动直射光、云层、天空和环境光。太阳高度从 +3° 降至 −4° 时，路灯平滑增亮到夜间功率，清晨反向渐灭。该模型没有接入现场照度计。
+- 外四手动预览也使用当天日照轨迹。外四的 179 盏道路灯、15 盏码头灯和 145 组高杆灯沿用模型灯位。每杆一个向下照射的无阴影光源，灯头材质同步发光。夜间另有 16 台岸桥的 64 盏作业灯。
+- 经典港区的手动预览沿用固定 06:00 日出、18:00 日落的演示轨迹。晴天路灯和设备灯在夜晚达到原始功率的 70%。雨雾预设仍保留局部作业照明。外四不加载经典港区的雨雾或远海模型。
+- 时间和模式写入 USD 会话层的 `smartPort:timeOfDayHours` 和 `smartPort:followClock`，不保存到港区源文件。已有时间但缺少模式的旧会话按手动模式保留。
 
-Implementation is in `omniverse/scripts/smart_port_time_of_day.py`. The hour is
-stored as `smartPort:timeOfDayHours` in the session layer, without saving the
-scene. Existing weather APIs reapply it after preset/grade changes. The installed
-Kit extension calls `build_controls(self)` when constructing the panel and
-`tick(self)` from its update callback.
+实现位于 `omniverse/scripts/smart_port_time_of_day.py`、`harbor_sun.py`、`harbor_daylight.py` 和 `waisi_streetlights.py`。Kit 的 RTG Bridge 扩展调用 `build_controls` 和 `tick`。测试见 `tests/test_time_of_day.py`、`tests/test_harbor_daylight_usd.py` 和 `tests/test_waisi_streetlights_usd.py`，后两个需要 OpenUSD Python 绑定。
 
-Startup may provide a non-null but empty USD stage. The panel uses 12:00 while
-the environment is unavailable and synchronizes to the loaded stage without
-writing that default into it. Slider changes made during loading are deferred
-until the environment, sun, sky and streetlight roots exist. Once ready, the
-selected hour (12:00 if unset) is applied to the lights as well as the label.
-The same readiness check handles closing or replacing the stage. A viewport
-created later triggers a lighting rebind, followed by one additional rebind
-after at least 0.75 seconds and a positive viewport FPS reading. Idle frames do
-not continuously reapply the sky.
+## 外四主视口性能设置
+
+`start_webrtc_balanced.cmd` 默认启用 `--render-profile adaptive`，以 `--fps` 为目标，默认 60 FPS。主视口启动时使用 DLSS 质量档。它保留输出尺寸和间接光照设置，根据 Kit 主视口的渲染帧率逐级调整 DLSS 内部采样分辨率。性能档下远处的箱号、钢缆等细节可能偏软。需要截图或检查细节时可用 `start_webrtc_balanced.cmd --render-profile quality` 锁定质量档。
+
+桌面版在 **RTG Control → Environment → Adaptive DLSS (60 FPS target)** 切换。原先使用 DLSS Auto 时默认勾选，已指定固定档时需手动勾选。取消后恢复先前档位。在 Kit 里另行指定档位会停止自动调整。该选项只影响外四主视口，独立驾驶、产品展示、Sim2Real 等视口保留各自的配置。
+
+`waisi_performance.py` 每半秒检查一次，启动预热 2 秒。连续 3 次低于目标的 90% 才降低一档，换档后等待 1.5 秒。持续有余量时回升。若帧率受上限约束，稳定达到目标的 98% 约 20 秒后尝试回升，失败时逐步延长间隔。主视口处于短待机模式时暂停调节。网络、编码和客户端解码也会影响浏览器播放帧率。
+
+## 外四水面、大气和环境光
+
+外四的 **RTG Control → Environment → Detailed night lighting (lower FPS)** 可切换夜景采样。默认优先保持操作流畅，勾选后能更清楚地看见远处码头和堆场的光斑。两种模式的灯位、功率和跟钟方式一致。仅在太阳高度低于 +3° 时区分采样设置，通过外四视口的 `omni:rtx:rtpt:lightcache:cached:enabled` 控制。开关只在当前会话内生效。
+
+外四保留近水与远水的几何、水位和泥沙颜色。两块水面共用 `WGQ_Estuary_Water`，由 `waisi_water.py` 在会话层连接 96 米周期的法线贴图，叠加不同方向的长波、短波和风纹。贴图坐标和尾流每秒最多更新 8 次。切换到产品展示等将主视口待机阈值调至 30 帧以内的节能模式时，两者停止更新。水面动画只表现外观，不计算潮位、波浪对船体施力或实时风场。
+
+`waisi_wakes.py` 在 `/World/WaisiRiver` 的两艘拖轮和两艘驳船下生成泡沫网格，隐藏原有静态白点。船位依然由原控制方管理。尾流优先读取船根节点的 `smartPort:speedMps`（Float，米/秒），也可从连续的船位变化估算。没有运动数据的示意船默认按 3.1–4.6 米/秒表现航行状态。要指定停船，可以将速度设为 0。转弯时保留船尾历史轨迹，减速后泡沫逐渐消散。靠泊箱船不参与。没有接入 AIS。
+
+四艘船的动态尾流按批次提交网格、包围盒和纹理坐标。稳态直航的泡沫波形由预计算的谐波分量重建，实际船位变化、转弯和减速依然按轨迹重新计算。每分钟的天空参数一起提交，沿用原有的穹顶材质绑定。
+
+`HarborSky.mdl` 从海平面视角对 1.10–1.52 公里高的云层分四段积分，按密度、光程与太阳方向计算衰减和云体自遮挡。天空穹顶在时间变化时更新，不支持穿云或逐云投射地面阴影。外四从 410 米起叠加低密度距离雾，雾色读取天空的同一组太阳参数。驾驶视口使用相同设置。
+
+`waisi_wear.py` 在船壳局部坐标下铺设按米标定的颜色、法线和粗糙度贴图，锈迹对齐系泊孔，保留水尺和防污漆。20 英尺和 40 英尺货箱的侧板按原型共享贴图，保留屋面、箱号和实例化，同色同规格箱的磨损图样会重复。需要重建纹理时，在有 NumPy、Pillow 的开发环境中运行 `omniverse/scripts/` 下的 `build_estuary_normals.py`、`build_waisi_wear.py` 和 `build_waisi_foam.py`。运行时无需生成。
+
+外四主视口和驾驶视口的 RTX 实时路径追踪使用 4 次反弹上限，半光泽反射的粗糙度阈值为 0.5。每台岸桥门架下增加一块 18 × 16 米的向上漫反射补光面，模拟作业灯照在路面后的暖色反光。它按门架灯强度的 20% 同步调光，仅用于视觉近似。
+
+`waisi_crane_lighting.py` 根据外四 CAD 尺寸布设大梁、门架、小车灯和红色标志灯。普通岸桥的灯跟随对应节点，实例化预览在更新照明时同步位置。灯光亮度、色温和位置用于视觉模拟，未经现场照度标定。`waisi_horizon.py` 在原有远景陆地上延续物流园建筑轮廓，加入船窗、园区窗光和夜间环境补光。新增建筑位于测绘作业区之外，仅作示意，归入驾驶碰撞索引已排除的装饰组。
+
+使用带 OpenUSD 绑定的 Python 运行 `tests/test_waisi_water_usd.py`、`tests/test_waisi_wakes_usd.py`、`tests/test_waisi_wear_usd.py` 和 `tests/test_waisi_crane_lighting_usd.py` 可检查水面材质与几何、转向和停船、材质绑定、夜间发光、远景范围、灯位跟随和会话隔离。
+
+## 经典港区光照与历史验证
 
 Clear weather uses `omniverse/materials/HarborSky.mdl`, a lightweight analytic
 approximation with a blue zenith, pale horizon haze, low-sun warmth, twilight

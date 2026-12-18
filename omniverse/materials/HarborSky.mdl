@@ -3,64 +3,93 @@ import ::df::*;
 import ::math::*;
 import ::base::*;
 
-// Smooth deterministic noise, evaluated only when the dome is baked.
-float harbor_hash(float3 p) = let {
-    float n = math::sin(math::dot(p,float3(127.1,311.7,74.7)))*43758.5453;
-} in n-math::floor(n);
-float harbor_noise(float3 p) = let {
-    float3 i=math::floor(p);
-    float3 f=p-i;
-    float3 u=f*f*(float3(3.0)-2.0*f);
-    float a=math::lerp(harbor_hash(i),harbor_hash(i+float3(1,0,0)),u.x);
-    float b=math::lerp(harbor_hash(i+float3(0,1,0)),harbor_hash(i+float3(1,1,0)),u.x);
-    float c=math::lerp(harbor_hash(i+float3(0,0,1)),harbor_hash(i+float3(1,0,1)),u.x);
-    float d=math::lerp(harbor_hash(i+float3(0,1,1)),harbor_hash(i+float3(1,1,1)),u.x);
-} in math::lerp(math::lerp(a,b,u.y),math::lerp(c,d,u.y),u.z);
-float harbor_fbm(float3 p) =
-    .53*harbor_noise(p)+.27*harbor_noise(p*2.03+float3(13.2,7.1,2.8))+
-    .13*harbor_noise(p*4.11+float3(4.6,19.3,7.5))+
-    .07*harbor_noise(p*8.23+float3(17.4,3.1,11.8));
+import ::tex::*;
+
+float harbor_density(uniform texture_2d tile, float2 uv) =
+    tex::lookup_float3(tile, uv, tex::wrap_repeat, tex::wrap_repeat).x;
+
 float harbor_ease(float lo,float hi,float value) = let {
     float t=math::clamp((value-lo)/(hi-lo),0.0,1.0);
 } in t*t*(3.0-2.0*t);
+
+// The dome is baked from sea level. Integrate a 420 m thick layer above
+// 1.1 km. For a shallow ray, altitude = range * p.y + range^2 / (2 R).
+// The rationalized root keeps the far limit finite at the horizon.
+// Each segment returns (view transmittance, premultiplied sunlit fraction).
+float2 harbor_cloud_step(uniform texture_2d tile, float2 uv, float base_density,
+                         float segment_depth, uniform float3 sun, uniform float h) = let {
+    // Sample distinct, sheared eddies in each stratum. Repeating one
+    // field at several altitudes produces comb-like streaks at grazing angles.
+    float eddy = harbor_density(tile,2.93*uv + float2(.48+.53*h,.61-.31*h));
+    float billow = base_density + .48*(eddy-.5);
+    uniform float profile = .17*(2.*h-1.)*(2.*h-1.) + .075*h;
+    float rho = harbor_ease(.43,.81,billow-profile);
+    float trans = math::exp(-segment_depth*rho);
+    // One coarse midpoint probe toward the sun per interval. Thin edges
+    // see the source through a shorter path than the cloud's underside.
+    uniform float path_km = math::min(.84,.42*(1.-h)/math::max(sun.y,.10));
+    uniform float2 toward = .5*path_km*float2(sun.x/26.,sun.z/34.);
+    float shadow = harbor_ease(.38,.86,harbor_density(tile,uv+toward)-.075*h);
+    float direct = math::exp(-1.25*rho - 2.45*path_km*shadow);
+} in float2(trans,(1.-trans)*direct);
+
+float2 harbor_over(float2 a, float2 b) = float2(a.x*b.x,a.y+a.x*b.y);
 
 export material HarborSky(
     uniform float elevation = 65.0,
     uniform float azimuth = -38.0,
     uniform float twilight = 0.0,
     uniform float daylight = 1.0,
-    uniform float cloud_phase = 0.0
+    uniform float cloud_phase = 0.0,
+    uniform texture_2d cloud_map = texture_2d()
 ) = let {
     base::texture_coordinate_info uvw = base::coordinate_source(base::texture_coordinate_object, 0);
     float3 p = math::normalize(float3(uvw.position.x, uvw.position.z, -uvw.position.y));
     uniform float el = math::radians(math::max(elevation, 0.5));
     uniform float az = math::radians(azimuth);
     uniform float3 sun = float3(math::sin(az)*math::cos(el), math::sin(el), math::cos(az)*math::cos(el));
-    float horizon = math::exp(-math::abs(p.y)*7.0);
-    float glow = math::pow(math::max(0.0, math::dot(math::normalize(float3(p.x,0.001,p.z)), math::normalize(float3(sun.x,0.001,sun.z)))), 3.0);
-    uniform float low_sun = math::clamp(1.0-elevation/25.0, 0.0, 1.0);
-    color zenith = math::lerp(color(0.5,1.1,2.2), color(0.35,0.65,1.25), low_sun*0.4);
-    color haze = math::lerp(color(2.1,2.5,2.8), color(2.9,1.65,0.75), low_sun*glow*0.7);
-    color physical = 0.55*math::lerp(zenith, haze, math::exp(-math::abs(p.y)*4.0));
-    color night = color(0.016,0.025,0.043) + horizon*color(0.018,0.022,0.028);
-    color dusk = night + 1.5*twilight*(color(0.035,0.06,0.13) + horizon*(color(0.20,0.10,0.07)+glow*color(0.5,0.16,0.035)));
-    color clear = math::lerp(dusk, physical, daylight);
+    float horizon=math::exp(-math::abs(p.y)*7.0);
+    float mu=math::clamp(math::dot(p,sun),0.,1.);
+    float glow=math::pow(mu,4.);
+    float warm=1.-harbor_ease(1.,22.,elevation);
+    color zenith=math::lerp(color(.105,.32,.84),color(.13,.20,.43),warm);
+    color haze=math::lerp(color(1.03,1.27,1.55),color(1.65,.70,.24),warm*(.35+.65*glow));
+    color physical=math::lerp(zenith,haze,math::exp(-math::abs(p.y)*4.5));
+    color night=color(.018,.031,.063)+horizon*color(.034,.035,.045);
+    color dusk=night+twilight*(color(.055,.095,.21)+horizon*(color(.31,.13,.095)+glow*color(1.05,.30,.065)));
+    // A narrow solar core on the axis of the DistantLight, surrounded by
+    // a broader forward-scattering lobe. Direct shadows still use one sun.
+    color beam=math::lerp(color(1.,.91,.72),color(1.,.48,.13),warm);
+    float scatter=.93*math::pow(mu,10.)+3.9/math::pow(1.+170.*(1.-mu),1.45);
+    color clear=math::lerp(dusk,physical,daylight)+beam*scatter*harbor_ease(-3.,7.,elevation);
 
-    // Project onto a high cloud deck: scale falls towards the horizon, while
-    // haze conceals the far edge. Periodic drift makes 00:00 and 24:00 match.
-    float3 drift=float3(.8*math::cos(cloud_phase),.8*math::sin(cloud_phase),0.0);
-    float3 q=float3(p.x,p.z,.35)/math::max(p.y+.12,.16)*2.1+drift;
-    float n=harbor_fbm(q);
-    float density=harbor_ease(.47,.66,n);
-    float cloud=density*harbor_ease(.015,.14,p.y)*.93;
-    float shade=harbor_ease(.53,.75,n);
-    float rim=math::pow(math::max(0.0,math::dot(p,sun)),6.0)*(1.0-shade);
-    color cloud_base=math::lerp(color(1.45,1.52,1.6),color(.55,.64,.76),shade);
-    color warm_cloud=math::lerp(color(.58,.42,.38),color(1.65,.88,.36),glow)*(.7+.3*rim);
-    color day_cloud=math::lerp(cloud_base,warm_cloud,low_sun*.78);
-    color night_cloud=color(.009,.014,.023)+horizon*color(.008,.009,.012);
-    color twilight_cloud=night_cloud+twilight*(color(.08,.06,.09)+glow*color(.6,.20,.055));
-    color lit_cloud=math::lerp(twilight_cloud,day_cloud,daylight);
-    color radiance=math::lerp(clear,lit_cloud,cloud);
+    // Integrate four 105 m segments, with a common large-scale weather
+    // field sampled at the centre of the layer. Shorten the horizontal
+    // footprint of the fine field towards the horizon to limit aliasing.
+    uniform float2 drift=float2(.97957,.74232)+.075*float2(math::cos(cloud_phase),math::sin(cloud_phase));
+    float slope=math::sqrt(p.y*p.y+.000314*1.31);
+    float ray_km=2.62/(math::max(p.y,0.)+slope);
+    float2 xy=float2(p.x/26.,p.z/34.);
+    float2 center=xy*ray_km+drift;
+    float density=harbor_density(cloud_map,center);
+    float2 dx=xy*(.0525/math::max(slope,.34));
+    float depth=.41/math::max(slope,.27);
+    float2 low=harbor_over(harbor_cloud_step(cloud_map,center-3.*dx,density,depth,sun,.125),
+                           harbor_cloud_step(cloud_map,center-dx,density,depth,sun,.375));
+    float2 high=harbor_over(harbor_cloud_step(cloud_map,center+dx,density,depth,sun,.625),
+                            harbor_cloud_step(cloud_map,center+3.*dx,density,depth,sun,.875));
+    float2 volume=harbor_over(low,high);
+    float air=.95*harbor_ease(.02,.153,p.y);
+    float cloud=air*(1.-volume.x);
+    float phase=.23+.47*glow+1.45/(1.+48.*(1.-mu));
+    color ambient_day=math::lerp(color(.54,.63,.76),color(.33,.25,.27),warm);
+    color ambient_night=color(.012,.019,.033)+horizon*color(.013,.014,.018);
+    color ambient_dusk=ambient_night+twilight*(color(.077,.081,.15)+glow*color(.21,.082,.034));
+    color diffuse=math::lerp(ambient_dusk,ambient_day,daylight);
+    color direct_day=beam*(1.06+1.32*phase);
+    color direct_dusk=twilight*color(.86,.27,.092)*(.28+.74*phase);
+    color lit=diffuse*cloud+math::lerp(direct_dusk,direct_day,daylight)*(air*volume.y);
+    float core=harbor_ease(.999965,.999990,mu)*harbor_ease(-.3,1.5,elevation);
+    color radiance=(clear+color(32.,24.,13.)*core)*(1.-cloud)+lit;
 } in material(surface: material_surface(emission: material_emission(
     emission: df::diffuse_edf(), intensity: radiance)));

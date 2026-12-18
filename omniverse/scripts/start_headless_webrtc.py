@@ -259,7 +259,9 @@ async def start() -> None:
             try:
                 viewport = shared_viewport()
                 path = viewport.render_product_path if viewport is not None else None
-                return bool(path) and sync_stream_background(context.get_stage(), path)
+                stage = context.get_stage()
+                if path and sync_stream_background(stage, path):
+                    return stage.GetPrimAtPath(path).GetAttribute("omni:rtx:background:source:type").Get()
             except RuntimeError:
                 # A viewport can be between render products during resize.
                 return False
@@ -299,10 +301,13 @@ async def start() -> None:
         if render_profile in PACED_RENDER_PROFILES:
             viewport = shared_viewport()
             product_path = viewport.render_product_path if viewport is not None else None
-            if not stream.apply_balanced_render_profile(context.get_stage(), product_path, dlss_mode=render_profile,
+            initial_mode = "quality" if render_profile == "adaptive" else render_profile
+            if not stream.apply_balanced_render_profile(context.get_stage(), product_path, dlss_mode=initial_mode,
                                                        iecs_primary=iecs_primary, edge_jobs=bool(config.get("start_edge_jobs") or config.get("start_aiv_scale"))):
                 print("[Smart Port Headless] RTX profile skipped: viewport or required RTX settings unavailable")
                 render_profile = "scene"
+        from waisi_performance import STREAM_TARGET
+        settings.set_int(STREAM_TARGET, config["target_fps"] if render_profile == "adaptive" else 0)
         window = omni.appwindow.get_default_app_window()
         actual = (window.get_width(), window.get_height())
         if actual != requested:
@@ -320,12 +325,13 @@ async def start() -> None:
                 if uses_rtg220(stage):
                     from smartport.agent_panel.runtime_catalog import INITIAL_LIVE_RTG_VIEW_SETTING
 
-                    frame_live_rtg = lambda: settings.set_string(INITIAL_LIVE_RTG_VIEW_SETTING, DEVICE)
+                    def frame_live_rtg():
+                        settings.set_string(INITIAL_LIVE_RTG_VIEW_SETTING, DEVICE)
             else:
                 from rtg_twin_state_receiver import start_live_driver
 
                 start_live_driver()
-        sky_ready = sync_shared_sky()
+        sky_source = sync_shared_sky()
         await app.next_update_async()
         viewport = shared_viewport()
         render_state = stream.read_stream_render_quality(context.get_stage(), viewport.render_product_path if viewport else None)
@@ -357,7 +363,7 @@ async def start() -> None:
                   "iecs_primary": iecs_primary,
                   "fabric_scene_delegate": bool(settings.get("/app/useFabricSceneDelegate")),
                   "render_profile": render_profile, "rtx_viewport": render_state,
-                  "sky_background": "color" if sky_ready else "scene",
+                  "sky_background": sky_source or "scene",
                   "viewer_url": f"http://localhost:{config['http_port']}"}
         status_path.write_text(json.dumps(status, indent=2), encoding="utf-8")
         print("[Smart Port Headless] Ready:", json.dumps(status))

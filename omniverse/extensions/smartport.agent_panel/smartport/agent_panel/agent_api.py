@@ -94,7 +94,7 @@ _NUMBER = {"type": "number"}
 TOOLS: tuple[dict[str, Any], ...] = (
     _tool(
         "get_scene_status",
-        "Read the active USD stage, current environment/time, and primary RTG positions.",
+        "Read the active USD stage, environment, scene hour, whether lighting follows Beijing time, and primary RTG positions.",
     ),
     _tool(
         "get_bay_inventory",
@@ -119,8 +119,11 @@ TOOLS: tuple[dict[str, Any], ...] = (
     ),
     _tool(
         "set_time_of_day",
-        "Set the Smart Port 24-hour lighting clock. Hour must be between 0 and 24.",
-        {"hour": {"type": "number", "minimum": 0, "maximum": 24}},
+        "Set hour to 'auto' to follow Beijing time and switch streetlights automatically, or 0 to 24 for a fixed lighting preview.",
+        {"hour": {"anyOf": [
+            {"type": "number", "minimum": 0, "maximum": 24},
+            {"type": "string", "enum": ["auto"]},
+        ]}},
         ("hour",),
     ),
     _tool(
@@ -493,6 +496,8 @@ def validate_tool_arguments(name: str, arguments: Mapping[str, Any]) -> dict[str
             raise ValueError("mode must be day, night, rain, or fog")
         return {"mode": mode}
     if name == "set_time_of_day":
+        if args.get("hour") == "auto":
+            return {"hour": "auto"}
         hour = _finite_number(args.get("hour"), "hour")
         if not 0 <= hour <= 24:
             raise ValueError("hour must be between 0 and 24")

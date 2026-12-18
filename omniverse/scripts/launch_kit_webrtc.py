@@ -13,7 +13,7 @@ from spectator_stream import SPECTATOR_SIGNAL_PORTS, SPECTATOR_TARGET_FPS
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PACED_RENDER_PROFILES = ("balanced", "performance", "quality")
+PACED_RENDER_PROFILES = ("balanced", "performance", "quality", "adaptive")
 
 
 def balanced_run_loop_settings(fps: int) -> dict[str, bool | int | str]:
@@ -171,7 +171,8 @@ def main() -> int:
     if speech_python.is_file():
         try:
             speech=subprocess.run([str(speech_python),str(PROJECT_ROOT/'services/local_speech/manage.py'),'start'],cwd=PROJECT_ROOT,capture_output=True,timeout=45,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-            if speech.returncode:print('Local speech service was not started; the viewer will show its availability.')
+            if speech.returncode:
+                print('Local speech service was not started; the viewer will show its availability.')
         except (OSError,subprocess.TimeoutExpired):
             print('Local speech service is unavailable; continuing the WebRTC startup.')
     run_dir = PROJECT_ROOT / ".cache/webrtc-headless" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")

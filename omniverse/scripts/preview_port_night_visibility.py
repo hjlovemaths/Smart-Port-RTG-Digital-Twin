@@ -28,7 +28,7 @@ async def run():
   for key in ('inputs:intensity','smartPort:unscaledLampIntensity'):
    attr=fill.GetAttribute(key)
    if attr: attr.Clear()
- saved_mode,saved_hour=w.current_environment_mode(s),tod.current_hour(s)
+ saved_mode,saved_hour,saved_live=w.current_environment_mode(s),tod.current_hour(s),tod.follows_clock(s)
  report={'resolution':list(vp.resolution),'views':{}}
  try:
   with Usd.EditContext(s,s.GetSessionLayer()):
@@ -55,7 +55,7 @@ async def run():
     report['views'][name][state]={'native_mean':sum(samples)/len(samples),'native_min':min(samples),'framegen_multipliers':sorted(set(multi)),'displayed_mean':sum(a*b for a,b in zip(samples,multi))/len(samples)}
     await capture_viewport_to_file(vp,str(OUT/(name+'_'+state+'.png'))).wait_for_result()
  finally:
-  s.UnmuteLayer(layer); w.apply_environment_mode(s,saved_mode); tod.apply_time(s,saved_hour); vp.camera_path=original_camera
+  s.UnmuteLayer(layer); w.apply_environment_mode(s,saved_mode); tod.restore_time(s,saved_hour,saved_live); vp.camera_path=original_camera
   for _ in range(10): await app.next_update_async()
   # Kit writes camera exposure opinions into the root even for a session camera.
   # Remove only this temporary review camera's specs after rebinding the viewport.

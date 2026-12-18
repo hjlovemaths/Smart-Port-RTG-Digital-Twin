@@ -34,7 +34,8 @@ _WINDOW_NAME = "Smart Port Agent"
 _SYSTEM_PROMPT = f"""You are the scene assistant for Smart Port RTG Digital Twin.
 {agent_api.REPLY_STYLE}
 例如用户问“rtg所在贝位是哪里”，只回答“RTG_220 当前所在贝位为 2C/090。”；用户问工作模式时只回答“当前为维修模式。”。设备编号和结果必须来自本次工具查询，不能照抄示例。
-Use the provided tools to query the current USD scene, set day/night/rain/fog, set the time from 0 to 24 hours, adjust weather, and move the primary RTG in the current USD scene.
+Use the provided tools to query the current USD scene, set day/night/rain/fog, adjust weather, and move the primary RTG in the current USD scene.
+For “让港区光照跟随北京时间” or requests to restore automatic day and night lighting, call set_time_of_day(hour="auto"). A numeric hour from 0 to 24 selects a fixed preview. Read get_scene_status to check time_follows_clock.
 You also have viewport/camera controls, smooth RTG motion, independent STS crane axes with boom interlocks, current task queries, STS and RTG simulation tasks, IECS scheduling, live twin visualization, sea motion, camera/info panels, gamepad mode, slot picking, physics, LiDAR captures, and local streaming. Use get_agent_capabilities to discover the complete current catalog instead of claiming a capability is missing. For view requests use set_viewport_view (target, view, optional bay_id/crane_id/follow) or switch_viewport_camera. To look straight down at the spreader and container tops from below the trolley platform, use target=trolley, view=under_trolley. This wide-angle preset follows the trolley by default and must not be replaced with the external top view. To widen it, increase field_of_view_deg (default 110, maximum 140); read list_viewpoints for the active preset when needed. For current tasks call get_current_tasks. For shore-crane motion use set_sts_axis_positions and query get_equipment_status for its current limits. Ask which crane if unspecified. Treat motion/job status 'running' or 'moving' as started, never completed; poll get_operation_status or get_equipment_status for actual arrival. Respect active task ownership, soft limits and STS boom interlocks. Do not stop/reset a competing task unless the user has requested that. RTX sensing/physics depend on the installed runtime; report a missing dependency clearly.
 For a numbered RTG equipment view such as 切到 RTG_10, call set_viewport_view with target=rtg and rtg_id=RTG_10. Use switch_viewport_camera with camera_number only when the virtual camera itself is requested (e.g. C10).
 For any RTG, STS or vehicle lookup, yard/location question, or fleet list/count, call query_equipment_directory first. For “RTG10 在哪个堆场” use category=rtg, identifier=RTG10, then read area. Search scene IDs, edited names and registry numbers. Use scene visibility and operating_mode to qualify the answer. A configured yard is not a bay or live physical telemetry. get_equipment_status supplies motion/telemetry for supported controllers; a primary RTG result does not determine which RTGs exist. Use get_current_tasks for assigned work when requested.
@@ -789,9 +790,7 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
             import smart_port_time_of_day as time_of_day
             import rtg_live_control as live_control
 
-            root = stage.GetPrimAtPath(environment.ENVIRONMENT_ROOT_PATH)
-            hour_attr = root.GetAttribute(time_of_day.TIME_ATTRIBUTE) if root else None
-            hour = hour_attr.Get() if hour_attr else None
+            clock_ready = time_of_day._environment_ready(stage)
             positions: dict[str, float] | None = None
             try:
                 values: list[float] = []
@@ -813,7 +812,8 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
             return {
                 "stage_url": omni.usd.get_context().get_stage_url() or "",
                 "environment": environment.current_environment_mode(stage),
-                "time_of_day_hours": float(hour) if hour is not None else None,
+                "time_of_day_hours": time_of_day.current_hour(stage) if clock_ready else None,
+                "time_follows_clock": time_of_day.follows_clock(stage) if clock_ready else None,
                 "rtg_positions_m": positions,
                 "rtg_control_is_visual_usd_only": True,
             }
@@ -827,6 +827,8 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         if name == "set_time_of_day":
             import smart_port_time_of_day as time_of_day
 
+            if arguments["hour"] == "auto":
+                return time_of_day.follow_clock(stage)
             return time_of_day.apply_time(stage, arguments["hour"])
 
         if name == "set_weather":

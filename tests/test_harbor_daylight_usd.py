@@ -58,6 +58,13 @@ class DaylightUSDTests(unittest.TestCase):
             shader = UsdShade.Shader(self.stage.GetPrimAtPath(harbor.SKY_MATERIAL+'/Shader'))
             self.assertAlmostEqual(shader.GetInput('daylight').Get(), profile['sky_daylight'], places=5)
             self.assertAlmostEqual(shader.GetInput('cloud_phase').Get(), (hour % 24) / 24 * 6.283185307179586, places=5)
+            # The slab integrates linear densities. sRGB decoding would
+            # move the cloud field below the extinction threshold.
+            density = shader.GetInput('cloud_map')
+            self.assertEqual(density.GetAttr().GetColorSpace(), 'raw')
+            self.assertTrue(Path(density.Get().path).is_file())
+            self.assertAlmostEqual(shader.GetInput('elevation').Get(), profile['elevation'], places=4)
+            self.assertAlmostEqual(shader.GetInput('azimuth').Get(), profile['rotation'][2], places=4)
             asset = shader.GetSourceAsset('mdl')
             self.assertTrue(Path(asset.path).is_file())
             self.assertEqual(shader.GetSourceAssetSubIdentifier('mdl'), 'HarborSky')

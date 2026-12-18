@@ -1,10 +1,12 @@
-"""Lightweight analytic sky and distant water; no animated volumetric clouds."""
+"""Harbor daylight, dome-baked cloud volume and estuary viewport settings."""
 from pathlib import Path
 import hashlib
 from functools import lru_cache
 
 SKY_MATERIAL = '/World/Environment/Looks/HarborProceduralSky'
+SKY_SOURCE = Path(__file__).resolve().parents[1] / 'materials/HarborSky.mdl'
 SKY_LIGHT = '/World/Environment/ProceduralDome'
+NIGHT_DETAIL = 'smartPort:detailedNightLighting'
 OCEAN = '/World/Environment/DistantOcean'
 SEA = '/World/PortAndRTG/CODEx_showcase_inside_circular_sea_surface/CODEx_showcase_inside_circular_sea_surface_mesh_001'
 
@@ -34,6 +36,8 @@ def _fade_lamps(stage, profile, clear):
     from pxr import Usd, Sdf
     import smart_port_environment as w
     scale = lamp_scale(profile['daylight'], clear)
+    if clear and 'lamp_fraction' in profile:
+        scale = .7 * profile['lamp_fraction']
     for path in (w.NIGHT_STREET_LIGHTS_PATH, *w.RTG_LED_NIGHT_ROOT_PATHS, *w.sts_night_light_paths(stage)):
         root = stage.GetPrimAtPath(path)
         if not root:
@@ -54,17 +58,17 @@ def _fade_lamps(stage, profile, clear):
                 base = prim.CreateAttribute('smartPort:unscaledLampIntensity', Sdf.ValueTypeNames.Float)
                 base.Set(intensity.Get())
             target = base.Get() * scale
-            if intensity.Get() != target:
+            if abs(intensity.Get() - target) > 1e-7 * abs(target):
                 intensity.Set(target)
 
 
 def configure(stage, profile, enabled):
-    from pxr import Gf, Sdf, UsdGeom, UsdShade, Vt
+    from pxr import UsdShade
     import smart_port_environment as w
     dome = stage.GetPrimAtPath(w.DAY_SKY_PATH)
-    binding = UsdShade.MaterialBindingAPI.Apply(dome)
     _fade_lamps(stage, profile, enabled)
     if not enabled:
+        binding = UsdShade.MaterialBindingAPI.Apply(dome)
         binding.GetDirectBindingRel().SetTargets([])
         other = stage.GetPrimAtPath(SKY_LIGHT)
         if other:
@@ -73,26 +77,50 @@ def configure(stage, profile, enabled):
     other = stage.GetPrimAtPath(SKY_LIGHT)
     if other:
         w._set_attribute(other, 'visibility', 'invisible', 'Token')
+    bind_sky(stage, dome, profile, SKY_MATERIAL)
+    _configure_water_and_viewports(stage)
+
+
+def bind_sky(stage, dome, profile, material_path, intensity=400.):
+    """Use the same sky on each layout, keeping materials under its own root."""
+    from pxr import Sdf, UsdShade
+    import smart_port_environment as w
+    binding = UsdShade.MaterialBindingAPI.Apply(dome)
     w._set_attribute(dome, 'visibility', 'inherited', 'Token')
     w._set_attribute(dome, 'xformOpOrder', ['xformOp:rotateXYZ'], 'TokenArray')
-    source = Path(__file__).resolve().parents[1]/'materials/HarborSky.mdl'
+    source = SKY_SOURCE
     asset_path = _cached_sky_asset(str(source), source.stat().st_mtime_ns)
-    if not stage.GetPrimAtPath(SKY_MATERIAL):
-        material = UsdShade.Material.Define(stage, SKY_MATERIAL)
-        shader = UsdShade.Shader.Define(stage, SKY_MATERIAL+'/Shader')
+    if not stage.GetPrimAtPath(material_path):
+        material = UsdShade.Material.Define(stage, material_path)
+        shader = UsdShade.Shader.Define(stage, material_path+'/Shader')
         shader.CreateImplementationSourceAttr('sourceAsset')
         shader.SetSourceAsset(Sdf.AssetPath(asset_path), 'mdl')
         shader.SetSourceAssetSubIdentifier('HarborSky', 'mdl')
         shader.CreateOutput('out', Sdf.ValueTypeNames.Token)
         material.CreateSurfaceOutput('mdl').ConnectToSource(shader.ConnectableAPI(), 'out')
-    shader = UsdShade.Shader(stage.GetPrimAtPath(SKY_MATERIAL+'/Shader'))
+    shader = UsdShade.Shader(stage.GetPrimAtPath(material_path+'/Shader'))
     if shader.GetSourceAsset('mdl').path != asset_path:
         shader.SetSourceAsset(Sdf.AssetPath(asset_path), 'mdl')
+    density = shader.CreateInput('cloud_map', Sdf.ValueTypeNames.Asset)
+    density.GetAttr().SetColorSpace('raw')
+    density.Set(Sdf.AssetPath((source.parent / 'textures/harbor_cloud_density.png').as_posix()))
+    # On the minute tick publish the new sky in one change notice. Keep
+    # all stage queries and initial schema creation outside the Sdf block.
+    target = stage.GetEditTarget()
+    updates = []
     for name, val in (('elevation', profile['elevation']), ('azimuth', profile['rotation'][2]),
                       ('twilight', profile['twilight']), ('daylight', profile['sky_daylight']),
                       ('cloud_phase', (profile['hour'] % 24.) / 24. * 6.283185307179586)):
-        shader.CreateInput(name, Sdf.ValueTypeNames.Float).Set(val)
-    binding.Bind(UsdShade.Material(stage.GetPrimAtPath(SKY_MATERIAL)))
+        spec = target.GetAttributeSpecForScenePath(shader.GetPath().AppendProperty('inputs:' + name))
+        if spec:
+            updates.append((spec, val))
+        else:
+            shader.CreateInput(name, Sdf.ValueTypeNames.Float).Set(val)
+    with Sdf.ChangeBlock():
+        for spec, val in updates:
+            spec.default = val
+    if binding.GetDirectBindingRel().GetTargets() != [Sdf.Path(material_path)]:
+        binding.Bind(UsdShade.Material(stage.GetPrimAtPath(material_path)))
     w._set_attribute(dome, 'light:materialSyncMode', 'noMaterialResponse', 'Token')
     # MDL supplies the baked dome radiance. A simultaneously authored texture
     # can override that bake. The shader already converts Z-up into Y-up.
@@ -101,7 +129,55 @@ def configure(stage, profile, enabled):
     w._set_attribute(dome, 'inputs:color', (1.,1.,1.), 'Color3f')
     # The MDL already attenuates radiance through dusk/night. Multiplying by
     # the texture-fallback curve a second time crushed the sky to black.
-    w._set_attribute(dome, 'inputs:intensity', 400., 'Float')
+    w._set_attribute(dome, 'inputs:intensity', intensity, 'Float')
+
+
+def configure_sky_product(prim, *, estuary=False):
+    import smart_port_environment as w
+    w._set_attribute_if_changed(prim, 'omni:rtx:lights:visibilityOverride', 'perLight', 'Token')
+    w._set_attribute_if_changed(prim, 'omni:rtx:background:source:type', 'domeLight', 'Token')
+    w._set_attribute_if_changed(prim, 'omni:rtx:lights:dome:bakingResolution', 1024, 'Int')
+    w._set_attribute_if_changed(prim, 'omni:rtx:domeLight:baking:spp', 1, 'Int')
+    w._set_attribute_if_changed(prim, 'omni:rtx:fog:enabled', estuary, 'Bool')
+    if estuary:
+        # RTPT's third bounce enables diffuse interreflection. Give the
+        # shaded hull/gantry one more bounce and resolve semi-gloss paint
+        # before switching to the coarse reflection cache. Keep the app's
+        # global settings and other scene products untouched.
+        w._set_attribute_if_changed(prim, 'omni:rtx:rtpt:maxBounces', 4, 'Int')
+        w._set_attribute_if_changed(prim, 'omni:rtx:rtpt:maxRoughness', .5, 'Float')
+        _estuary_haze(prim)
+
+
+def _estuary_haze(product):
+    """Keep near cranes clear. Match distant air to the shared dome, even in driver views."""
+    from pxr import Gf
+    import smart_port_environment as w
+    shader = product.GetStage().GetPrimAtPath(w.WAISI_DAYLIGHT_PATH + '/Looks/HarborProceduralSky/Shader')
+    day = w._get_attribute_value(shader, 'inputs:daylight', 1.)
+    twilight = w._get_attribute_value(shader, 'inputs:twilight', 0.)
+    angle = w._get_attribute_value(shader, 'inputs:elevation', 65.)
+    # The RTPT many-light cache resolves distant pools more clearly, but
+    # costs several times more on the test GPU when all 403 lamps are lit.
+    root = product.GetStage().GetPrimAtPath(w.WAISI_DAYLIGHT_PATH)
+    detail = w._get_attribute_value(root, NIGHT_DETAIL, False)
+    w._set_attribute_if_changed(product, 'omni:rtx:rtpt:lightcache:cached:enabled', angle >= 3. or detail, 'Bool')
+    low = max(0., min(1., 1. - angle / 22.))
+    tint = Gf.Vec3f(.52, .65, .78) * (1. - low) + Gf.Vec3f(.89, .54, .28) * low
+    dusk = Gf.Vec3f(.012, .021, .043) + Gf.Vec3f(.27, .14, .12) * twilight
+    for key, value, kind in (
+        ('color', dusk * (1. - day) + tint * day, 'Color3f'),
+        ('colorIntensity', 1., 'Float'),
+        ('distanceDensity', .078125, 'Float'),
+        ('start:distance', 410., 'Float'), ('endDist', 3450., 'Float'),
+        ('height:density', 0., 'Float'), ('zUp:enabled', True, 'Bool'),
+    ):
+        w._set_attribute_if_changed(product, 'omni:rtx:fog:' + key, value, kind)
+
+
+def _configure_water_and_viewports(stage):
+    from pxr import Gf, Sdf, UsdGeom, UsdShade, Vt
+    import smart_port_environment as w
     normal = stage.GetPrimAtPath('/World/Environment/Looks/HarborWater/NormalTexture')
     if normal:
         w._set_attribute(normal, 'inputs:scale', (.35,.35,2.,1.), 'Float4')
@@ -136,15 +212,9 @@ def configure(stage, profile, enabled):
         surface.CreateInput('metallic', Sdf.ValueTypeNames.Float).Set(0.)
         water.CreateSurfaceOutput().ConnectToSource(surface.ConnectableAPI(), 'surface')
         UsdShade.MaterialBindingAPI.Apply(stage.GetPrimAtPath(OCEAN)).Bind(water)
-    # SimpleFog also obscures the entire sky. The analytic sky provides its
-    # own horizon haze; keep volumetric fog reserved for weather presets.
     for prim in stage.Traverse():
         if prim.GetTypeName() == 'RenderProduct':
             # Discard the session-only mesh-light diagnostic override from
             # earlier previews; retain the scene's authored rendering policy.
             w._clear_attribute(prim, 'omni:rtx:meshlights:enabled')
-            w._set_attribute(prim, 'omni:rtx:lights:visibilityOverride', 'perLight', 'Token')
-            w._set_attribute(prim, 'omni:rtx:background:source:type', 'domeLight', 'Token')
-            w._set_attribute(prim, 'omni:rtx:lights:dome:bakingResolution', 1024, 'Int')
-            w._set_attribute(prim, 'omni:rtx:domeLight:baking:spp', 1, 'Int')
-            w._set_attribute(prim, 'omni:rtx:fog:enabled', False, 'Bool')
+            configure_sky_product(prim)

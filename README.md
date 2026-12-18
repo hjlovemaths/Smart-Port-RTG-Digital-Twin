@@ -15,7 +15,7 @@
 | AIV 动态调度与大规模优化 | 双击 `start_iecs_high_fps.cmd`，在 IECS 网页选择「AIV 调度」。可操作外四实景车队，或对比百车千票的两种派车策略 | [网页操作](omniverse/docs/IECS_RUN.md#AIV-动态调度中心)、[算法和验证](omniverse/docs/AIV_PLANNING.md#大规模调度优化) |
 | 实时数据与库存 | PLC／任务消息转 TwinState，按最新有效任务箱区图校准库存并重绘 | [实时服务](services/README.md)、[库存与对位说明](omniverse/docs/RTG_LIVE_DIAGNOSTICS.md) |
 | 第三方 ZMQ 控制 | 5515 接收 RTG 运动指令，5516 发布参数与结果；可选箱面防撞、锁箱联锁及 PhysX 抓放箱 | [启动、协议与客户端](omniverse/docs/RTG_PLC_ZMQ.md)、[最新控制命令核对](omniverse/docs/RTG_PLC_COMMAND_AUDIT.md) |
-| 环境与画面 | 时间、昼夜、四档雨天、雾天、港区照明、海面与船舶运动、WebRTC | [时间与光照](doc/time_of_day.md)、[雨天](doc/rain_modes.md)、[雾天](doc/fog_modes.md) |
+| 环境与画面 | 跟随北京时间昼夜变化、按太阳高度自动开关路灯、手动预览、四档雨天、雾天、海面与船舶运动、WebRTC | [时间与光照](doc/time_of_day.md)、[雨天](doc/rain_modes.md)、[雾天](doc/fog_modes.md) |
 | 集卡驾驶员 | 独立驾驶员登录，01号集卡键盘驾驶、内外跟随视角、碰撞停车与落海复位 | [账号与驾驶操作](omniverse/docs/TRUCK_DRIVER.md) |
 | RTG驾驶员 | 独立RTG登录，140°下视跟随、F调视野、V切视角和键盘轴控制；可与集卡同时操作 | [RTG账号与操作](omniverse/docs/RTG_DRIVER.md) |
 | STS驾驶员 | STS_01独立登录、视角及键盘轴控制 | [STS账号与操作](omniverse/docs/STS_DRIVER.md) |
@@ -727,8 +727,8 @@ IECS 账号单人运行五单联动或 76 台五类作业时，双击 `start_iec
 
 **多账号 1080p 启动**　保存场景并关闭当前 Kit 后，运行根目录的
 `start_webrtc_balanced.cmd`，管理画面为 `1920×1080`，目标帧率为 60 FPS。
-浏览器打开 `http://localhost:8011/`。共享视口使用 DLSS 质量档和异步材质加载，关闭景深、运动模糊与插帧。
-需要减少 GPU 负载时，运行 `start_webrtc_balanced.cmd --render-profile balanced` 切回平衡档。传入 `--render-profile scene` 可使用场景保存的 RTX 设置。
+浏览器打开 `http://localhost:8011/`。外四共享主视口默认使用自适应 DLSS，从质量档启动，按持续渲染帧率在质量、平衡、性能三档之间调节。输出分辨率固定，材质异步加载，关闭景深、运动模糊与插帧。其他场景沿用质量档。
+需要固定画质时运行 `start_webrtc_balanced.cmd --render-profile quality`，也可指定 `balanced` 或 `performance`。传入 `--render-profile scene` 可使用场景保存的 RTX 设置。详见[外四主视口性能设置](doc/time_of_day.md#外四主视口性能设置)。
 集卡司机使用独立的 `1920×1080 @ 30 FPS` 画面；RTG、STS司机保持 `1280×720 @ 20 FPS`。帧率为目标值，集卡面板显示实际接收分辨率与帧率。
 
 **无窗口 2K 启动（避免 Windows 标题栏导致 2560×1421）：**

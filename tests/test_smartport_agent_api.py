@@ -81,6 +81,18 @@ def test_tool_calls_are_allowlisted_and_arguments_are_validated_before_kit():
         agent_api.validate_tool_arguments("set_environment", {"mode": "night", "code": "x"})
 
 
+def test_scene_clock_accepts_fixed_previews_and_explicit_auto():
+    name, args = agent_api.parse_tool_call({
+        "function": {"name": "set_time_of_day", "arguments": '{"hour":"auto"}'},
+    })
+    assert (name, args) == ("set_time_of_day", {"hour": "auto"})
+    for hour in (0, 21.5, 24):
+        assert agent_api.validate_tool_arguments(name, {"hour": hour}) == {"hour": hour}
+    for invalid in ("now", False, None, float("nan"), -1, 24.1):
+        with pytest.raises(ValueError, match="hour"):
+            agent_api.validate_tool_arguments(name, {"hour": invalid})
+
+
 def test_inventory_tools_accept_compact_bays_but_no_arbitrary_source_paths():
     assert agent_api.validate_tool_arguments("get_bay_inventory", {"bay_id": "4c41"}) == {"bay_id": "4C/041"}
     assert agent_api.validate_tool_arguments("get_yard_inventory_summary", {"block": "4c"}) == {"block": "4C"}
