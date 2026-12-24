@@ -45,6 +45,18 @@ function navigation() {
     }};
 }
 
+test('port monitor buttons keep their click even when the video is underneath', () => {
+  const nav = navigation();
+  const press = nav.pointer(200, 'pointerdown');
+  press.target.closest = selector => selector.includes('#port-monitor');
+  press.preventDefault = () => assert.fail('navigation intercepted a monitor button');
+  nav.listeners.pointerdown(press);
+  nav.listeners.pointermove(nav.pointer(216));
+  nav.listeners.pointerup(nav.pointer(216,'pointerup'));
+  assert.equal(nav.commands.length, 0);
+  assert.equal(nav.layoutReads, 0);
+});
+
 test('map zoom shares the orbit queue without adding another wait or overlapping requests', async () => {
   const nav = navigation();
   nav.listeners.pointerdown(nav.pointer(200));

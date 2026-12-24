@@ -212,6 +212,35 @@ async def report_waisi_twin(context, stage, status, status_path, frame_rtg):
         await asyncio.sleep(.25)
 
 
+async def start_sim2real(app, context, config):
+    # Sim2Real serves its own JPEG streams. Keep the default context empty so
+    # neither the port renderer nor the live equipment synchronizer runs.
+    await context.new_stage_async()
+    context.get_stage().GetRootLayer().customLayerData = {"sim2realOnly": True}
+    manager = app.get_extension_manager()
+    manager.set_extension_enabled_immediate("omni.services.core", True)
+    from omni.services.core import main
+    from webrtc_auth import install_auth
+
+    server = main.get_app()
+    server.state.smartport_sim2real_only = True
+    install_auth(server)
+    # AgentWebBridge installs the workbench, API and static assets on a Kit update.
+    required = {"/sim2real", "/api/sim2real/select", "/static/smartport-sim2real.js"}
+    deadline = time.monotonic() + 30
+    while not required.issubset({getattr(r, "path", None) for r in server.router.routes}):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Sim2Real HTTP routes were not registered")
+        await app.next_update_async()
+    manager.set_extension_enabled_immediate("omni.services.transport.server.http", True)
+    if not manager.is_extension_enabled("omni.services.transport.server.http"):
+        raise RuntimeError("Could not start Sim2Real HTTP transport")
+    status = {"ready": True, "no_window": True, "sim2real_only": True, "stage": None,
+              "viewer_url": f"http://localhost:{config['http_port']}/sim2real"}
+    Path(config["status_path"]).write_text(json.dumps(status, indent=2), encoding="utf-8")
+    print("[Smart Port Headless] Ready:", json.dumps(status), flush=True)
+
+
 async def start() -> None:
     global _sky_update
     config = json.loads(os.environ["SMARTPORT_HEADLESS_CONFIG"])
@@ -233,12 +262,30 @@ async def start() -> None:
             else:
                 settings.set_bool(preference_key, preference)
         context = omni.usd.get_context()
-        success, error = await context.open_stage_async(config["stage"])
-        if not success:
-            raise RuntimeError(f"Cannot open Smart Port stage: {error}")
         scripts = str(Path(__file__).resolve().parent)
         if scripts not in sys.path:
             sys.path.insert(0, scripts)
+        if config.get("sim2real_only"):
+            await start_sim2real(app, context, config)
+            return
+        session = fleet_mask = None
+        if (os.environ.get("SMARTPORT_MONITOR_DIR") and os.environ.get("SMARTPORT_MONITOR_CAD") == "1"
+                and Path(config["stage"]).name.casefold() == "waisi.usda"):
+            from port_mqtt_vessels import vessel_session
+            from port_mqtt_waisi import mask_demo_fleet
+            session = vessel_session()
+            fleet_mask = mask_demo_fleet(session)
+            # On a renderer restart, retire the prior process's live status
+            # and task leases while the existing collector waits for the USD.
+            folder = Path(os.environ["SMARTPORT_MONITOR_DIR"])
+            if (folder/"kit.json").exists() and not (folder/"stop").exists():
+                (folder/"kit.json").write_text(json.dumps(dict(
+                    updated=time.time(), link="starting", stage="waisi.usda",
+                    pid=os.getpid(), task_requests=[])), encoding="utf8")
+        success, error = await context.open_stage_async(
+            config["stage"], session_layer_url=session.identifier if session else None)
+        if not success:
+            raise RuntimeError(f"Cannot open Smart Port stage: {error}")
         import rtg_viewport_only_livestream as stream
         from omni.kit.viewport.utility import get_active_viewport, get_viewport_from_window_name
         from smart_port_time_of_day import STREAM_SKY_SETTING, STREAM_SKY_SYNC_INTERVAL_SECONDS, sync_stream_background
@@ -306,13 +353,21 @@ async def start() -> None:
                                                        iecs_primary=iecs_primary, edge_jobs=bool(config.get("start_edge_jobs") or config.get("start_aiv_scale"))):
                 print("[Smart Port Headless] RTX profile skipped: viewport or required RTX settings unavailable")
                 render_profile = "scene"
-        from waisi_performance import STREAM_TARGET
+        from waisi_performance import STREAM_TARGET, configure_monitor_product, monitor_profile
+        fast_monitor = bool(os.environ.get("SMARTPORT_MONITOR_DIR") and
+                            config["target_fps"] >= 60 and render_profile == "adaptive")
+        if fast_monitor:
+            configure_monitor_product(context.get_stage().GetPrimAtPath(product_path))
         settings.set_int(STREAM_TARGET, config["target_fps"] if render_profile == "adaptive" else 0)
         window = omni.appwindow.get_default_app_window()
         actual = (window.get_width(), window.get_height())
         if actual != requested:
             raise RuntimeError(f"Framebuffer {actual} differs from requested {requested}")
         frame_live_rtg = None
+        if os.environ.get("SMARTPORT_MONITOR_DIR"):
+            from port_mqtt_layer import follow
+            asyncio.ensure_future(follow(context, os.environ["SMARTPORT_MONITOR_DIR"], config["target_fps"],
+                                         fleet_mask=fleet_mask))
         if config.get("live_twin"):
             from waigaoqiao_iecs_runtime import survey_layout
 
@@ -336,6 +391,10 @@ async def start() -> None:
         viewport = shared_viewport()
         render_state = stream.read_stream_render_quality(context.get_stage(), viewport.render_product_path if viewport else None)
         render_state["use_usd_attributes"] = settings.get("/app/hydra/renderSettings/useUsdAttributes")
+        if fast_monitor:
+            from launch_kit_webrtc import MONITOR_RESOURCES
+            render_state["monitor"] = monitor_profile(context.get_stage().GetPrimAtPath(viewport.render_product_path))
+            render_state["resources"] = {key: settings.get(key) for key in MONITOR_RESOURCES}
         if viewport and viewport.resolution:
             render_state["texture_resolution"] = list(viewport.resolution)
             render_state["texture_scale"] = viewport.resolution_scale

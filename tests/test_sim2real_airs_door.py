@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'omniverse/scripts'))
 
-from sim2real_airs_camera import DECK, LANE, projection
+from sim2real_airs_camera import DECK, LANE, PRODUCT_TO_CROP, projection
 from sim2real_airs_door import DoorReader, door_motion
 
 
@@ -50,6 +50,16 @@ def test_angle_from_video_and_strict_threshold(cam, angle):
     x1, y1, x2, y2 = result['line']
     assert 0 < x < min(x1, x2) <= max(x1, x2) < x + w < 1
     assert 0 < y < min(y1, y2) <= max(y1, y2) < y + h < 1
+
+
+def test_product_number_and_direction_survive_crop_selection_and_fusion():
+    reader = DoorReader('C4', calibration=PRODUCT_TO_CROP)
+    current = reader.read(sample('C6', 4), 10)
+    assert (current['source'], current['direction'], current['angle']) == ('C4', 'left', 4)
+    assert current['box'] and current['line']
+    peer = reader.read(sample('C6'), 11, {'C5': sample('C7', 24)})
+    assert (peer['source'], peer['direction'], peer['angle']) == ('C5', 'right', 24)
+    assert peer['box'] is None and peer['line'] is None
 
 
 def test_missing_door_is_not_closed_and_other_lens_cannot_place_an_overlay():

@@ -84,8 +84,8 @@ VIEWER_HEAD = """
     }
   }
 </script>
-<link rel="stylesheet" href="/static/smartport-agent.css?v=36">
-<script type="module" src="/static/smartport-session.js?v=9"></script>
+<link rel="stylesheet" href="/static/smartport-agent.css?v=39">
+<script type="module" src="/static/smartport-session.js?v=27"></script>
 <link rel="stylesheet" href="/static/smartport-iecs.css?v=11">
 <link rel="stylesheet" href="/static/smartport-aiv.css?v=1">
 <script type="module" src="/static/smartport-aiv-scale-map.js?v=1"></script>
@@ -96,8 +96,8 @@ VIEWER_HEAD = """
 <script type="module" src="/static/smartport-iecs.js?v=23"></script>
 <link rel="stylesheet" href="/static/smartport-sim.css?v=4">
 <script type="module" src="/static/smartport-sim.js?v=19"></script>
-<script type="module" src="/static/smartport-agent.js?v=30"></script>
-<script type="module" src="/static/smartport-navigation.js?v=26"></script>
+<script type="module" src="/static/smartport-agent.js?v=32"></script>
+<script type="module" src="/static/smartport-navigation.js?v=32"></script>
 <script type="module" src="/static/smartport-cinema.js?v=2"></script>
 <script type="module" src="/static/smartport-driver.js?v=7"></script>
 <script type="module" src="/static/smartport-rtg-driver.js?v=11"></script>

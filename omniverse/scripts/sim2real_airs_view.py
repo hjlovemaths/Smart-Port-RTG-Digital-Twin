@@ -5,7 +5,7 @@ import time
 
 from pxr import Gf, UsdGeom
 
-from sim2real_airs_camera import DOOR_ENDS, optics
+from sim2real_airs_camera import DOOR_ENDS, PRODUCT_TO_CROP, optics
 from sim2real_airs_scene import AirsLane, displacement
 from sim2real_stage_motion import ROOT
 from sim2real_stream_view import Sim2RealStreamView
@@ -38,7 +38,7 @@ class _CameraFeed(Sim2RealStreamView):
         self._lens.CreateClippingRangeAttr(Gf.Vec2f(.05, 2000.))
 
     def _aim(self, camera, half_length):
-        view, focal = optics(camera, half_length)
+        view, focal = optics(PRODUCT_TO_CROP.get(camera, camera), half_length)
         self._pose.Set(Gf.Matrix4d(view.tolist()).GetInverse())
         self._lens.CreateFocalLengthAttr().Set(focal)
         self._reset_feed(camera)
@@ -88,10 +88,16 @@ class AirsView(_CameraFeed):
         super().__init__()
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='airs-vision')
 
+    def cinema_setup(self, path):
+        from sim2real_airs_cinema import shot
+        return shot(self, self._lane, self._task, self._camera)
+
     def select(self, task, camera, feet, sample, direction=None, angle=0, cycle=True):
+        self._task = task
         self._door = task == 'door'
         if self._door:
             from sim2real_airs_door import DoorReader, door_motion
+            direction = 'right' if direction == 'left' else 'left'
             _, initial, _ = door_motion(0., angle, cycle, False, False)
         else:
             initial = 0
@@ -105,7 +111,7 @@ class AirsView(_CameraFeed):
             self._halted = self._confirmed = False
             self._pass = None
             self._lane.move(-2.8)
-            self._reader = DoorReader(camera)
+            self._reader = DoorReader(camera, calibration=PRODUCT_TO_CROP)
             corners = [c for c in DOOR_ENDS if c != camera]
             while len(self._others) < len(corners):
                 self._others.append(_CameraFeed(self, 1 + len(self._others)))

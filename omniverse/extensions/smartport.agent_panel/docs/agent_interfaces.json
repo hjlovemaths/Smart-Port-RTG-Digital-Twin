@@ -1,5 +1,5 @@
 {
-  "interface_count": 52,
+  "interface_count": 54,
   "tools": [
     {
       "type": "function",
@@ -56,7 +56,7 @@
       "type": "function",
       "function": {
         "name": "set_environment",
-        "description": "Set the Smart Port scene environment preset to day, night, rain, or fog.",
+        "description": "Set the Smart Port environment to day, night, rain, snow (Waisi), or fog (classic port).",
         "parameters": {
           "type": "object",
           "properties": {
@@ -66,6 +66,7 @@
                 "day",
                 "night",
                 "rain",
+                "snow",
                 "fog"
               ]
             }
@@ -112,7 +113,7 @@
       "type": "function",
       "function": {
         "name": "set_weather",
-        "description": "Set wind speed and/or rain and fog grades in the active Smart Port scene.",
+        "description": "Adjust wind or fog and at most one of rain_amount or snow_amount. Use set_environment to enable precipitation.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -122,6 +123,15 @@
               "maximum": 20
             },
             "rain_amount": {
+              "type": "string",
+              "enum": [
+                "light",
+                "medium",
+                "heavy",
+                "torrential"
+              ]
+            },
+            "snow_amount": {
               "type": "string",
               "enum": [
                 "light",
@@ -200,6 +210,52 @@
             }
           },
           "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "show_production_report",
+        "description": "Display a read-only production report in the administrator viewer. For tasks use get*Task for one device, getAll*Task for aggregate or filtered records. Only the returned sample is covered. Never infer throughput from task counts. Use getCNTR for a block, getWorker for anonymous location quality, getEFence for fence validity, getVESSEL for vessel list, getVESSELStructure or selectShipPictureDTOByVslCnName for one vessel code, and the TOS methods for annual plan or shift performance.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "enum": [
+                "getAnalysisOperationYearPlanComMessage",
+                "getOperationDayNightMessage",
+                "getCNTR",
+                "getAllQuayCraneTask",
+                "getAllRTGTask",
+                "getAllVTask",
+                "getQuayCraneTask",
+                "getRTGTask",
+                "getVTask",
+                "getTaskID",
+                "getTaskStatus",
+                "getWorker",
+                "getEFence",
+                "getVESSEL",
+                "getVESSELStructure",
+                "selectShipPictureDTOByVslCnName"
+              ]
+            },
+            "target": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "Block, device number, vessel code, or TID for getTaskStatus. Omit for unfiltered summaries."
+            },
+            "timestamp": {
+              "type": "string",
+              "description": "Only getTaskID requires a device target and Shanghai YYYY-MM-DD HH:MM:SS or Unix milliseconds."
+            }
+          },
+          "required": [
+            "method"
+          ],
           "additionalProperties": false
         }
       }
@@ -573,7 +629,7 @@
             },
             "crane_id": {
               "type": "string",
-              "description": "STS_01 through STS_08; STS_08 has gantry, trolley and hoist axes"
+              "description": "STS_01 through STS_16. CAD cranes have gantry, trolley and hoist axes."
             }
           },
           "required": [],
@@ -662,8 +718,14 @@
                 "sts",
                 "task",
                 "truck",
-                "iecs_order"
+                "iecs_order",
+                "monitor"
               ]
+            },
+            "monitor_id": {
+              "type": "string",
+              "maxLength": 256,
+              "description": "Production monitor only. With target=monitor follow a live ID such as H220 or an external truck plate."
             },
             "view": {
               "type": "string",
@@ -685,7 +747,7 @@
             },
             "crane_id": {
               "type": "string",
-              "description": "STS_01 through STS_08; STS_08 has gantry, trolley and hoist axes"
+              "description": "STS_01 through STS_16. CAD cranes have gantry, trolley and hoist axes."
             },
             "rtg_id": {
               "type": "string",
@@ -722,8 +784,8 @@
             },
             "order_id": {
               "type": "string",
-              "pattern": "^[Ii][Ee][Cc][Ss]-[0-9]{5,}$",
-              "description": "IECS order ID, for example IECS-00004"
+              "maxLength": 96,
+              "description": "Exact ID from the IECS workbench, for example IECS-00004 or IECS76-031"
             },
             "order_index": {
               "type": "integer",
@@ -771,7 +833,7 @@
           "properties": {
             "crane_id": {
               "type": "string",
-              "description": "STS_01 through STS_08; STS_08 has gantry, trolley and hoist axes"
+              "description": "STS_01 through STS_16. CAD cranes have gantry, trolley and hoist axes."
             },
             "gantry_m": {
               "type": "number"
@@ -850,7 +912,7 @@
             },
             "crane_id": {
               "type": "string",
-              "description": "STS_01 through STS_08; STS_08 has gantry, trolley and hoist axes"
+              "description": "STS_01 through STS_16. CAD cranes have gantry, trolley and hoist axes."
             }
           },
           "required": [
@@ -1070,7 +1132,7 @@
       "type": "function",
       "function": {
         "name": "control_iecs",
-        "description": "Schedule simulated unload/load/gate-in/gate-out/yard transfer. port_full queues 28 orders covering 24 yards and RTGs, 16 quay cranes and all 26 internal trucks. port_batch queues the eight baseline orders. Use submit with port=true and optional source_yard, target_yard, vessel, crane, lane, and truck_number for single orders. Uses reversible demo layers.",
+        "description": "Schedule simulated orders. In Waigaoqiao survey_handoff mode, mixed, port_batch and port_full queue 5, 8 and 28 ISO 40-foot orders with five simulation trucks. Pass crane=STS_08 to use its CAD spreader and berth, or omit crane for STS_01. Use submit with flow=transfer for the single RTG handoff. In the original demo, port_full covers 24 yards and RTGs, 16 quay cranes and 26 internal trucks. Uses reversible demo layers.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1174,8 +1236,8 @@
             },
             "order_id": {
               "type": "string",
-              "pattern": "^[Ii][Ee][Cc][Ss]-[0-9]{5,}$",
-              "description": "IECS order ID, for example IECS-00004"
+              "maxLength": 96,
+              "description": "Exact ID from the IECS workbench, for example IECS-00004 or IECS76-031"
             },
             "order_index": {
               "type": "integer",
@@ -1194,7 +1256,7 @@
       "type": "function",
       "function": {
         "name": "control_live_twin",
-        "description": "Read status or start/stop the existing local TwinState receiver. Receives PLC/RCMS data to visualize the twin; never writes PLC commands. Stop simulation before starting a live receiver.",
+        "description": "Read status, start following local TwinState, or stop the receiver. Waigaoqiao also supports monitor to read forwarded frames without claiming RTG06 and simulate to drive RTG06 with local test samples. Follow accepts calibrated RTG06 coordinates.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1203,7 +1265,9 @@
               "enum": [
                 "status",
                 "start",
-                "stop"
+                "stop",
+                "monitor",
+                "simulate"
               ]
             }
           },

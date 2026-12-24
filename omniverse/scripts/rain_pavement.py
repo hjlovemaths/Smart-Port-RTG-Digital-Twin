@@ -47,13 +47,17 @@ GRADES = {
 
 
 def rain_layer(stage, create=False):
+    return weather_layer(stage, LAYER_TAG, create)
+
+
+def weather_layer(stage, tag, create=False):
     """A removable session sublayer leaves original shader connections intact."""
     session = stage.GetSessionLayer()
     for path in session.subLayerPaths:
-        if path.startswith("anon:") and path.endswith(":" + LAYER_TAG):
+        if path.startswith("anon:") and path.endswith(":" + tag):
             return Sdf.Layer.Find(path)
     if create:
-        layer = Sdf.Layer.CreateAnonymous(LAYER_TAG)
+        layer = Sdf.Layer.CreateAnonymous(tag)
         session.subLayerPaths.insert(0, layer.identifier)
         return layer
 
@@ -70,7 +74,7 @@ def _texture(shader, name, filename, space="raw"):
     field.Set(Sdf.AssetPath(Path(filename).as_posix()))
 
 
-def _make_shader(mat, wet_path):
+def _paving_inputs(mat):
     surface = mat.ComputeSurfaceSource()[0]
     if not surface or not surface.GetInput("diffuseColor"):
         return None
@@ -89,7 +93,14 @@ def _make_shader(mat, wet_path):
         uv = source[0].GetInput("st").GetConnectedSource()
         if uv and uv[0].GetPrim().GetAttribute("info:id").Get() == "UsdTransform2d":
             scale = uv[0].GetInput("scale").Get()
+    return asset, color, scale
 
+
+def _make_shader(mat, wet_path):
+    inputs = _paving_inputs(mat)
+    if not inputs:
+        return None
+    asset, color, scale = inputs
     types = Sdf.ValueTypeNames
     stage = mat.GetPrim().GetStage()
     wet = UsdShade.Material.Define(stage, wet_path)

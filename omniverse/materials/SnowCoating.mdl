@@ -1,0 +1,53 @@
+mdl 1.7;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+float ramp(float a, float b, float v) = let {
+    float t = math::clamp((v-a)/(b-a),0.,1.);
+} in t*t*(3.-2.*t);
+
+export material SnowCoating(
+    uniform texture_2d paint_map = texture_2d(),
+    uniform texture_2d drift_map = texture_2d(),
+    uniform texture_2d grain_map = texture_2d(),
+    uniform color tint = color(.35),
+    uniform float2 uv_scale = float2(1.),
+    uniform float cover = .536,
+    uniform bool box_roof = false
+) = let {
+    float3 p = state::transform_point(state::coordinate_internal, state::coordinate_world, state::position());
+    float3 up = state::transform_vector(state::coordinate_world, state::coordinate_internal, float3(0.,0.,1.));
+    float facing = math::dot(state::normal(),up);
+    float exposure = box_roof ? 1. : ramp(.54,.97,facing);
+    float3 st = state::texture_coordinate(0);
+    float2 uv = float2(st.x,st.y)*uv_scale;
+    color paint = tint * (tex::texture_isvalid(paint_map) ?
+        tex::lookup_color(paint_map,uv,tex::wrap_repeat,tex::wrap_repeat) : color(1.));
+
+    // World metres keep streaks continuous over rib tops and different on
+    // every box, even where whole rows share the same painted prototype.
+    float2 xy = float2(p.x+.71*p.z,p.y-.32*p.z);
+    float2 along = float2(.88*xy.x+.475*xy.y,.88*xy.y-.475*xy.x);
+    float drift = tex::lookup_float3(drift_map,along/float2(15.,4.)).x;
+    float tuft = tex::lookup_float3(drift_map,xy/1.72).x;
+    float3 grit = tex::lookup_float3(grain_map,xy/1.55)-float3(.498,.498,1.);
+    float field = .69*drift+.31*tuft+grit.x;
+    float depth = cover-field;
+    float snow = exposure*ramp(-.070,.043,depth);
+    float fresh = ramp(-.044,.12,depth);
+    color frost = color(.77,.828,.89)*(.85+.24*tuft+.085*drift+1.1*grit.y);
+    color crystals = math::lerp(color(.36,.405,.45)+.15*paint,frost,fresh);
+    color base = math::lerp(paint*(1.-.20*exposure),crystals,snow);
+    float rough = math::lerp(.42-.19*exposure,.79,snow);
+    float3 slope = float3(grit.x,grit.y,0.)*(1.55*snow);
+    float3 n = math::normalize(state::normal()+state::transform_vector(
+        state::coordinate_world,state::coordinate_internal,slope));
+    bsdf gloss = df::microfacet_ggx_smith_bsdf(roughness_u: rough*rough);
+    bsdf layer = df::fresnel_layer(ior: 1.41, weight: .88-.59*snow,
+        layer: gloss, base: df::diffuse_reflection_bsdf(tint: base));
+} in material(
+    ior: color(1.41),
+    surface: material_surface(scattering: layer),
+    geometry: material_geometry(normal: n));

@@ -109,7 +109,7 @@ export function bindMapControls(map, zoomScene) {
   }
 
   function zoomAt(factor, x=0, y=0) {
-    const next = clamp(zoom * factor, .55, 6);
+    const next = clamp(zoom * factor, .55, map.classList.contains('production') ? 32 : 6);
     panX = x + (panX - x) * next / zoom;
     panY = y + (panY - y) * next / zoom;
     zoom = next;
@@ -131,14 +131,15 @@ export function bindMapControls(map, zoomScene) {
   plusButton.onclick = () => zoomWithButton(1);
   minusButton.onclick = () => zoomWithButton(-1);
   updateZoomHint();
-  followButton.onclick = () => {
-    follow = !follow;
+  function setFollow(enabled) {
+    follow = enabled;
     zoom = 1; panX = 0; panY = 0;
     followButton.setAttribute('aria-pressed', String(follow));
     followButton.textContent = follow ? '跟随主视角' : '港区总览';
     updateZoomHint();
     scheduleDraw();
-  };
+  }
+  followButton.onclick = () => setFollow(!follow);
   new ResizeObserver(scheduleDraw).observe(canvas);
   canvas.addEventListener('wheel', event => {
     event.preventDefault(); event.stopPropagation();
@@ -179,6 +180,7 @@ export function bindMapControls(map, zoomScene) {
     setCamera,
     draw: scheduleDraw,
     setLayout(layout, regionLabels) {
+      if(!bounds && layout.production) setFollow(false);
       widthM = layout.size_m?.width || layout.aspect_ratio || 1;
       heightM = layout.size_m?.height || 1;
       bounds = layout.bounds;

@@ -1,6 +1,7 @@
-import {bindMapControls} from './smartport-map-controls.js?v=4';
+import {bindMapControls} from './smartport-map-controls.js?v=5';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
+const liveKinds = {rtg:'RTG', sts:'STS', itk:'内集卡 ITK', otk:'外集卡 OTK', aiv:'无人车 AIV', worker:'人员'};
 
 function coordinates(position) {
   return [
@@ -44,7 +45,7 @@ export function createSceneInspector(api, zoomScene) {
       <span class="map-focus" title="主视角中心" hidden></span>
       <span class="map-north" title="地理北向">北 <b class="map-compass">↑</b></span>
     </div>
-    <div class="map-legend"><span data-kind="sts">STS</span><span data-kind="rtg">RTG</span><span data-kind="truck">集卡</span></div>
+    <div class="map-legend"></div>
     <select aria-label="选择地图设备"><option value="">选择设备</option></select>
     <output aria-live="polite"></output>`;
   document.body.append(panel,toggle,map);
@@ -53,6 +54,8 @@ export function createSceneInspector(api, zoomScene) {
   const basemap = map.querySelector('.map-basemap');
   const labelLayer = map.querySelector('.map-labels');
   const controls = bindMapControls(map, zoomScene);
+  const legend = map.querySelector('.map-legend');
+  let filter = '', optionsKey = '';
   const dots = new Map();
   const yards = new Map();
   let activeYard = null;
@@ -62,6 +65,25 @@ export function createSceneInspector(api, zoomScene) {
 
   function updateStatus() {
     status.textContent = viewError || mapError || basemapError;
+  }
+
+  function buildLegend(production) {
+    filter = '';
+    legend.replaceChildren();
+    const types = production ? {'':'全部', ...liveKinds} : {sts:'STS',rtg:'RTG',truck:'集卡'};
+    for(const [kind,name] of Object.entries(types)) {
+      const item = document.createElement(production ? 'button' : 'span');
+      item.dataset.kind = kind;
+      item.textContent = name;
+      if(production) {
+        item.type = 'button';
+        item.onclick = () => {
+          filter = kind;
+          render(state);
+        };
+      }
+      legend.append(item);
+    }
   }
 
   async function renderBasemap(url = '') {
@@ -150,7 +172,7 @@ export function createSceneInspector(api, zoomScene) {
       area.setAttribute('aria-pressed',String(id === activeYard));
       label.classList.toggle('selected', id === activeYard);
     }
-    selection.value = activeId ?? '';
+    selection.value = activeId && !dots.get(activeId)?.hidden ? activeId : '';
   }
 
   function setMapOpen(open) {
@@ -162,6 +184,13 @@ export function createSceneInspector(api, zoomScene) {
   function selectDevice(device, focusCamera = false) {
     if(!device) return;
     activeId = device.id;
+    if(device.monitorKey) {
+      markSelection();
+      const action = focusCamera ? 'smartport-monitor-follow' : 'smartport-monitor-pick';
+      if(device.kind==='worker' && map.getBoundingClientRect().left < innerWidth*.58) setMapOpen(false);
+      window.dispatchEvent(new CustomEvent(action,{detail:device.monitorKey}));
+      return;
+    }
     showDevice(device);
     markSelection();
     setMapOpen(true);
@@ -177,6 +206,8 @@ export function createSceneInspector(api, zoomScene) {
     activeId = null;
     activeYard = null;
     panel.hidden = true;
+    if(document.getElementById('port-monitor'))
+      window.dispatchEvent(new CustomEvent('smartport-monitor-pick',{detail:null}));
     viewError = '';
     updateStatus();
     markSelection();
@@ -196,13 +227,17 @@ export function createSceneInspector(api, zoomScene) {
     const nextLayout = JSON.stringify(layout);
     if(nextLayout !== layoutSignature) {
       layoutSignature = nextLayout;
+      map.classList.toggle('production', !!layout.production);
+      buildLegend(layout.production);
       layer.querySelectorAll('.map-region,.map-landmark').forEach(element => element.remove());
       labelLayer.replaceChildren();
       yards.clear();
       const labels = [];
       const locations = layout.regions.some(region => region.kind === 'parking' && region.yard_id)
         ? '点击堆场或停车场定位' : '点击堆场定位';
-      map.querySelector('.map-datum').textContent = layout.name+' · '+locations;
+      map.querySelector('.map-datum').textContent = layout.name+' · '+(
+        layout.production ? '点设备跟随 · 点黄色人形跟随人员' : locations);
+      selection.setAttribute('aria-label',layout.production ? '选择地图设备或人员' : '选择地图设备');
       for(const region of layout.regions) {
         const {x:left,y:bottom} = plot(region.sw,layout.bounds);
         const {x:right,y:top} = plot(region.ne,layout.bounds);
@@ -261,14 +296,25 @@ export function createSceneInspector(api, zoomScene) {
       }
       controls.setLayout(layout,labels);
     }
-    if(devices.map(d=>d.id).join() !== state?.devices.map(d=>d.id).join()) {
+    const visible = filter ? devices.filter(d=>d.kind===filter) : devices;
+    const signature = JSON.stringify([!!layout.production, filter, devices.map(d=>[d.id,d.name,d.kind])]);
+    if(signature !== optionsKey) {
+      optionsKey = signature;
       const ids = new Set(devices.map(d=>d.id));
       for(const [id,dot] of dots) {
         if(ids.has(id)) continue;
         dot.remove();
         dots.delete(id);
       }
-      selection.replaceChildren(new Option('选择设备',''),...devices.map(d=>new Option(d.name,d.id)));
+      if(layout.production) {
+        for(const item of legend.children) {
+          const kind = item.dataset.kind;
+          const count = kind ? devices.filter(d=>d.kind===kind).length : devices.length;
+          item.textContent = (liveKinds[kind] || '全部')+' '+count;
+          item.setAttribute('aria-pressed',String(filter===kind));
+        }
+      }
+      selection.replaceChildren(new Option(layout.production ? '选择设备或人员' : '选择设备',''),...visible.map(d=>new Option(d.name,d.id)));
     }
     state = snapshot;
     for(const device of devices) {
@@ -277,9 +323,7 @@ export function createSceneInspector(api, zoomScene) {
         dot = document.createElement('button');
         dot.type = 'button';
         dot.className = 'map-device';
-        dot.dataset.kind = device.kind;
         if(device.operating_mode === 'static') dot.dataset.operatingMode = 'static';
-        dot.setAttribute('aria-label',device.name);
         dot.onclick = () => {
           dismiss();
           selectDevice(state.devices.find(d=>d.id===device.id),true);
@@ -288,20 +332,25 @@ export function createSceneInspector(api, zoomScene) {
         dots.set(device.id,dot);
       }
       const {x,y} = plot(device.position,layout.bounds);
-      dot.hidden = x<0 || x>100 || y<0 || y>100;
+      dot.dataset.kind = device.kind;
+      dot.setAttribute('aria-label',device.name);
+      dot.hidden = (filter && device.kind!==filter) || x<0 || x>100 || y<0 || y>100;
       dot.title = `${device.name} · ${device.position.longitude.toFixed(6)}°, ${device.position.latitude.toFixed(6)}°`;
       Object.assign(dot.style,{left:`${x}%`,top:`${y}%`});
     }
     if(activeId) {
       const device = devices.find(d=>d.id===activeId);
-      if(device) showDevice(device);
+      if(layout.production) {
+        // The live card has its own stale-data handling and refresh timer.
+        if(!device) activeId = null;
+      } else if(device) showDevice(device);
       else dismiss();
     }
     markSelection();
   }
 
   async function refresh() {
-    if(polling || document.hidden || (map.hidden && !activeId)) return;
+    if(polling || document.hidden || (map.hidden && (!activeId || state?.map.production))) return;
     clearTimeout(timer);
     polling = true;
     const deviceId = map.hidden ? activeId : null;
@@ -318,10 +367,13 @@ export function createSceneInspector(api, zoomScene) {
       mapError = '';
     } catch(error) {
       mapError = error.message;
+      if(state?.devices.some(d=>d.kind==='worker')) {
+        render({...state,devices:state.devices.filter(d=>d.kind!=='worker')});
+      }
     } finally {
       updateStatus();
       polling = false;
-      if(!document.hidden && (!map.hidden || activeId)) {
+      if(!document.hidden && (!map.hidden || (activeId && !state?.map.production))) {
         timer = setTimeout(refresh,deviceId && !map.hidden ? 0 : 1000);
       }
     }
@@ -335,9 +387,11 @@ export function createSceneInspector(api, zoomScene) {
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(point),signal:request.signal,
       });
       if(!response.ok) throw new Error(`场景点选失败（${response.status}）`);
-      const {rows,device,aiv} = await response.json();
+      const {rows,device,aiv,monitorKey} = await response.json();
       if(picking !== request) return;
-      if(aiv) window.dispatchEvent(new CustomEvent('iecs-pick-aiv',{detail:aiv}));
+      if(monitorKey) window.dispatchEvent(new CustomEvent(
+        monitorKey.startsWith('worker/')?'smartport-monitor-follow':'smartport-monitor-pick',{detail:monitorKey}));
+      else if(aiv) window.dispatchEvent(new CustomEvent('iecs-pick-aiv',{detail:aiv}));
       else if(device) selectDevice(device);
       else if(rows.length) showPanel('箱信息',rows);
     } catch(error) {

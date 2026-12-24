@@ -20,6 +20,38 @@ def test_launcher_has_unique_stream_ports():
  assert '--/exts/omni.kit.livestream.app/spectatorStream/0/signalPort=49020' in cmd
 
 
+def test_sim2real_only_runs_http_without_primary_or_spectator_streams():
+    command = load('launch_kit_webrtc').build_command(
+        Path('kit'), 640, 360, 60, 8011, 49100, 47998, sim2real_only=True)
+    assert '--/exts/omni.services.transport.server.http/port=8011' in command
+    assert not any('omni.kit.livestream.app' in option for option in command)
+    assert '--/app/runLoops/main/rateLimitFrequency=60' in command
+
+
+def test_production_monitor_skips_python_debugger_and_keeps_shared_streams():
+    build = load('launch_kit_webrtc').build_command
+    args = Path('kit'), 1920, 1080, 30, 8011, 49100, 47998
+    regular = build(*args, render_profile='adaptive')
+    monitor = build(*args, render_profile='adaptive', monitor=True)
+    monitor.remove('--/exts/omni.kit.debug.python/mode=disabled')
+    assert monitor == regular
+
+
+def test_high_rate_monitor_keeps_1080p_and_scopes_the_gpu_budget():
+    launcher = load('launch_kit_webrtc')
+    args = Path('kit'), 1920, 1080, 60, 8011, 49100, 47998
+    cmd = launcher.build_command(*args, render_profile='adaptive', monitor=True)
+    base = '--/exts/omni.kit.livestream.app/'
+    for option in ('width=1920', 'height=1080', 'targetFps=60'):
+        assert base+'primaryStream/'+option in cmd
+    assert base+'spectatorStream/0/targetFps=30' in cmd
+    assert '--/rtx-transient/dlssg/enabled=false' in cmd
+    assert '--/rtx/rtpt/lightcache/cached/enabled=false' in cmd
+    for other in (launcher.build_command(*args, render_profile='adaptive'),
+                  launcher.build_command(*args, render_profile='quality', monitor=True)):
+        assert not any(x.startswith('--'+key+'=') for x in other for key in launcher.MONITOR_RESOURCES)
+
+
 def test_iecs_primary_reserves_one_high_rate_stream():
     args = (Path('kit'), 1920, 1080, 120, 8011, 49100, 47998)
     command = load('launch_kit_webrtc').build_command(*args, render_profile='performance', iecs_primary=True)

@@ -42,6 +42,7 @@ export material HarborSky(
     uniform float daylight = 1.0,
     uniform float cloud_phase = 0.0,
     uniform float rain_strength = 0.0,
+    uniform float snow_strength = 0.0,
     uniform float cloud_cover = -1.0,
     uniform texture_2d cloud_map = texture_2d()
 ) = let {
@@ -108,6 +109,12 @@ export material HarborSky(
                      +horizon*color(.26,.14,.105)*(.65+.73*glow));
     // Dry broken cloud retains openings. Full cloud obscures the solar core.
     float veil_weight=rain_strength>0. ? 1. : harbor_ease(.55,1.,cloud_cover);
-    color radiance=math::lerp(fair,math::lerp(storm_dusk,storm_day,daylight),veil_weight);
+    // Light backscattered by suspended ice softens the horizon and returns
+    // a fraction of the yard lighting to the underside of low cloud.
+    color snow_day=color(.76,.84,.93)*(.93-.24*air+.16*relief)+.16*scatter_day;
+    color snow_night=storm_dusk+color(.017,.020,.027)*(.6+.4*relief);
+    color overcast=math::lerp(math::lerp(storm_dusk,storm_day,daylight),
+                             math::lerp(snow_night,snow_day,daylight),snow_strength);
+    color radiance=math::lerp(fair,overcast,veil_weight);
 } in material(surface: material_surface(emission: material_emission(
     emission: df::diffuse_edf(), intensity: radiance)));

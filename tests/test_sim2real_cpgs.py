@@ -31,7 +31,7 @@ def fixture(along, across, yaw, truck, slot, omit=None):
     for end in (-1, 1):
         for side in (-1, 1):
             if (end, side) != omit:
-                rect(end * (5.9925 if slot == '40' else 2.9265), .84 * side, .34, .24, 1.32,
+                rect(end * (5.7925 if slot == '40' else 2.7265), .84 * side, .34, .24, 3.901,
                      (11, 251, 241) if end == 1 else (245, 18, 227))
     cab = 8.55 - {'front': 3.066, 'rear': -3.066, '40': 0.}[slot]
     rect(cab, 0., .56, 1.84, 2.09, (214, 220, 222))

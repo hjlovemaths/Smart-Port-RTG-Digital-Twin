@@ -23,11 +23,15 @@ def test_startup_time_read_tolerates_unloaded_environment(stage_kind):
 
 @pytest.fixture
 def panel(monkeypatch):
+    buttons = {}
+
     class Widget:
         def __init__(self, *args, **kwargs):
             self.model = self
             self.text = args[0] if args else ""
             self.callbacks = []
+            if "clicked_fn" in kwargs:
+                buttons[self.text] = kwargs["clicked_fn"]
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def set_value(self, value):
@@ -40,18 +44,31 @@ def panel(monkeypatch):
 
     empty = FakeStage()
     empty.prims.clear()
-    context = SimpleNamespace(get_stage=lambda: empty)
+    context = SimpleNamespace(get_stage=lambda: empty, buttons=buttons)
     omni = ModuleType("omni")
     usd = ModuleType("omni.usd")
     usd.get_context = lambda: context
     ui = ModuleType("omni.ui")
-    ui.HStack = ui.Label = ui.FloatSlider = ui.CheckBox = Widget
+    ui.HStack = ui.Label = ui.FloatSlider = ui.CheckBox = ui.Button = Widget
     omni.usd, omni.ui = usd, ui
     for name, module in (("omni", omni), ("omni.usd", usd), ("omni.ui", ui)):
         monkeypatch.setitem(sys.modules, name, module)
     owner = SimpleNamespace()
     tod.build_controls(owner)
     return owner, context, empty
+
+
+def test_snow_buttons_select_their_own_grade_only_at_waisi(panel, monkeypatch):
+    _, context, stage = panel
+    calls = []
+    monkeypatch.setattr(w, "apply_weather_controls", lambda actual, snow_amount: calls.append((actual, snow_amount)))
+    monkeypatch.setattr(w, "apply_environment_mode", lambda actual, key: calls.append((actual, key)))
+    context.buttons["Light Snow"]()
+    assert not calls
+    stage.prims[w.WAISI_DAYLIGHT_PATH] = FakePrim()
+    for grade, label in w.SNOW_AMOUNT_LABELS.items():
+        context.buttons[label]()
+        assert calls[-2:] == [(stage, grade), (stage, "snow")]
 
 
 def test_panel_builds_before_stage_load_and_syncs_without_writing_scene(monkeypatch, panel):

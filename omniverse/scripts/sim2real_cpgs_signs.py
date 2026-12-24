@@ -107,12 +107,12 @@ def _lines(result):
 class Signs:
     """One live message drives four fixed physical panels on the gantry."""
 
-    def __init__(self, stage):
+    def __init__(self, stage, crane):
         self._last = None
         self._lamps = {}
         # Reuse one panel under four transforms. Never mirror the lettering.
         for name, (side, end) in BOARDS.items():
-            stage.GetPrimAtPath('/World/STS_08/' + name).SetActive(False)
+            crane.GetChild(name).SetActive(False)
             path = '/World/' + name
             mount = UsdGeom.Xform.Define(stage, path)
             mount.AddTranslateOp().Set(board_center(side, end))

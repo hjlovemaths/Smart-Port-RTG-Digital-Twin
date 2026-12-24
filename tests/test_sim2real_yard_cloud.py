@@ -29,6 +29,12 @@ def test_cloud_covers_three_bays_and_preserves_ground_echoes():
     assert cloud['origins'] == [[2.891, -2.247, 17.68], [3.702, 1.471, 17.63],
                                [-2.772, -2.056, 19.68], [-.503, -.969, 19.67]]
     assert len(cloud['points']) == sum(map(sum, cloud['hits'])) <= MAX_POINTS
+    assert len(cloud['rays']) == 4
+    assert all(0 < len(indices) <= 24 for indices in cloud['rays'])
+    for sensor, indices in enumerate(cloud['rays']):
+        delta = np.array(cloud['points'])[indices] - cloud['origins'][sensor]
+        narrow = 1 if sensor == 0 else 0
+        assert np.all(np.abs(delta[:, narrow]) <= -delta[:, 2] * np.tan(np.radians(12.5)) + .001)
     assert np.array(cloud['hits']).shape == (3, 6)
     assert np.all(np.array(cloud['hits']) > 0)
     assert {point[2] for point in cloud['points']} == {0., 5.182, 7.773}
@@ -66,6 +72,7 @@ def test_missed_slots_are_distinct_from_measured_empty_ground():
     assert result['hits'] == [[], [len(result['points']), 0]]
     assert sample_cloud(scan([slot(0., 100., 0.)]))['points'] == []
     assert sample_cloud(scan([]))['hits'] == [[]]
+    assert sample_cloud(scan([]))['rays'] == [[], [], [], []]
 
 
 def test_waisi_rtg220_samples_align_with_world_space_stock_and_ground():

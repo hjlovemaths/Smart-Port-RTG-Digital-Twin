@@ -91,6 +91,30 @@ def query(stage, args, *, store=None):
     store = store or DeviceStore()
     profiles = store.list_devices() if store.path.is_file() else []
     rows = list(_directory_rows(stage, profiles))
+    return _search(rows, args, stage is not None)
+
+
+def query_monitor(monitor, args):
+    from .production_devices import TYPES, devices
+
+    to_geo = locations._survey_coordinates(monitor.stage)
+    rows = []
+    for key, device in devices(monitor):
+        kind, label = TYPES[device['model']]
+        category = kind if kind in ('rtg', 'sts') else 'vehicle'
+        name = device['name']
+        rows.append(dict(device_id=name, number=name, name=label+' '+name, category=category,
+                         model=kind.upper(), aliases=[key], monitor_key=key, present_in_scene=True,
+                         visible_in_scene=True, area=(device.get('site') or '').removeprefix('Yard_'),
+                         slot=device.get('slot'), position=to_geo(device['x'], device['y']),
+                         held=(device.get('info') or {}).get('trackingState') == 'held'))
+    result = _search(rows, args, True)
+    result['position_source'] = '生产监视场景显示位置，held 表示保留上次定位'
+    result['model_counts'] = dict(Counter(row['model'] for row in rows))
+    return result
+
+
+def _search(rows, args, scene_open):
     category = args.get("category", "all")
     area = args.get("area")
     identifier = args.get("identifier")
@@ -109,7 +133,7 @@ def query(stage, args, *, store=None):
     counts = Counter(row["category"] for row in rows)
     scene_counts = Counter(row["category"] for row in rows if row["present_in_scene"])
     return {
-        "scene_open": stage is not None, "directory_counts": {kind: counts[kind] for kind in kinds},
+        "scene_open": scene_open, "directory_counts": {kind: counts[kind] for kind in kinds},
         "scene_counts": {kind: scene_counts[kind] for kind in kinds},
         "total_matches": len(matches), "offset": offset, "next_offset": end if end < len(matches) else None,
         "devices": [{field: value for field, value in row.items() if field != "aliases"} for row in page],

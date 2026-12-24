@@ -12,6 +12,118 @@ def initialize(server):server.accounts.initialize('admin','AdminTestPassword!','
 
 
 @pytest.mark.asyncio
+async def test_monitor_startup_precedes_viewport_registration(server, monkeypatch):
+    from starlette.applications import Starlette
+    from unittest.mock import Mock
+
+    initialize(server)
+    host = Starlette()
+    host.middleware_stack = server
+    monkeypatch.setenv('SMARTPORT_MONITOR_DIR', 'test-session')
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url='http://test',
+                                 headers={'origin':'http://test'}) as client:
+        await client.post('/auth/login', data={'username':'viewer','password':'ViewerTestPassword!'})
+        assert 'port_monitor' not in (await client.get('/auth/me')).json()
+        assert (await client.get('/api/port-monitor')).status_code == 403
+        await client.post('/auth/logout')
+        await client.post('/auth/login', data={'username':'admin','password':'AdminTestPassword!'})
+        assert (await client.get('/auth/me')).json()['port_monitor']
+        assert (await client.get('/api/port-monitor')).status_code == 503
+        host.state.port_monitor = Mock()
+        host.state.port_monitor.status.return_value = {'devices': []}
+        assert (await client.get('/api/port-monitor')).status_code == 200
+        host.state.port_monitor = None
+        assert 'port_monitor' not in (await client.get('/auth/me')).json()
+
+
+@pytest.mark.asyncio
+async def test_production_monitor_is_admin_only(server):
+    from starlette.applications import Starlette
+    from unittest.mock import Mock
+
+    initialize(server)
+    host = Starlette()
+    host.middleware_stack = server
+    monitor = Mock()
+    monitor.status.return_value = {'devices': []}
+    monitor.streams = {'real_data/receipt/H366': {'count':1234, 'gapMs':415}, 'plc_data/rtg/H220': {'count':41},
+                       'real_data/receipt/H999': {'count':1980}}
+    objects = {'rtg/H220': {'key':'rtg/H220','model':'RTG'},
+               'worker/sample': {'key':'worker/sample','model':'WORKER','info':{'name':'测试甲'}},
+               'ship/ST FJ': {'key':'ship/ST FJ','model':'SHIP','info':{'vslCnname':'测试船'}}}
+    monitor.detail.side_effect = objects.get
+    host.state.port_monitor = monitor
+    url = '/api/port-monitor'
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url='http://test',
+                                 headers={'origin': 'http://test'}) as client:
+        assert (await client.get(url)).status_code == 401
+        for role, password, expected in [('viewer','ViewerTestPassword!',403), ('admin','AdminTestPassword!',200)]:
+            await client.post('/auth/login',data={'username':role,'password':password})
+            assert (await client.get(url)).status_code == expected
+            topics = ['real_data/receipt/H366','plc_data/rtg/H220','missing']
+            report = await client.get(url,params={'topic':topics})
+            assert report.status_code == expected
+            switch = await client.post(url,data={'planMode':'active'})
+            assert switch.status_code == expected
+            if role=='admin':
+                assert monitor.plan_mode == switch.json()['planMode'] == 'active'
+                for bad in ({'planMode':'other'},{'planMode':'off','key':'overview'}):
+                    assert (await client.post(url,data=bad)).status_code==400
+                assert monitor.plan_mode=='active'
+                assert report.headers['cache-control']=='no-store'
+                assert report.json()['now'] > 0
+                assert report.json()['streams'] == {k:monitor.streams[k] for k in topics[:2]}
+                assert (await client.get(url,params={'topic':['missing']*9})).status_code == 400
+                monitor.status.assert_called_once_with()
+            monitor.detail.assert_not_called()
+            detail = await client.get(url,params={'key':'rtg/H220'})
+            assert detail.status_code == expected
+            ship = await client.get(url,params={'key':'ship/ST FJ'})
+            assert ship.status_code == expected
+            worker = await client.get(url,params={'key':'worker/sample'})
+            assert worker.status_code == expected
+            if role=='admin':
+                assert worker.json()==objects['worker/sample']
+                assert worker.headers['cache-control']=='no-store'
+                assert detail.json()['key']=='rtg/H220'
+                assert ship.json()==objects['ship/ST FJ']
+                assert ship.headers['cache-control']=='no-store'
+                assert detail.headers['cache-control']=='no-store'
+                assert (await client.get(url,params={'key':'rtg/missing'})).status_code==404
+            else:
+                monitor.detail.assert_not_called()
+            assert (await client.post(url,data={'key':'rtg/H220'})).status_code == expected
+            assert (await client.post(url,data={'key':'ship/ST FJ'})).status_code == expected
+            await client.post('/auth/logout')
+        assert [call.args[0] for call in monitor.select.call_args_list]==['rtg/H220','ship/ST FJ']
+
+
+@pytest.mark.asyncio
+async def test_dedicated_sim2real_login_and_home(server):
+    from starlette.applications import Starlette
+
+    initialize(server)
+    server.accounts.save_account('operator', 'sim2real', '', 'SimTestPassword!', True, True, 'admin')
+    host = Starlette()
+    host.state.smartport_sim2real_only = True
+    host.middleware_stack = server
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url='http://test',
+                                 headers={'origin': 'http://test'}) as client:
+        assert '登录 Sim2Real 工作台' in (await client.get('/login')).text
+        assert (await client.get('/api/sim2real/state')).status_code == 401
+        denied = await client.post('/auth/login', data={'username': 'viewer', 'password': 'ViewerTestPassword!'})
+        assert '需要完整港区服务' in denied.text and not server.accounts.sessions
+        for name, password in [('admin', 'AdminTestPassword!'), ('operator', 'SimTestPassword!')]:
+            login = await client.post('/auth/login', data={'username': name, 'password': password})
+            assert login.status_code == 303 and login.headers['location'] == '/sim2real'
+            assert (await client.get('/')).headers['location'] == '/sim2real'
+            assert (await client.get('/auth/me')).json()['sim2real_only']
+            assert (await client.get('/sim2real')).text == 'protected'
+            assert (await client.get('/api/sim2real/state')).text == 'protected'
+            await client.post('/auth/logout')
+
+
+@pytest.mark.asyncio
 async def test_iecs_primary_uses_runtime_profile_and_reserves_stream_for_one_session(server, monkeypatch):
     import webrtc_auth
 

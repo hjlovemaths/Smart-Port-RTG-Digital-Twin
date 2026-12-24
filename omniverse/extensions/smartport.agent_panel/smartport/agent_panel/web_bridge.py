@@ -2,6 +2,7 @@
 import asyncio
 import importlib
 import math
+import os
 import queue
 import sys
 import threading
@@ -10,7 +11,7 @@ from collections import deque
 from urllib.parse import urlparse
 from uuid import uuid4
 
-from . import agent_api
+from . import agent_api, production_devices, production_workers
 from . import sts_statistics
 from .viewport_navigation import map_camera_state
 from .live_camera import install_camera_routes
@@ -187,6 +188,11 @@ class AgentWebBridge:
         self._port_shadow_due = 0.
         self._sim2real_stream = None
         self._product_stream = None
+        self._app_state = None
+
+    @property
+    def port_monitor(self):
+        return getattr(self._app_state, 'port_monitor', None)
 
     def install(self):
         if self.installed or time.monotonic() < self.next_attempt:
@@ -219,6 +225,7 @@ class AgentWebBridge:
                 hud_settings.set(f"/persistent/app/viewport/{viewport.id}/hud/{item}/visible", False)
 
         app = main.get_app()
+        self._app_state = app.state
         from pathlib import Path
         scripts = str(Path(__file__).resolve().parents[5] / "omniverse/scripts")
         if scripts not in sys.path: sys.path.insert(0,scripts)
@@ -283,7 +290,9 @@ class AgentWebBridge:
 
         async def inspect_at(request: Request, payload: dict):
             session = request.scope.get("smartport_session", {})
-            return await execute("inspect-at", dict(payload, open_rtg06_camera=session.get("role") == "admin"))
+            admin = session.get("role") == "admin"
+            return await execute("inspect-at", dict(payload, open_rtg06_camera=admin,
+                                 live_monitor=admin and getattr(app.state, 'port_monitor', None) is not None))
 
         async def device_view(payload: dict):
             return await execute("device-view", payload)
@@ -321,7 +330,7 @@ class AgentWebBridge:
             # The published snapshot is already JSON-ready. Keep periodic browser
             # polls out of the Kit command queue and skip FastAPI's recursive copy.
             return JSONResponse(state, headers={'Cache-Control': 'private, no-store'})
-        async def device_map(device_id: str | None = None):
+        async def device_map(request: Request, device_id: str | None = None):
             if self.closed:
                 raise HTTPException(503, 'Agent is restarting')
             if device_id is not None and (not device_id.startswith('/World/') or len(device_id) > 240):
@@ -330,6 +339,8 @@ class AgentWebBridge:
                 result = await self._wait_for_device_map(device_id)
             except RuntimeError as exc:
                 raise HTTPException(503, str(exc)) from exc
+            if result.get('map', {}).get('production') and request.scope.get('smartport_session', {}).get('role') != 'admin':
+                raise HTTPException(403, '仅管理员可查看生产设备地图')
             return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
         app.add_api_route(prefix + '/device-map', device_map, methods=['GET'])
         async def iecs_command(payload: dict):
@@ -613,6 +624,10 @@ class AgentWebBridge:
     def _refresh_port_shadow(self, stage, runtime, project_root):
         from waigaoqiao_runtime import is_waigaoqiao_kit
 
+        # Production-monitor sessions own their labels and parking population.
+        if os.environ.get("SMARTPORT_MONITOR_DIR"):
+            return
+
         if self._equipment_labels and self._equipment_labels.stage != stage:
             self._label_refresh = None
             self._equipment_labels.close()
@@ -859,6 +874,13 @@ class AgentWebBridge:
                 rows, device = [], None
                 if prim_path and viewport.stage == stage:
                     path = str(prim_path)
+                    if (action == "inspect-at" and command["payload"].get("live_monitor")
+                            and path.startswith(('/World/ProductionMonitor/', '/World/ProductionLoads/'))):
+                        from port_mqtt_layer import monitor_key
+                        key = monitor_key(stage, path)
+                        if key:
+                            command["result"] = {"rows": [], "device": None, "monitorKey": key}
+                            return
                     if action == "device-at":
                         from .aiv_view import hit_aiv
                         from .scene_runtime import iecs_runtime
@@ -895,6 +917,7 @@ class AgentWebBridge:
     @staticmethod
     def execute(panel, action, payload):
         from . import agent_api
+        monitor = getattr(getattr(panel, "_web_bridge", None), "port_monitor", None)
         if action in {"sim_state", "sim_command"}:
             import omni.usd
             from . import sim_workbench
@@ -1020,6 +1043,8 @@ class AgentWebBridge:
             return panel._execute_tool("set_viewport_view", payload)
         if action == "clear":
             panel._clear_conversation()
+            if monitor is not None:
+                monitor.agent_report = None
             return {"ok":True}
         if action == "approval":
             pending=getattr(panel,"_pending_approval",None)
@@ -1052,15 +1077,21 @@ class AgentWebBridge:
             if runtime.dataset:
                 runtime.dataset.db.close()
             runtime.dataset = payload["dataset"]
+            if monitor is not None:
+                monitor.agent_report = None
             runtime.sts_analysis_report = None
             runtime.dataset_reports.clear()
             return {"source": runtime.dataset.name, "rows": runtime.dataset.count}
         if action in {"sts-analysis-data", "sts-analysis-close"}:
             runtime = getattr(panel, "_runtime", None)
-            analysis = getattr(runtime, "sts_analysis_report", None)
+            production = getattr(monitor, "agent_report", None)
+            analysis = production or getattr(runtime, "sts_analysis_report", None)
             if action == "sts-analysis-data":
                 return analysis or {"visible": False}
             if analysis and payload.get("revision") == analysis["revision"]:
+                if production:
+                    monitor.agent_report = None
+                    return {"visible": False}
                 runtime.sts_analysis_report = None
                 runtime.dataset_reports.clear()
                 return {"visible": False}
@@ -1073,7 +1104,7 @@ class AgentWebBridge:
             runtime = getattr(panel, "_runtime", None)
             preview = getattr(runtime, "camera_preview", None)
             report = getattr(runtime, "sts_statistics", None)
-            analysis = getattr(runtime, "sts_analysis_report", None)
+            analysis = getattr(monitor, "agent_report", None) or getattr(runtime, "sts_analysis_report", None)
             scan_id = getattr(runtime, "ship_scan_id", None)
             yard_scan_id = getattr(runtime, "yard_scan_id", None)
             pending=getattr(panel,"_pending_approval",None)
@@ -1090,6 +1121,7 @@ class AgentWebBridge:
                     "live_camera": preview.state() if preview else None,
                     "sts_statistics": report["revision"] if report else None,
                     "sts_analysis": analysis["revision"] if analysis else None,
+                    "production_reports": [v[:2] for v in agent_api.production_reports.CATALOG.values()] if monitor is not None else [],
                     "ship_scan": runtime.operations.get(scan_id) if scan_id else None,
                     "yard_scan": runtime.operations.get(yard_scan_id) if yard_scan_id else None,
                     "dataset": runtime.dataset.name if getattr(runtime, "dataset", None) else None,
@@ -1101,10 +1133,22 @@ class AgentWebBridge:
                 raise ValueError("请输入不超过 8192 字的文本")
             if panel._busy:
                 raise ValueError("请等待当前回复完成")
+            if agent_api.production_reports.command(text, monitor):
+                panel._input_model.set_value(text)
+                return {"ok": True, "accepted": action=="send" and panel._send_message()}
+            if monitor is not None and (command := production_workers.command(text)):
+                # The admin browser shows these answers locally, outside shared
+                # chat state, speech, and the remote model's message history.
+                panel._input_model.set_value("")
+                if action == "draft":
+                    return {"ok": True, "accepted": False}
+                return {"ok": True, "accepted": True, "personnel": production_workers.query(monitor, *command)}
             if action == "send":
                 if not text.strip():
                     raise ValueError("请输入内容")
                 if (not agent_api.local_environment_command(text) and not agent_api.rtg_view_id(text)
+                        and not (getattr(getattr(panel, '_web_bridge', None), 'port_monitor', None) is not None
+                                 and production_devices.command(text))
                         and not agent_api.is_ship_scan_prompt(text)
                         and agent_api.yard_scan_bay(text) is None):
                     endpoint = panel._endpoint_model.get_value_as_string().strip()

@@ -1,6 +1,6 @@
 """A dedicated Sim2Real lease for the STS chassis guidance cameras."""
 
-from sim2real_airs_stream import AirsStream
+from sim2real_airs_stream import AirsStream, camera_tours
 from sim2real_stream_gateway import StreamCommandError
 
 
@@ -18,6 +18,7 @@ class CpgsStream(AirsStream):
         super().__init__(view_factory or _open_view)
 
     @staticmethod
+    @camera_tours
     def validate(data):
         if (isinstance(data, dict) and data.keys() - {'camera'} == {'lane', 'truck', 'slot', 'mode', 'run'}
                 and data.get('camera', 'overhead') in ('overhead', 'driver')

@@ -39,12 +39,13 @@ def _bounds(rgb, region, green=False):
 
 def _pose(rgb, feet, focal, overlay):
     h, w = rgb.shape[:2]
-    centre = {20: 2.70, 40: 5.76, 45: 6.51}[feet] * focal / 13.12
+    # C3 sees the paint on the upper face of the RTG220 end carriages.
+    centre = {20: 2.899, 40: 5.966, 45: 6.728}[feet] * focal / 12.67
     ends, boxes = [], []
     for sign in (-1, 1):
         u = w/2 + sign * centre
-        zone = (round(u - .039*focal), round(h/2 - .156*focal),
-                round(u + .039*focal), round(h/2 + .156*focal))
+        zone = (round(u - .048*focal), round(h/2 - .156*focal),
+                round(u + .048*focal), round(h/2 + .156*focal))
         stripe = _bounds(rgb, zone, green=True)
         if not stripe:
             return _result()

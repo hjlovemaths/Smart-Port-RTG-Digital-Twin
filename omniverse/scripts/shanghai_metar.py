@@ -26,37 +26,47 @@ class Observation:
     cloud: float
     visibility_m: float
     wind_mps: float
+    snow: str | None = None
 
 
 def _weather(groups, cloud):
     label = "晴" if cloud == 0 else "少云" if cloud < .3 else "多云" if cloud < 1 else "阴"
     for group in groups:
         label = _OTHER.get(group, label)
-    for group in groups:
-        match = _PRECIP.fullmatch(group)
-        if not match:
+    precipitation = [match.groups() for group in groups if (match := _PRECIP.fullmatch(group))]
+    # Snow takes precedence for mixed events, including separate RA and SN groups.
+    # Grades describe visual intensity, not a measured daily accumulation.
+    grades = {"-": "light", "": "medium", "+": "heavy"}
+    for sign, descriptor, types in precipitation:
+        if "SN" not in types and "SG" not in types:
             continue
-        sign, descriptor, types = match.groups()
-        snow = "SN" in types or "SG" in types
+        shower = descriptor in ("TS", "SH")
+        grade = "torrential" if shower and sign == "+" else grades[sign]
+        if any("RA" in code or "DZ" in code for _, _, code in precipitation):
+            return "雨夹雪", None, grade
+        if shower:
+            label = "雷阵雪" if descriptor == "TS" else "阵雪"
+            return ("强" + label if sign == "+" else label), None, grade
+        if types == "SG":
+            return "米雪", None, "light"
+        return {"-": "小雪", "": "中雪", "+": "大雪"}[sign], None, grade
+    for sign, descriptor, types in precipitation:
         if "RA" not in types and "DZ" not in types:
-            label = "雪" if snow else {"GR": "冰雹", "GS": "小冰雹", "PL": "冰粒"}.get(types[:2], "降水")
+            label = {"GR": "冰雹", "GS": "小冰雹", "PL": "冰粒"}.get(types[:2], "降水")
             continue
-        # METAR gives intensity categories, not a measured daily accumulation.
         if descriptor in ("TS", "SH") and sign == "+":
-            return ("强雷阵雨" if descriptor == "TS" else "强阵雨"), "torrential"
-        grade = {"-": "light", "": "medium", "+": "heavy"}[sign]
-        if snow:
-            return "雨夹雪", grade
+            return ("强雷阵雨" if descriptor == "TS" else "强阵雨"), "torrential", None
+        grade = grades[sign]
         if descriptor == "FZ":
-            return "冻雨", grade
+            return "冻雨", grade, None
         if descriptor == "TS":
-            return "雷阵雨", "light" if sign == "-" else "heavy"
+            return "雷阵雨", "light" if sign == "-" else "heavy", None
         if descriptor == "SH":
-            return "阵雨", grade
+            return "阵雨", grade, None
         if "RA" not in types:
-            return "毛毛雨", "medium" if sign == "+" else "light"
-        return {"-": "小雨", "": "中雨", "+": "大雨"}[sign], grade
-    return label, None
+            return "毛毛雨", "medium" if sign == "+" else "light", None
+        return {"-": "小雨", "": "中雨", "+": "大雨"}[sign], grade, None
+    return label, None, None
 
 
 def _number(value):
@@ -86,8 +96,8 @@ def _report(record, now):
     if not math.isfinite(visibility):
         raise ValueError("Invalid visibility")
     wind = min(20., _number(record["wspd"]) * 1852 / 3600)
-    label, rain = _weather(groups, cloud)
-    return Observation(record["icaoId"], int(stamp), label, rain, cloud, visibility, wind)
+    label, rain, snow = _weather(groups, cloud)
+    return Observation(record["icaoId"], int(stamp), label, rain, cloud, visibility, wind, snow)
 
 
 def decode(records, now):

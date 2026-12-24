@@ -74,14 +74,19 @@ def _apply(stage, report):
     from waisi_rain import set_mode
 
     root = stage.GetPrimAtPath(w.WAISI_DAYLIGHT_PATH)
+    mode = "day"
     with w._session_edit_context(stage):
         wind = report.wind_mps if report else w.DEFAULT_WIND_SPEED_MPS
         w._set_attribute_if_changed(root, w.WIND_SPEED_ATTRIBUTE, wind, "Float")
-        if report and report.rain:
+        if report and report.snow:
+            mode = "snow"
+            w._set_attribute_if_changed(root, w.SNOW_AMOUNT_ATTRIBUTE, report.snow, "Token")
+        elif report and report.rain:
+            mode = "rain"
             w._set_attribute_if_changed(root, w.RAIN_AMOUNT_ATTRIBUTE, report.rain, "Token")
     # set_mode restores the current manual or wall-clock time and rebuilds
     # the dome, lamps and all render products using the new observation.
-    set_mode(stage, "rain" if report and report.rain else "day")
+    set_mode(stage, mode)
 
 
 def _poll(stage, state, now):
@@ -131,7 +136,10 @@ def describe(stage):
         root = stage.GetPrimAtPath(w.WAISI_DAYLIGHT_PATH)
         grade = w._get_attribute_value(root, w.RAIN_AMOUNT_ATTRIBUTE, w.DEFAULT_RAIN_AMOUNT)
         labels = dict(light="小雨", medium="中雨", heavy="大雨", torrential="暴雨")
-        label = labels.get(grade, "雨天") if w.current_environment_mode(stage) == "rain" else "无雨"
+        snow = w.current_snow_amount(stage)
+        label = labels.get(grade, "雨天") if w.current_environment_mode(stage) == "rain" else "无降水"
+        if snow:
+            label = w.SNOW_AMOUNT_ZH[snow]
         return f"场景为手动天气（{label}），{timing} {when}。"
     obs = state.report
     if not obs:

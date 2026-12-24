@@ -203,6 +203,22 @@ def test_scene_click_routes_rtg06_camera_to_existing_admin_preview(panel, monkey
     assert len(calls) == 1
 
 
+def test_live_suspended_container_click_resolves_owning_crane(panel, monkeypatch):
+    import threading
+    stage = object()
+    bridge = AgentWebBridge()
+    path = '/World/ProductionLoads/Load_1/CAD'
+    viewport = SimpleNamespace(stage=stage, resolution=(960,540),
+                               request_query=lambda pixel,callback:callback(path))
+    bridge.navigation._context = lambda: (stage,viewport)
+    monkeypatch.setitem(sys.modules, 'port_mqtt_layer', SimpleNamespace(
+        monitor_key=lambda st,p: 'qc/H105' if st is stage and p==path else None))
+    command = dict(action='inspect-at',payload=dict(x=.5,y=.5,live_monitor=True),
+                   cancelled=False,done=threading.Event())
+    bridge._query_scene(panel,command)
+    assert command['done'].is_set() and command['result']['monitorKey']=='qc/H105'
+
+
 def test_live_camera_routes_check_role_and_preview_revision():
     import asyncio
     from smartport.agent_panel.live_camera import install_camera_routes

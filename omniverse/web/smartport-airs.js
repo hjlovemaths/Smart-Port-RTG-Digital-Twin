@@ -8,7 +8,7 @@
   }
   const tasks = {
     truck: {label:'集卡车顶号', cameras:['C8', 'C9', 'C22'],
-      guide:'C8、C9 从两侧门腿上方俯拍，C22 从平台中部俯拍。切换相机可比较车顶字符的清晰度。'},
+      guide:'C8、C9 从两侧门腿上方俯拍，C22 从电气房侧大车内侧中央俯拍。切换相机可比较车顶字符的清晰度。'},
     number: {label:'集装箱箱号',
       guide:'箱侧按尺寸自动选机，20 尺用 C12，40 尺和 45 尺用 C13。切换到 C22 可俯视箱顶读取箱号。'},
     type: {label:'集装箱类型', cameras:['C11', 'C12', 'C13'],
@@ -16,8 +16,9 @@
     door: {label:'箱门状态', cameras:['C4', 'C5', 'C6', 'C7'],
       guide:'C4、C7 看左端，C5、C6 看右端。任一机位测得开度大于 3° 时，集卡停住，视频和门扇运动继续。选择「关闭」可复位。'},
   };
-  const mounts = {C4:'吊具左端', C5:'吊具右端', C6:'吊具右端', C7:'吊具左端',
-    C8:'拖链侧门腿上方', C9:'非拖链侧门腿上方', C22:'电池房平台中部'};
+  const mounts = {C4:'吊具左后角', C5:'吊具右后角', C6:'吊具右前角', C7:'吊具左前角',
+    C8:'拖链侧门腿上方', C9:'非拖链侧门腿上方', C22:'电气房侧大车内侧中央',
+    C11:'鞍梁内侧中间偏左', C12:'鞍梁内侧中间偏右', C13:'鞍梁内侧最右端'};
   const taskButtons = document.querySelectorAll('[data-airs-task]');
   const cameras = get('cameras').querySelectorAll('button');
   const presets = document.querySelectorAll('[data-airs-angle]');
@@ -31,6 +32,7 @@
   let timer, request, data, started = 0, retryAt = 0;
   const sideCamera = () => size.value === '20' ? 'C12' : 'C13';
   const roofSelected = () => task === 'number' && camera === 'C22';
+  const cinema = window.sim2realCinema(get, restart);
 
   function configure() {
     const truck = task === 'truck';
@@ -118,6 +120,7 @@
   }
 
   function disconnect() {
+    cinema.hide();
     frame.removeAttribute('src');
     frame.hidden = true;
     started = 0;
@@ -146,10 +149,11 @@
   function showFrame() {
     if (!visible() || !data || !frame.hasAttribute('src') || !frame.naturalWidth) return;
     frame.hidden = false;
-    pause.disabled = false;
+    const moving = cinema.show(data.tour);
+    pause.disabled = moving;
     get('placeholder').hidden = true;
     get('stage').style.aspectRatio = frame.naturalWidth + ' / ' + frame.naturalHeight;
-    status('playing', '实时识别中');
+    status('playing', moving ? '机位展示中' : '实时识别中');
     const rate = data.fps > 0 ? ' · ' + data.fps.toFixed(1) + ' fps' : '';
     write('spec', frame.naturalWidth + ' × ' + frame.naturalHeight + rate + ' · 视频帧 ' + data.frame);
     renderResult(data.recognition);
@@ -186,7 +190,7 @@
       }
       const response = await window.sim2realFetch('/api/sim2real/airs', {
         method:'POST', cache:'no-store', credentials:'same-origin', signal:job.signal,
-        headers:{'Content-Type':'application/json'}, body:JSON.stringify({task, camera, ...settings}),
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({task, camera, ...settings, ...cinema.options()}),
       });
       if (job !== request) return;
       if (response.status === 401 || (response.redirected && new URL(response.url).pathname === '/login')) {
@@ -197,6 +201,7 @@
       if (job !== request) return;
       if (!response.ok || !next?.viewId) throw Error(next?.detail || '视觉识别服务暂不可用。');
       update(next);
+      if (next.tour) delay = 95;
     } catch (error) {
       if (job !== request) return;
       delay = 2000;
@@ -216,6 +221,7 @@
     retryAt = 0;
     write('pause', '暂停识别');
     configure();
+    cinema.select(task, camera, '观察' + tasks[task].label);
     waiting();
     poll();
   }
@@ -271,7 +277,7 @@
   frame.addEventListener('error', streamError);
   window.airsWorkbench = {setActive(value) {
     active = value;
-    if (!active) stop();
+    if (!active) { cinema.reset(); stop(); }
     else if (!paused) restart();
   }};
 })();

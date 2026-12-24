@@ -111,6 +111,7 @@ def bind_sky(stage, dome, profile, material_path, intensity=400.):
     for name, val in (('elevation', profile['elevation']), ('azimuth', profile['rotation'][2]),
                       ('twilight', profile['twilight']), ('daylight', profile['sky_daylight']),
                       ('rain_strength', profile.get('rain_strength', 0.)),
+                      ('snow_strength', profile.get('snow_strength', 0.)),
                       ('cloud_cover', profile.get('cloud_cover', -1.)),
                       ('cloud_phase', (profile['hour'] % 24.) / 24. * 6.283185307179586)):
         spec = target.GetAttributeSpecForScenePath(shader.GetPath().AppendProperty('inputs:' + name))
@@ -142,16 +143,18 @@ def configure_sky_product(prim, *, estuary=False):
     w._set_attribute_if_changed(prim, 'omni:rtx:domeLight:baking:spp', 1, 'Int')
     w._set_attribute_if_changed(prim, 'omni:rtx:fog:enabled', estuary, 'Bool')
     if estuary:
+        from waisi_performance import FAST_MONITOR
+        fast = w._get_attribute_value(prim, FAST_MONITOR, False)
         # RTPT's third bounce enables diffuse interreflection. Give the
         # shaded hull/gantry one more bounce and resolve semi-gloss paint
         # before switching to the coarse reflection cache. Keep the app's
         # global settings and other scene products untouched.
-        w._set_attribute_if_changed(prim, 'omni:rtx:rtpt:maxBounces', 4, 'Int')
-        w._set_attribute_if_changed(prim, 'omni:rtx:rtpt:maxRoughness', .5, 'Float')
-        _estuary_haze(prim)
+        w._set_attribute_if_changed(prim, 'omni:rtx:rtpt:maxBounces', 2 if fast else 4, 'Int')
+        w._set_attribute_if_changed(prim, 'omni:rtx:rtpt:maxRoughness', .25 if fast else .5, 'Float')
+        _estuary_haze(prim, fast)
 
 
-def _estuary_haze(product):
+def _estuary_haze(product, fast=False):
     """Keep near cranes clear. Match distant air to the shared dome, even in driver views."""
     from pxr import Gf
     import smart_port_environment as w
@@ -167,7 +170,11 @@ def _estuary_haze(product):
     root = stage.GetPrimAtPath(w.WAISI_DAYLIGHT_PATH)
     detail = w._get_attribute_value(root, NIGHT_DETAIL, False)
     amount = current_amount(stage)
-    cached = (angle >= 3. and not amount) or detail
+    snow = w.current_snow_amount(stage)
+    # Daytime mist can turn on the entire fleet of lamps even in dry weather.
+    observation = current(stage)
+    mist_lights = observation and observation.visibility_m < 4000.
+    cached = detail or (not fast and angle >= 3. and not amount and not snow and not mist_lights)
     w._set_attribute_if_changed(product, 'omni:rtx:rtpt:lightcache:cached:enabled', cached, 'Bool')
     if amount:
         # Driver views can be created mid-shower. Derive the full distance
@@ -176,18 +183,24 @@ def _estuary_haze(product):
         start = 4. if amount == 'torrential' else 12.
         tint = Gf.Vec3f(*color)
         dusk = Gf.Vec3f(.015, .021, .033) + Gf.Vec3f(.15, .087, .076) * twilight
+    elif snow:
+        start, end, density = {
+            "light": (14., 760., .38), "medium": (8., 325., .70),
+            "heavy": (5., 140., 1.15), "torrential": (2., 80., 2.10),
+        }[snow]
+        tint = Gf.Vec3f(.69, .75, .81)
+        dusk = Gf.Vec3f(.027, .036, .054) + Gf.Vec3f(.14, .12, .14) * twilight
     else:
         start, end, density = 410., 3450., .078125
         low = max(0., min(1., 1. - angle / 22.))
         tint = Gf.Vec3f(.52, .65, .78) * (1. - low) + Gf.Vec3f(.89, .54, .28) * low
         dusk = Gf.Vec3f(.012, .021, .043) + Gf.Vec3f(.27, .14, .12) * twilight
-    observation = current(stage)
     if observation:
         # Actual optical range can differ greatly from a demonstration grade.
         end = max(50., min(16000., observation.visibility_m))
         mist = max(0., 1. - end / 4000.)
         start = min(start, .04 * end)
-        density = .13 + .84 * mist + (.12 if amount else 0.)
+        density = .13 + .84 * mist + (.12 if amount or snow else 0.)
         tint = tint * (1. - mist) + Gf.Vec3f(.64, .68, .71) * mist
     for key, value, kind in (
         ('color', dusk * (1. - day) + tint * day, 'Color3f'),

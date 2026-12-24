@@ -4,7 +4,7 @@ from math import radians, tan
 
 import numpy as np
 
-from sim2real_airs_camera import CAMERAS, DECK, LANE
+from sim2real_airs_camera import CAMERAS, CROP_TO_PRODUCT, DECK, LANE
 
 
 HALF = {20: 3.029, 40: 6.096, 45: 6.858}
@@ -200,4 +200,5 @@ def read(rgb, task, camera, feet, opposite=None):
     total = len(primary) + len(reverse)
     return dict(value=f'底锁 {total} 个' if total else '未发现底锁', alarm=bool(total), boxes=primary,
                 detail='E204 · 箱底发现残留扭锁' if total else '两端画面均未检出残留扭锁。',
-                metrics=[[f'{camera} 本端', f'{len(primary)} 个'], [f'{other} 对端', f'{len(reverse)} 个']])
+                metrics=[[f'{CROP_TO_PRODUCT[camera]} 本端', f'{len(primary)} 个'],
+                         [f'{CROP_TO_PRODUCT[other]} 对端', f'{len(reverse)} 个']])

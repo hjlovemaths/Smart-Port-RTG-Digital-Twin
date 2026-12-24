@@ -6,7 +6,8 @@ import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade, Vt
 
 from rtg_cad_telescope import LOCK_PITCH
-from sim2real_airs_camera import DOOR_ENDS, DOOR_SIDES
+from rtg_product_model import add_product_camera
+from sim2real_airs_camera import DOOR_ENDS, DOOR_SIDES, PRODUCT_TO_CROP
 from sim2real_airs_scene import _paint
 from sim2real_aiss_corners import _cargo
 from sim2real_aiss_lane import _block
@@ -47,8 +48,8 @@ def _lens_position(feet, side, end):
     # contactDatum. The 20 ft setting follows the same sliding end carriages.
     x = side * 1.29 + end * .0025
     y = end * (LOCK_PITCH[feet] / 2 + .199)
-    # A short bracket clears the casting and the end-beam web in the
-    # operating CAD. These offsets are a simulation fit, in metres.
+    # Calibrated image crop for seeing both the casting and end-beam web.
+    # The exterior assembly follows the Product mount on the actual CAD.
     return x - side * .08, y + end * .12, .4521 - .24
 
 
@@ -126,6 +127,12 @@ class AmlsScene:
         assembly.AddTranslateOp(opSuffix='contact').Set(-datum)
         self.gantry = UsdGeom.Xformable(rig).AddTranslateOp(opSuffix='amls')
         self.trolley = UsdGeom.Xformable(rig.GetChild('Trolley')).AddTranslateOp(opSuffix='amls')
+        # Follow the same contact transform and yaw as the actual end beams.
+        add_product_camera(stage, RIG + '/Trolley/Optics', 'C3')
+        self.cameras = {}
+        for camera in DOOR_ENDS:
+            devices = add_product_camera(stage, RIG + '/Spreader/Optics' + camera, camera)
+            self.cameras[camera] = UsdGeom.Xformable(devices).AddTransformOp()
         self.datum = Gf.Vec3d(datum[0], datum[1], 0.)
         self.ropes = UsdGeom.Mesh(rig.GetChild('Ropes'))
         self.ropes.GetNormalsAttr().Block()
@@ -248,7 +255,11 @@ class AmlsScene:
                    (0., self.half + 1.68, 2.03 - self.contact), (1.90, 2.2, .05), RED)
 
     def _equipment(self, feet, sample):
+        from sim2real_cinema import spreader_offset
+
         stage = self.stage
+        for camera, transform in self.cameras.items():
+            transform.Set(spreader_offset(camera, self.half))
         self.cargo, self.cargo_yaw = _cargo(stage, PATH + '/Cargo', feet, (.48, .56, .60))
         if self.pick:
             _paint_castings(stage, PATH + '/Cargo')
@@ -270,10 +281,6 @@ class AmlsScene:
                 _block(stage, path + 'Mount', (x, y, 1.085), (.24, .26, .034), STEEL)
                 _block(stage, path, (x, y, self.marker_z - .009), (.20, .24, .018),
                        (1., .001, .91), reflector=True)
-                lx, ly, lz = _lens_position(feet, side, end)
-                _block(stage, path + 'CameraArm', (lx, ly - end * .10, lz + .21),
-                       (.065, .24, .055), YELLOW)
-                _block(stage, path + 'Camera', (lx, ly, lz + .11), (.12, .115, .20), STEEL)
         self.obstacle = None
         if sample in ('jam', 'guide', 'lock'):
             # The first approach meets a raised guide or pin at the same
@@ -370,6 +377,7 @@ class AmlsScene:
                     2 * degrees(atan(extent)))
         # All four views share the C3 orientation. +Y is the cab (left)
         # and +X is the top row. Keep the mount fixed during descent.
+        camera = PRODUCT_TO_CROP[camera]
         end = -1 if DOOR_ENDS[camera] == 'left' else 1
         side = DOOR_SIDES[camera]
         x, y, z, yaw = self.pose

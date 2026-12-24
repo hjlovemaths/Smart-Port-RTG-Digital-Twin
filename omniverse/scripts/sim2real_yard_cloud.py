@@ -84,7 +84,7 @@ def sample_cloud(scan):
     origins = (_MOUNTS @ basis + trolley).round(3).tolist()
     rows = [row for bay in scan['bays'] for row in bay['rows']]
     if not rows:
-        return dict(origins=origins, points=[], hits=[[] for _ in scan['bays']])
+        return dict(origins=origins, points=[], hits=[[] for _ in scan['bays']], rays=[[] for _ in origins])
 
     low, high = _bounds(rows, trolley, basis)
     # The CAD housing of L2 is rotated 90 degrees relative to L3–L5.
@@ -105,5 +105,16 @@ def sample_cloud(scan):
             keep.append(indices)
             counts.append(len(indices))
         hits.append(counts)
-    world = points[np.concatenate(keep)] @ basis + trolley
-    return dict(origins=origins, points=world.round(3).tolist(), hits=hits)
+    retained = np.concatenate(keep)
+    world = points[retained] @ basis + trolley
+    # Keep the emitting sensor for a sparse fan, indexing the existing slot-ordered points.
+    rays = []
+    start = 0
+    for cloud in clouds:
+        end = start + len(cloud)
+        indices = np.flatnonzero((retained >= start) & (retained < end))
+        if len(indices) > 24:
+            indices = indices[np.linspace(0, len(indices) - 1, 24, dtype=int)]
+        rays.append(indices.tolist())
+        start = end
+    return dict(origins=origins, points=world.round(3).tolist(), hits=hits, rays=rays)

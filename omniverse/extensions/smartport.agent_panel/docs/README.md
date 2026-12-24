@@ -93,7 +93,7 @@ model names and API setup.
 
 ## Available tools
 
-The panel exposes 38 runtime interfaces, including viewport presets and camera
+The panel exposes 54 runtime interfaces, including viewport presets and camera
 following, smooth RTG motion, all seven STS cranes, current task queries,
 simulation and IECS workflows, sea motion, camera/info panels, slot picking,
 physics, LiDAR, local streaming and ZMQ PLC simulator lifecycle. Read the
@@ -105,8 +105,10 @@ or ask the Agent to list its capabilities. The exact tool schemas are in
 - Read a bay's six-row box area map, tier occupancy, container numbers, sizes,
   and the 40 ft stack covering a requested 20 ft bay.
 - Read yard/block inventory totals and occupied bay maps.
-- Set day, night, rain, or fog; set time from 0 to 24 hours.
-- Adjust wind, rain grade, and fog grade.
+- Set day, night, rain, snow (Waisi), or fog (classic port). Set time from 0 to 24 hours.
+- Adjust wind, fog and either the rain or snow grade. The desktop and administrator
+  web panels handle `切换到雪天`, `切换到小雪`, `切换到中雪`, `切换到大雪`,
+  `切换到暴雪` and `关闭降雪` locally without a model API key.
 - Move the primary RTG to a yard bay, or set one or more axes using soft limits.
 - Start/query/stop the local ZMQ PLC service and connect/disconnect its Kit adapter
   with `control_plc_zmq`; startup leaves control disabled. The Agent only stops

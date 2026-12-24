@@ -4,6 +4,44 @@ import math
 STREAM_TARGET = "/smartport/webrtc/adaptiveTargetFps"
 MODE = "omni:rtx:post:dlss:execMode"
 LEVELS = ("quality", "balanced", "performance")
+FAST_MONITOR = "smartPort:highRateMonitor"
+
+# Only apply renderer attributes advertised by the installed Kit build.
+# Retain the direct lighting, glass and wet pavement on the main stream.
+MONITOR_SETTINGS = {
+    "omni:rtx:lights:dome:samplingStrategy": "approximatedImageBasedLighting",
+    "omni:rtx:rt:directLighting:samples": 1,
+    "omni:rtx:rt:indirectdiffuse:maxBounces": 1,
+    "omni:rtx:rt:reflections:roughnessCacheThreshold": .25,
+    "omni:rtx:reflections:halfResolution": True,
+    "omni:rtx:rt:refractions:maxBounces": 1,
+    "omni:rtx:rtpt:maxSpecularAndTransmissionBounces": 1,
+    "omni:rtx:rtpt:cached:maxBounces": 2,
+    "omni:rtx:rtpt:usePathSplitting": False,
+    "omni:rtx:rt:ecoMode:enabled": False,
+    MODE: "performance",
+}
+
+
+def configure_monitor_product(prim):
+    """Start the high-rate monitor in Performance, then allow adaptive DLSS."""
+    from pxr import Sdf, Usd
+    stage = prim.GetStage()
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        definition = prim.GetPrimDefinition()
+        for key, value in MONITOR_SETTINGS.items():
+            if definition.GetAttributeDefinition(key):
+                attr = prim.GetAttribute(key)
+                allowed = attr.GetMetadata("allowedTokens")
+                if not allowed or value in allowed:
+                    attr.Set(value)
+        prim.CreateAttribute(FAST_MONITOR, Sdf.ValueTypeNames.Bool).Set(True)
+
+
+def monitor_profile(prim):
+    keys = ("omni:rtx:rendermode", "omni:rtx:rtpt:maxBounces", "omni:rtx:rtpt:maxRoughness",
+            "omni:rtx:rtpt:lightcache:cached:enabled", *MONITOR_SETTINGS)
+    return {key: attr.Get() for key in keys if (attr := prim.GetAttribute(key))}
 
 
 class FrameBudget:

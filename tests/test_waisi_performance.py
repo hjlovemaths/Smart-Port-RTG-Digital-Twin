@@ -8,6 +8,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "omniverse/scripts"
 import waisi_performance as perf  # noqa: E402
 
 
+def test_monitor_sky_refresh_and_daytime_mist_keep_lighting_budget(monkeypatch):
+    Usd = pytest.importorskip("pxr.Usd")
+    from pxr import UsdRender
+    import harbor_daylight
+    import shanghai_weather
+    stage = Usd.Stage.CreateInMemory()
+    stage.DefinePrim('/World/KitDaylight', 'Scope')
+    monitor = UsdRender.Product.Define(stage, '/Render/Main').GetPrim()
+    driver = UsdRender.Product.Define(stage, '/Render/Driver').GetPrim()
+    original = stage.GetRootLayer().ExportToString()
+    perf.configure_monitor_product(monitor)
+    cache = 'omni:rtx:rtpt:lightcache:cached:enabled'
+    for distance in (10000., 2000., 10000.):
+        monkeypatch.setattr(shanghai_weather, 'current', lambda _: SimpleNamespace(visibility_m=distance))
+        for product in (monitor, driver):
+            with Usd.EditContext(stage, stage.GetSessionLayer()):
+                harbor_daylight.configure_sky_product(product, estuary=True)
+        state = perf.monitor_profile(monitor)
+        assert state[cache] is False
+        assert state['omni:rtx:rtpt:maxBounces'] == 2
+        assert state['omni:rtx:rtpt:maxRoughness'] == .25
+        assert driver.GetAttribute(cache).Get() == (distance >= 4000.)
+        assert driver.GetAttribute('omni:rtx:rtpt:maxBounces').Get() == 4
+    assert stage.GetRootLayer().ExportToString() == original
+
+
 def test_warmup_transient_and_missing_frames_do_not_lower_quality():
     budget = perf.FrameBudget(60, 0)
     for i, fps in enumerate((10, 10, 10, 20, 20, 0, 20, 20, float("nan"), 30, 60, 54), 1):

@@ -1,6 +1,7 @@
 """Fixed lock stations on the Waisi multipurpose trailer, in deck metres."""
 
-from rtg_cad_telescope import LOCK_PITCH
+# ISO lock spacings are shared by live trailer placement and CAD extension.
+LOCK_PITCH = {20: 5.853, 40: 11.985}
 
 
 # The cab is at -Y. Split 20s share the outer stations of the 40,

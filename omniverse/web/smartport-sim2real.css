@@ -108,6 +108,36 @@ h1 { font-size: clamp(25px, 3vw, 33px); line-height: 1.22; letter-spacing: .02em
 .stream-placeholder strong { color: #d5e6f0; font-size: 17px; }
 .stream-placeholder p { color: var(--muted); margin-top: 5px; font-size: 13px; }
 .stream-placeholder p:empty { display: none; }
+.camera-tour, .tour-dissolve {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2;
+}
+.camera-tour { color: #fff; z-index: 3; }
+.tour-pin {
+  position: absolute; width: clamp(28px, 4.5%, 64px); aspect-ratio: 1; transform: translate(-50%, -50%);
+  border: 2px solid #69ffff; border-radius: 50%; box-shadow: 0 0 0 1px #062339aa, 0 0 14px #00dcff70;
+  transition: left .12s linear, top .12s linear;
+}
+.tour-pin span {
+  position: absolute; left: calc(100% + 9px); top: 50%; transform: translateY(-50%); white-space: nowrap;
+  font: 650 12px/1.5 system-ui; padding: 1px 7px; background: #061b27de; color: #96ffff; border-radius: 3px;
+}
+.tour-pin.left span { left: auto; right: calc(100% + 9px); }
+.tour-caption {
+  position: absolute; inset: auto 0 0; display: flex; justify-content: space-between; align-items: end;
+  gap: 8px; padding: 5% 3% 2.5%; background: linear-gradient(transparent, #030f1dec);
+  text-shadow: 0 1px 4px #000;
+}
+.tour-caption small { display: block; color: #89ffff; font-size: 12px; letter-spacing: .1em; }
+.tour-caption strong { display: block; font-size: clamp(13px, 1.2vw, 19px); margin-top: 4px; }
+.tour-caption button {
+  pointer-events: auto; flex: none; color: #fff; font: inherit; font-size: 12px; cursor: pointer;
+  padding: 6px 10px; border: 1px solid #e6f6ff8c; background: #0b1522ad; border-radius: 5px;
+}
+.tour-caption button:hover { background: #245366; }
+.tour-progress {
+  position: absolute; inset: auto 0 0; height: 3px; background: #6cf5ff;
+  transform-origin: left; transition: transform .12s linear;
+}
 .scene-readout, .scene-sway, .stream-spec {
   position: absolute; pointer-events: none; color: #e2edf5; background: #0b1522df;
   border: 1px solid #587388; border-radius: 5px;

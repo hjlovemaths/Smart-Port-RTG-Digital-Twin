@@ -269,40 +269,50 @@ def _housing(p, model):
             p.box(f'Slat{i+4}', (.027, 0, i * .006), (.002, .069 - .0015 * i**2, .002), 'steel')
 
 
-def _add_devices(stage):
+def camera_model(key):
+    from rtg_product_catalog import DEVICES
+    device = next(d for d in DEVICES if d['id'] == key and d['kind'] == 'camera')
+    if device['region'] == 'spreader':
+        return 'Dome'
+    return 'Zoom' if '7A87' in device['model'] else 'Wide'
+
+
+def _add_devices(stage, *, root='/World/Devices', library='/SensorLibrary', camera=None):
     from pxr import Gf, UsdGeom
     from rtg_product_catalog import DEVICES
 
-    stage.CreateClassPrim('/SensorLibrary')
-    devices = UsdGeom.Xform.Define(stage, '/World/Devices').GetPrim()
-    devices.GetReferences().AddReference(RTK_ASSET.as_posix())
-    parts = _Parts(stage, '/World/Devices')
+    stage.CreateClassPrim(library)
+    devices = UsdGeom.Xform.Define(stage, root).GetPrim()
+    if not camera:
+        devices.GetReferences().AddReference(RTK_ASSET.as_posix())
+    parts = _Parts(stage, root)
     # A single mounting flange prototype fits all six surface orientations.
-    UsdGeom.Xform.Define(stage, '/SensorLibrary/Flange')
-    flange = _Parts(stage, '/SensorLibrary/Flange')
+    UsdGeom.Xform.Define(stage, library + '/Flange')
+    flange = _Parts(stage, library + '/Flange')
     flange.round('Plate', (0, 0, 0), .051, .018, 'steel', 'Z')
     flange.round('Collar', (0, 0, .016), .024, .015, 'graphite', 'Z')
     for i, (x, y) in enumerate([(1, 1), (1, -1), (-1, 1), (-1, -1)]):
         flange.round(f'Bolt{i}', (.026*x, .026*y, .011), .0055, .005, 'black', 'Z')
     for device in DEVICES:
         key = device['id']
+        if camera and key != camera:
+            continue
         m = MOUNTS[key]
         if device['kind'] == 'rtk':
             if not devices.GetChild(key):
                 raise ValueError(f'外四 RTG220 天线模型缺少 {key}')
             continue
         if device['kind'] == 'camera':
-            model = 'Dome' if key in ('C4', 'C5', 'C6', 'C7') else (
-                'Zoom' if '7A87' in device['model'] else 'Wide')
+            model = camera_model(key)
         elif device['kind'] == 'lidar3d':
             model = 'Mid' if int(key[1:]) >= 14 else 'Avia' if key == 'L5' else 'HAP'
         else:
             model = {'lidar2d': 'Pavo', 'imu': 'IMU', 'microphone': 'Audio'}[device['kind']]
-        prototype = '/SensorLibrary/' + model
+        prototype = library + '/' + model
         if not stage.GetPrimAtPath(prototype):
             UsdGeom.Xform.Define(stage, prototype)
             _housing(_Parts(stage, prototype), model)
-        path = '/World/Devices/' + key
+        path = root + '/' + key
         base = UsdGeom.Xform.Define(stage, path)
         base.AddTranslateOp().Set(Gf.Vec3d(*m.point))
         body = UsdGeom.Xform.Define(stage, path + '/Body')
@@ -314,12 +324,18 @@ def _add_devices(stage):
         socket = Gf.Vec3d(0)
         socket[axis] = m.surface - m.point[axis]
         mount = UsdGeom.Xform.Define(stage, path + '/Mount')
-        mount.GetPrim().GetReferences().AddInternalReference('/SensorLibrary/Flange')
+        mount.GetPrim().GetReferences().AddInternalReference(library + '/Flange')
         mount.GetPrim().SetInstanceable(True)
         mount.AddTranslateOp().Set(socket)
         normal = Gf.Rotation(Gf.Vec3d.ZAxis(), -socket.GetNormalized())
         mount.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(normal.GetQuat())
         parts.round(key + '/Arm', socket / 2., .016, abs(socket[axis]), 'steel', m.anchor.upper())
+
+
+def add_product_camera(stage, path, camera):
+    """Reuse the selected Product assembly verbatim in an isolated tour."""
+    _add_devices(stage, root=path + '/Devices', library=path + '/Library', camera=camera)
+    return stage.GetPrimAtPath(path + '/Devices')
 
 
 def build_model(stage):

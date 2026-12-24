@@ -114,9 +114,18 @@ def test_environment_mode_aliases_and_labels_are_ready_for_panel_buttons():
     assert environment.environment_mode_label("rain") == "雨天"
     assert environment.environment_mode_label("fog") == "雾天"
     assert environment.normalize_rain_amount("暴雨") == "torrential"
+    assert environment.normalize_environment_mode("下雪") == "snow"
+    assert environment.environment_mode_label("snowy") == "雪天"
+    assert [environment.normalize_snow_amount(x) for x in ("小雪", "中雪", "大雪", "暴雪")] == [
+        "light", "medium", "heavy", "torrential"]
+    assert environment.normalize_snow_amount("Blizzard") == "torrential"
+    with pytest.raises(ValueError, match="snow amount"):
+        environment.normalize_snow_amount("小雨")
+    with pytest.raises(ValueError, match="Waisi"):
+        environment.apply_environment_mode(FakeStage(), "snow")
     assert environment.normalize_fog_amount("浓雾") == "heavy"
     with pytest.raises(ValueError):
-        environment.normalize_environment_mode("snow")
+        environment.normalize_environment_mode("hail")
 
 
 def test_three_rtg_under_beam_floodlights_share_the_night_preset():

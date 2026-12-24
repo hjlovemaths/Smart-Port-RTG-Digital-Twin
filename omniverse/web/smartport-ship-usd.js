@@ -13,11 +13,12 @@
   // Keep these camera offsets in deck coordinates, as in ShipStage.camera().
   function cameraPose(name, crane, lock, origin) {
     if (name === 'mount') return [add(origin,[.89,-.34,-.49]), add(origin,[-.04,-.045,.075]),46];
+    const [x,y] = lock;
     if (name === 'follow') {
-      const [x,y] = lock;
-      return [[x+24,y+(crane === 'STS_11' ? 48 : -48),31],[x+1,y,21],76];
+      const center = -14 + .13*x;
+      return [[center+25,y+(crane === 'STS_11' ? 94 : -94),45],[center,y,26],76];
     }
-    return [[-215,-4,136],[-16,100,14],56];
+    return [[72,y+91,87],[-10,y,26],57];
   }
 
   async function readAsset() {

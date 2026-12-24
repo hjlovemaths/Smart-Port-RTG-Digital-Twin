@@ -359,12 +359,13 @@ class SceneRuntime:
 
     def rtg_move(self, arguments, bay=False, *, simulation=False):
         from waigaoqiao_runtime import is_waigaoqiao_kit
-        from waigaoqiao_rtg220_live import uses_rtg220
 
         surveyed = is_waigaoqiao_kit(self.stage)
         if surveyed and (not simulation or bay):
             raise ValueError("外高桥场景的 RTG06 使用独立驾驶页，请在 RTG06 驾驶页操作。")
         self._guard_manual("rtg", survey_owner='sim' if surveyed else None)
+        if surveyed:
+            from waigaoqiao_rtg220_live import uses_rtg220
         if surveyed and uses_rtg220(self.stage):
             controller = self._sim_rtg220()
             limits = controller.limits
@@ -511,6 +512,8 @@ class SceneRuntime:
                     controller.tick(dt)
             elif panel is None or controller not in panel.controllers.values():
                 controller.tick(dt)
+        if self.follow and str(getattr(self.follow_viewport, 'camera_path', '')) == '/World/ProductionMonitorCamera':
+            self.follow = self.follow_viewport = self._follow_iecs_order = None
         if self.follow:
             try:
                 order = None

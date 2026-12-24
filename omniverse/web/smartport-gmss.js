@@ -14,7 +14,7 @@
   };
   const mounts = {
     C18:'电气房拖链侧', C19:'电气房非拖链侧', C20:'动力房非拖链侧', C21:'动力房拖链侧',
-    C23:'电气房外侧', C8:'车道拖链侧', C9:'车道非拖链侧', C22:'车道平台中部',
+    C23:'电气房外侧', C8:'拖链侧门腿上方', C9:'非拖链侧门腿上方', C22:'电气房侧大车内侧中央',
     front:'拖链侧', rear:'非拖链侧',
   };
   const samples = {
@@ -58,6 +58,7 @@
   const views = get('views').querySelectorAll('button');
   let task = 'steer', camera = ends[0], run = 0, active = false, paused = false;
   let overview = false;
+  const cinema = window.sim2realCinema(get, connect);
   let request, timer, current, started;
   const live = () => active && !document.hidden && !paused;
   const percent = n => Math.min(100, Math.max(0, n)) + '%';
@@ -243,6 +244,7 @@
   }
 
   function clearStream() {
+    cinema.hide();
     current = null;
     frame.hidden = true;
     frame.removeAttribute('src');
@@ -269,8 +271,10 @@
   function showFrame() {
     if (!live() || !current || !frame.naturalWidth) return;
     get('placeholder').hidden = true;
-    frame.hidden = pause.disabled = false;
-    status('playing', '实时仿真');
+    frame.hidden = false;
+    const moving = cinema.show(current.tour);
+    pause.disabled = moving;
+    status('playing', moving ? '机位展示中' : '实时仿真');
     const fps = current.fps > 0 ? ' · ' + current.fps.toFixed(1) + ' fps' : '';
     text('spec', frame.naturalWidth + ' × ' + frame.naturalHeight + fps + ' · 视频帧 ' + current.frame);
     render(current.recognition);
@@ -296,7 +300,7 @@
     const timeout = setTimeout(() => job.abort(), 8000);
     let delay = 150;
     try {
-      const selection = {task,camera,sample:sample.value,run};
+      const selection = {task,camera,sample:sample.value,run,...cinema.options()};
       if (overview) selection.view = 'overview';
       const response = await window.sim2realFetch('/api/sim2real/gmss', {
         method:'POST', cache:'no-store', credentials:'same-origin', signal:job.signal,
@@ -311,6 +315,7 @@
       if (job !== request) return;
       if (!response.ok || !next?.viewId) throw Error(next?.detail || '大车行走安全服务暂不可用。');
       update(next);
+      if (next.tour) delay = 95;
     } catch (error) {
       if (job !== request) return;
       delay = 2000;
@@ -326,6 +331,9 @@
 
   function connect() {
     stop();
+    const subject = task === 'steer' ? '观察车轮与跑道黄线的偏移' : task === 'rail' ? '查看测距仪与滑触线的间距' :
+      ends.includes(camera) ? '查看大车前方的障碍物' : '查看侧面防护区内的人员';
+    cinema.select(task, camera, subject, overview);
     paused = false;
     showView();
     text('pause', '暂停画面');
@@ -372,6 +380,7 @@
   frame.addEventListener('error', () => { if (current) waiting('大车行走视频已中断。'); });
   window.gmssWorkbench = {setActive(value) {
     active = value;
+    if (!active) cinema.reset();
     if (!active || paused) stop();
     else if (sample.options.length) connect();
     else selectTask(task);

@@ -11,8 +11,8 @@ import numpy as np
 from PIL import Image
 
 from sim2real_airs_ocr import DIGITS, HEIGHT, LETTERS, PITCH, STEP, _classify, _rectify
-from sim2real_cpgs_camera import (CAB_HEIGHT, CAB_Y, CAB_Z, EYE_Z, HALF_PITCH, MARK_X, MARK_Z,
-                                    SLOT_Y, SPAN, footprint)
+from sim2real_cpgs_camera import (CAB_HEIGHT, CAB_Y, CAB_Z, EYE_Z, MARK_X, MARK_Y, MARK_Z,
+                                   SLOT_Y, SPAN, footprint)
 
 
 def _blobs(mask, ppm):
@@ -56,10 +56,12 @@ def _pose(image, slot):
     rear = list(_ends((r - g > 90) & (b - g > 90), ppm))
     if not rear:
         return None
-    pitch = HALF_PITCH[slot]
+    pitch = MARK_Y[slot]
     model = np.array([[-pitch, -MARK_X], [-pitch, MARK_X], [pitch, -MARK_X], [pitch, MARK_X]])
     candidates = []
-    for front in _ends((g - r > 90) & (b - r > 90), ppm):
+    # The blue roof ridges also have a low red channel under direct light.
+    # Only the cyan foil has two similarly bright green and blue channels.
+    for front in _ends((g - r > 90) & (b - r > 90) & (abs(g - b) < 35), ppm):
         for back in rear:
             actual = np.vstack((back, front))
             along, across = actual.mean(axis=0)

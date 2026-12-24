@@ -179,7 +179,7 @@ class SpreaderCameras(unittest.TestCase):
 
     def test_cab_is_left_and_each_camera_follows_its_corner(self):
         scene = self.scene
-        self.assertEqual(CORNERS, ('C5', 'C4', 'C6', 'C7'))
+        self.assertEqual(CORNERS, ('C7', 'C6', 'C4', 'C5'))
         for feet, pitch in ((20, 2.9265), (40, 5.9925)):
             scene.select('internal', 'pick', feet, 1, 'normal')
             scene.move(0., 0., 0., 1.32, False, 1)

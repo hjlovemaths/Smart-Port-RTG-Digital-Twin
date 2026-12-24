@@ -18,6 +18,15 @@ ROOF_ZONE = 3.15
 # corner has its own calibration relative to its telescoping end beam.
 DOOR_ENDS = {'C4': 'left', 'C5': 'right', 'C6': 'right', 'C7': 'left'}
 DOOR_SIDES = {'C4': 1, 'C5': 1, 'C6': -1, 'C7': -1}
+# Product labels look from the electrical room towards the power room.
+# The existing image readers index their calibrated crops from the other end.
+# Keep crop geometry and image analysis together, translating only at selection.
+PRODUCT_TO_CROP = {
+    'C1': 'C2', 'C2': 'C1',
+    'C4': 'C6', 'C5': 'C7', 'C6': 'C4', 'C7': 'C5',
+    'C14': 'C17', 'C15': 'C16', 'C16': 'C15', 'C17': 'C14',
+}
+CROP_TO_PRODUCT = {crop: product for product, crop in PRODUCT_TO_CROP.items()}
 # Adapt HIT mounting locations to the Waisi rig (metres, +Y along the truck).
 # C8/C9 use the roof-reading crop of the high leg cameras. C22 looks down
 # from the inner edge of the platform, clear of the electrical room.

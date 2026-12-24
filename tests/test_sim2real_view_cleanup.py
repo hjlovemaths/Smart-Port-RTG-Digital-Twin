@@ -82,6 +82,26 @@ def kit(monkeypatch):
                            attached=attached, events=events, capture=capture, timeline=timeline)
 
 
+def test_dedicated_yard_creates_and_retires_private_stage(kit):
+    from sim2real_yard_view import YardView
+
+    kit.stage.GetRootLayer().customLayerData = {'sim2realOnly': True}
+    view = YardView(kit.stage)
+    kit.attached()
+    cache_id = view._cache_id
+    try:
+        assert view._owns_context and view.stage != kit.stage
+        assert view.stage.GetEditTarget().GetLayer() == view.stage.GetSessionLayer()
+        assert not kit.stage.GetPrimAtPath(view._lens.GetPath())
+        assert view.sample('RTG_220', 'front')['scan']['id'] == 'RTG_220'
+    finally:
+        view.close()
+        kit.update(10)
+    assert not cleanup.cleanup_pending() and not kit.cache.Find(cache_id)
+    assert view._source is view.stage is None
+    kit.usd.destroy_context.assert_called_once_with(view._context_name)
+
+
 def test_close_holds_shared_context_until_discarded_native_readbacks_return(kit):
     owner = kit.view()
     peer = kit.view(shared_view=owner)

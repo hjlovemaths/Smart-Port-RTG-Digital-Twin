@@ -184,6 +184,7 @@ def test_switch_at_low_commit_retries_without_reopening_old_scene(monkeypatch):
     with pytest.raises(stream.StreamCommandError, match='内存不足') as busy:
         gateway.dispatch(*request)
     assert busy.value.status == 503 and gateway.yard._view is None
+    assert '6 GiB' in str(busy.value) and '4604 MiB' in str(busy.value)
     monkeypatch.setattr(stream.render_guard, 'available_commit', lambda: stream.render_guard.MIN_COMMIT_BYTES)
     assert gateway.dispatch(*request)['viewId']
     assert not gateway.running()

@@ -46,6 +46,7 @@ def test_request_payload_retains_system_prompt_and_attaches_only_allowlisted_too
         "set_weather",
         "move_rtg_to_bay",
         "set_rtg_axis_positions",
+        "show_production_report",
     } | set(runtime_catalog.SCHEMAS)
 
 
@@ -101,8 +102,12 @@ def test_inventory_tools_accept_compact_bays_but_no_arbitrary_source_paths():
         agent_api.validate_tool_arguments("get_bay_inventory", {"bay_id": "4C41", "path": "secrets.json"})
     with pytest.raises(ValueError, match="bay_id"):
         agent_api.validate_tool_arguments("get_bay_inventory", {"bay_id": "4C41123"})
+    # The active stage checks membership. The API also accepts surveyed
+    # two-character codes such as 35 and N8, but never a path.
+    for block in ('35','N8'):
+        assert agent_api.validate_tool_arguments("get_yard_inventory_summary", {"block":block})=={"block":block}
     with pytest.raises(ValueError, match="block"):
-        agent_api.validate_tool_arguments("get_yard_inventory_summary", {"block": "5C"})
+        agent_api.validate_tool_arguments("get_yard_inventory_summary", {"block": "5C/.."})
 
 
 def test_iecs_view_selects_one_order_from_the_workbench():

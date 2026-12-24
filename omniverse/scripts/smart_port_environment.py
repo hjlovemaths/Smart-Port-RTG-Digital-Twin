@@ -1,8 +1,7 @@
 """Runtime environment presets for the Smart Port stage.
 
-The API is intentionally preset-based so rain and fog can be added without
-changing the RTG control-panel callbacks.  Runtime edits go to the USD session
-layer and therefore do not dirty ``smart_port.usda``.
+The classic port has fixed lighting presets. Waisi layers rain and snow over
+its daylight clock. Runtime edits belong to the USD session.
 """
 
 from __future__ import annotations
@@ -49,9 +48,11 @@ RAIN_ANIMATION_PATH = RAIN_LAYER_PATHS[0]
 ENVIRONMENT_MODE_ATTRIBUTE = "smartPort:environmentMode"
 WIND_SPEED_ATTRIBUTE = "smartPort:windSpeedMps"
 RAIN_AMOUNT_ATTRIBUTE = "smartPort:rainAmount"
+SNOW_AMOUNT_ATTRIBUTE = "smartPort:snowAmount"
 FOG_AMOUNT_ATTRIBUTE = "smartPort:fogAmount"
 DEFAULT_WIND_SPEED_MPS = 4.5
 DEFAULT_RAIN_AMOUNT = "medium"
+DEFAULT_SNOW_AMOUNT = "medium"
 DEFAULT_FOG_AMOUNT = "medium"
 WEATHER_BUILD_ID = "2026-08-14-rtg-weather-contrast-v9"
 # Keep the legacy bridge ABI marker: older installed RTG Control extensions
@@ -64,6 +65,13 @@ RAIN_AMOUNT_LABELS = {
     "heavy": "Heavy Rain",
     "torrential": "Torrential Rain",
 }
+SNOW_AMOUNT_LABELS = {
+    "light": "Light Snow",
+    "medium": "Moderate Snow",
+    "heavy": "Heavy Snow",
+    "torrential": "Blizzard",
+}
+SNOW_AMOUNT_ZH = dict(light="小雪", medium="中雪", heavy="大雪", torrential="暴雪")
 # Layer count alone is easy to miss in a wide camera view.  These profiles also
 # change streak opacity/emission, making the four dropdown choices visibly
 # different while keeping the same batched geometry and performance budget.
@@ -283,6 +291,11 @@ _MODE_ALIASES = {
     "rainy": "rain",
     "雨天": "rain",
     "下雨": "rain",
+    "snow": "snow",
+    "snowy": "snow",
+    "雪天": "snow",
+    "下雪": "snow",
+    "降雪": "snow",
     "fog": "fog",
     "foggy": "fog",
     "雾天": "fog",
@@ -305,6 +318,12 @@ _RAIN_AMOUNT_ALIASES = {
     "torrential rain": "torrential",
     "暴雨": "torrential",
 }
+_SNOW_AMOUNT_ALIASES = {
+    **{label.lower(): key for key, label in SNOW_AMOUNT_LABELS.items()},
+    **{label: key for key, label in SNOW_AMOUNT_ZH.items()},
+    "moderate": "medium",
+    "torrential snow": "torrential",
+}
 _FOG_AMOUNT_ALIASES = {
     "light": "light",
     "light fog": "light",
@@ -322,14 +341,30 @@ _FOG_AMOUNT_ALIASES = {
 def normalize_environment_mode(mode: Any) -> str:
     key = str(mode or "day").strip().lower()
     normalized = _MODE_ALIASES.get(key, key)
-    if normalized not in ENVIRONMENT_PRESETS:
-        supported = ", ".join(sorted(ENVIRONMENT_PRESETS))
+    if normalized != "snow" and normalized not in ENVIRONMENT_PRESETS:
+        supported = ", ".join(sorted((*ENVIRONMENT_PRESETS, "snow")))
         raise ValueError(f"Unsupported environment mode {mode!r}; expected {supported}")
     return normalized
 
 
 def environment_mode_label(mode: Any) -> str:
-    return ENVIRONMENT_PRESETS[normalize_environment_mode(mode)].label
+    key = normalize_environment_mode(mode)
+    return "雪天" if key == "snow" else ENVIRONMENT_PRESETS[key].label
+
+
+def normalize_snow_amount(amount: Any) -> str:
+    key = str(amount or DEFAULT_SNOW_AMOUNT).strip().lower()
+    grade = _SNOW_AMOUNT_ALIASES.get(key, key)
+    if grade not in SNOW_AMOUNT_LABELS:
+        raise ValueError(f"Unsupported snow amount {amount!r}; expected {', '.join(SNOW_AMOUNT_LABELS)}")
+    return grade
+
+
+def current_snow_amount(stage: Any) -> str | None:
+    if current_environment_mode(stage) != "snow":
+        return None
+    root = stage.GetPrimAtPath(WAISI_DAYLIGHT_PATH)
+    return normalize_snow_amount(_get_attribute_value(root, SNOW_AMOUNT_ATTRIBUTE, DEFAULT_SNOW_AMOUNT))
 
 
 def normalize_rain_amount(amount: Any) -> str:
@@ -1045,9 +1080,7 @@ def _configure_rtx_fog(preset: EnvironmentPreset, fog_amount: str = DEFAULT_FOG_
         pass
 
 
-def _active_camera_ground_xy(stage: Any) -> tuple[float, float]:
-    """Center the local rain volume on the ground just ahead of the camera."""
-
+def _active_camera_transform(stage: Any):
     try:
         from omni.kit.viewport.utility import get_active_viewport  # type: ignore
         from pxr import Usd, UsdGeom  # type: ignore
@@ -1056,21 +1089,27 @@ def _active_camera_ground_xy(stage: Any) -> tuple[float, float]:
         camera_path = getattr(viewport, "camera_path", None) if viewport else None
         camera_prim = stage.GetPrimAtPath(str(camera_path)) if camera_path else None
         if not camera_prim:
-            return (0.0, 0.0)
-        matrix = UsdGeom.Xformable(camera_prim).ComputeLocalToWorldTransform(
+            return None
+        return UsdGeom.Xformable(camera_prim).ComputeLocalToWorldTransform(
             Usd.TimeCode.Default()
         )
-        translate = matrix.ExtractTranslation()
-        # A camera-centered emitter wastes half its drops behind the view and
-        # misses the box roofs in a typical RTG overview. Lead by 14 metres.
-        forward_x, forward_y = -float(matrix[2][0]), -float(matrix[2][1])
-        length = math.hypot(forward_x, forward_y)
-        distance = min(14., max(0., float(translate[2])-1.)*length/max(.15, abs(float(matrix[2][2]))))
-        lead = distance / length if length > .1 else 0.0
-        return (float(translate[0]) + forward_x*lead,
-                float(translate[1]) + forward_y*lead)
     except (AttributeError, ImportError, RuntimeError, TypeError, ValueError):
+        return None
+
+
+def _active_camera_ground_xy(stage: Any) -> tuple[float, float]:
+    """Center the local rain volume on the ground just ahead of the camera."""
+    matrix = _active_camera_transform(stage)
+    if matrix is None:
         return (0.0, 0.0)
+    translate = matrix.ExtractTranslation()
+    # A camera-centered emitter misses the box roofs in an RTG overview.
+    forward_x, forward_y = -float(matrix[2][0]), -float(matrix[2][1])
+    length = math.hypot(forward_x, forward_y)
+    distance = min(14., max(0., float(translate[2])-1.)*length/max(.15, abs(float(matrix[2][2]))))
+    lead = distance / length if length > .1 else 0.0
+    return (float(translate[0]) + forward_x*lead,
+            float(translate[1]) + forward_y*lead)
 
 
 def _update_weather_local_lights(stage: Any, camera_anchor: tuple) -> None:
@@ -1092,7 +1131,9 @@ def _update_rain_point_batches(stage: Any, visible_count: int, fall_travel: floa
         pack = Vt.Vec3fArray.FromNumpy
         block = Sdf.ChangeBlock
     except ImportError:
-        pack = lambda array: array.tolist()
+        def pack(array):
+            return array.tolist()
+
         block = nullcontext
         surfaces = None
     else:
@@ -1149,6 +1190,17 @@ def update_weather_animation(stage: Any, elapsed_seconds: float) -> bool:
 
     try:
         mode = current_environment_mode(stage)
+        if mode == "snow":
+            import snow_particles
+            root = stage.GetPrimAtPath(WAISI_DAYLIGHT_PATH)
+            sky = stage.GetPrimAtPath(WAISI_DAYLIGHT_PATH + "/Looks/HarborProceduralSky/Shader")
+            wind = _get_attribute_value(root, WIND_SPEED_ATTRIBUTE, DEFAULT_WIND_SPEED_MPS)
+            grade = _get_attribute_value(root, SNOW_AMOUNT_ATTRIBUTE, DEFAULT_SNOW_AMOUNT)
+            daylight = _get_attribute_value(sky, "inputs:daylight", 1.)
+            matrix = _active_camera_transform(stage)
+            anchor = tuple(matrix.ExtractTranslation()) if matrix is not None else (0., 0., 2.)
+            with _session_edit_context(stage):
+                return snow_particles.update(stage, elapsed_seconds, normalize_snow_amount(grade), wind, anchor, daylight)
         if mode not in ("rain", "fog"):
             return False
         if mode == "fog":
@@ -1420,12 +1472,17 @@ def apply_weather_controls(
     wind_speed_mps: Any = None,
     rain_amount: Any = None,
     fog_amount: Any = None,
+    snow_amount: Any = None,
 ) -> dict[str, Any]:
     """Persist weather controls in the session layer and apply them immediately."""
 
     with _session_edit_context(stage):
         surveyed = bool(stage.GetPrimAtPath(WAISI_DAYLIGHT_PATH))
+        if snow_amount is not None and not surveyed:
+            raise ValueError("Snow requires the surveyed Waisi port")
         environment = _valid_prim(stage, WAISI_DAYLIGHT_PATH if surveyed else ENVIRONMENT_ROOT_PATH)
+        snow = normalize_snow_amount(snow_amount if snow_amount is not None else
+                                     _get_attribute_value(environment, SNOW_AMOUNT_ATTRIBUTE, DEFAULT_SNOW_AMOUNT))
         current_wind = float(
             _get_attribute_value(environment, WIND_SPEED_ATTRIBUTE, DEFAULT_WIND_SPEED_MPS)
         )
@@ -1449,7 +1506,12 @@ def apply_weather_controls(
         if surveyed:
             from shanghai_weather import manual
             manual(stage)
-            if mode == "rain":
+            if snow_amount is not None:
+                _set_attribute_if_changed(environment, SNOW_AMOUNT_ATTRIBUTE, snow, "Token")
+                if mode == "snow":
+                    from waisi_snow import configure
+                    configure(stage, snow)
+            if mode == "rain" and rain_amount is not None:
                 from waisi_rain import configure
                 configure(stage, rain)
         else:
@@ -1477,6 +1539,7 @@ def apply_weather_controls(
         "rain_wetness": RAIN_AMOUNT_PROFILES[rain]["wetness"],
         "fog_amount": fog,
         "fog_label": FOG_AMOUNT_LABELS[fog],
+        **({"snow_amount": snow, "snow_label": SNOW_AMOUNT_LABELS[snow]} if surveyed else {}),
     }
 
 
@@ -1519,6 +1582,8 @@ def apply_environment_mode(stage: Any, mode: Any) -> str:
     if stage.GetPrimAtPath(WAISI_DAYLIGHT_PATH):
         from waisi_rain import set_mode
         return set_mode(stage, normalized, manual=True)
+    if normalized == "snow":
+        raise ValueError("Snow requires the surveyed Waisi port")
     if normalized != "rain" and stage.GetPrimAtPath("/World/PortRealism/Looks/asphalt"):
         from rain_pavement import remove_rain_layer
         remove_rain_layer(stage)

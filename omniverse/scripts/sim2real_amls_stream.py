@@ -1,6 +1,6 @@
 """Dedicated Sim2Real viewport lease for automated container handling."""
 
-from sim2real_airs_stream import AirsStream
+from sim2real_airs_stream import AirsStream, camera_tours
 from sim2real_stream_gateway import StreamCommandError
 
 
@@ -18,6 +18,7 @@ class AmlsStream(AirsStream):
         super().__init__(view_factory or _open_view)
 
     @staticmethod
+    @camera_tours
     def validate(data):
         if (isinstance(data, dict) and data.keys() == set(FIELDS)
                 and data['task'] in ('plan', 'auto', 'landing')

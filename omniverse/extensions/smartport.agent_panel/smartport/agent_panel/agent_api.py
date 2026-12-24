@@ -16,35 +16,42 @@ import urllib.request
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
-from . import runtime_catalog
+from . import production_reports, runtime_catalog
 
 
 DEFAULT_ENDPOINT = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-flash"
 MAX_HISTORY_MESSAGES = 48
 RAIN_AMOUNTS = {"小雨": "light", "中雨": "medium", "大雨": "heavy", "暴雨": "torrential"}
+SNOW_AMOUNTS = {"小雪": "light", "中雪": "medium", "大雪": "heavy", "暴雪": "torrential"}
 
 
-def rain_command(text: str) -> str | None:
+def precipitation_command(text: str) -> str | None:
     """Only handle a single explicit weather change, never a question or a mention."""
     text = re.sub(r"\s+", "", text).rstrip("。！!")
     match = re.fullmatch(
-        r"(?:请)?(?:帮我)?(?:(?:把|将)?(?:港区|场景)?(?:的)?(?:天气|环境|雨量)?)"
-        r"(?:切(?:换)?(?:到|成|为|回)|改成|调(?:到|成|为)|设(?:置)?(?:为|成)|换成|开启|打开|恢复(?:到)?)"
-        r"(雨天|下雨|晴天|小雨|中雨|大雨|暴雨)(?:模式)?",
+        r"请?(?:帮我)?(?:把|将)?(?:港区|场景)?的?(天气|环境|降?[雨雪]量)?"
+        r"(?:切换?[到成为回]|改[成为]|调[到成为]|设置?[为成]|换成|开启|打开|恢复到?)"
+        r"(雨天|下雨|降雨|雪天|下雪|下雪天|降雪|雪景|晴天|[小中大暴][雨雪])(?:模式)?",
         text,
     )
     if match:
-        return "雨天" if match[1] == "下雨" else match[1]
-    if re.fullmatch(r"(?:请)?(?:帮我)?(?:停止|关闭|取消|结束)(?:下雨|降雨|雨天(?:模式)?)", text):
-        return "晴天"
+        subject, target = match.groups()
+        if subject and subject.endswith("量") and subject[-2] not in target:
+            return None
+        if target in {"下雪", "下雪天", "降雪", "雪景"}:
+            return "雪天"
+        return "雨天" if target in {"下雨", "降雨"} else target
+    stop = re.fullmatch(r"请?(?:帮我)?(?:停止|关闭|取消|结束)(下雨|降雨|雨天|下雪|降雪|雪天|雪景)(?:模式)?", text)
+    if stop:
+        return "关闭降雪" if "雪" in stop[1] else "关闭降雨"
     return None
 
 
 def local_environment_command(text: str) -> str | None:
     """Distinguish read-only current conditions from explicit changes and forecasts."""
-    if rain := rain_command(text):
-        return rain
+    if preset := precipitation_command(text):
+        return preset
     text = re.sub(r"\s+", "", text).rstrip("。！!")
     if re.fullmatch(
         r"(?:请问|请?(?:帮我)?(?:查询|查看|查一下))?(?:上海市?|港区|场景)?"
@@ -123,8 +130,8 @@ def _tool(
     }
 
 
-_MODE = {"type": "string", "enum": ["day", "night", "rain", "fog"]}
-_RAIN = {
+_MODE = {"type": "string", "enum": ["day", "night", "rain", "snow", "fog"]}
+_PRECIPITATION = {
     "type": "string",
     "enum": ["light", "medium", "heavy", "torrential"],
 }
@@ -154,7 +161,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
     ),
     _tool(
         "set_environment",
-        "Set the Smart Port scene environment preset to day, night, rain, or fog.",
+        "Set the Smart Port environment to day, night, rain, snow (Waisi), or fog (classic port).",
         {"mode": _MODE},
         ("mode",),
     ),
@@ -169,10 +176,11 @@ TOOLS: tuple[dict[str, Any], ...] = (
     ),
     _tool(
         "set_weather",
-        "Set wind speed and/or rain and fog grades in the active Smart Port scene.",
+        "Adjust wind or fog and at most one of rain_amount or snow_amount. Use set_environment to enable precipitation.",
         {
             "wind_speed_mps": {"type": "number", "minimum": 0, "maximum": 20},
-            "rain_amount": _RAIN,
+            "rain_amount": _PRECIPITATION,
+            "snow_amount": _PRECIPITATION,
             "fog_amount": _FOG,
         },
     ),
@@ -191,6 +199,14 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "hoist_m": _NUMBER,
             "duration_s": {"type": "number", "minimum": 0.2, "maximum": 120},
         },
+    ),
+    _tool(
+        production_reports.TOOL,
+        "Display a read-only production report in the administrator viewer. For tasks use get*Task for one device, getAll*Task for aggregate or filtered records. Only the returned sample is covered. Never infer throughput from task counts. Use getCNTR for a block, getWorker for anonymous location quality, getEFence for fence validity, getVESSEL for vessel list, getVESSELStructure or selectShipPictureDTOByVslCnName for one vessel code, and the TOS methods for annual plan or shift performance.",
+        {"method": {"type":"string","enum":list(production_reports.CATALOG)},
+         "target": {"type":"string","maxLength":64,"description":"Block, device number, vessel code, or TID for getTaskStatus. Omit for unfiltered summaries."},
+         "timestamp": {"type":"string","description":"Only getTaskID requires a device target and Shanghai YYYY-MM-DD HH:MM:SS or Unix milliseconds."}},
+        ("method",),
     ),
 ) + runtime_catalog.TOOLS
 _TOOL_NAMES = {item["function"]["name"] for item in TOOLS}
@@ -342,7 +358,10 @@ def normalize_bay_id(value: Any) -> str:
 def normalize_survey_bay_id(value: Any) -> str:
     from waigaoqiao_runtime import parse_bay_id
 
-    area, number = parse_bay_id(value)
+    try:
+        area, number = parse_bay_id(value)
+    except ValueError as exc:
+        raise ValueError(f"bay_id 格式无效。{exc}") from exc
     return f"{area}/{number:03d}"
 
 
@@ -408,6 +427,11 @@ def _validate_runtime_arguments(name: str, args: dict[str, Any]) -> dict[str, An
     action = result.get("action")
     required = set()
     if name == "set_viewport_view":
+        if result["target"] == "monitor" or "monitor_id" in result:
+            if (result["target"] != "monitor" or "monitor_id" not in result
+                    or set(result) - {"target", "monitor_id", "follow"} or not result.get("follow", True)):
+                raise ValueError("生产设备跟随请使用 target=monitor 和 monitor_id")
+            return result
         if "rtg_id" in result and (result["target"] != "rtg" or result.get("view") == "under_trolley"):
             raise ValueError("rtg_id requires target=rtg and an exterior view")
         selectors = result.keys() & runtime_catalog.IECS_ORDER_SELECTORS.keys()
@@ -504,6 +528,8 @@ def validate_tool_arguments(name: str, arguments: Mapping[str, Any]) -> dict[str
     if name not in _TOOL_NAMES:
         raise ValueError(f"Agent requested an unavailable tool: {name or '(empty)'}")
     args = dict(arguments)
+    if name == production_reports.TOOL:
+        return production_reports.validate(args)
     if name in runtime_catalog.SCHEMAS:
         return _validate_runtime_arguments(name, args)
     schemas = {
@@ -512,7 +538,7 @@ def validate_tool_arguments(name: str, arguments: Mapping[str, Any]) -> dict[str
         "get_yard_inventory_summary": {"block"},
         "set_environment": {"mode"},
         "set_time_of_day": {"hour"},
-        "set_weather": {"wind_speed_mps", "rain_amount", "fog_amount"},
+        "set_weather": {"wind_speed_mps", "rain_amount", "snow_amount", "fog_amount"},
         "move_rtg_to_bay": {"bay_id", "anchor", "duration_s"},
         "set_rtg_axis_positions": {"gantry_m", "trolley_m", "hoist_m", "duration_s"},
     }
@@ -529,12 +555,12 @@ def validate_tool_arguments(name: str, arguments: Mapping[str, Any]) -> dict[str
             return {}
         block = str(args["block"]).strip().upper()
         if not re.fullmatch(r"[A-Z0-9]{2}", block):
-            raise ValueError("箱区编号格式应为 1C 或 35")
+            raise ValueError("block 箱区编号格式应为 1C 或 35")
         return {"block": block}
     if name == "set_environment":
         mode = str(args.get("mode", "")).strip().lower()
-        if mode not in {"day", "night", "rain", "fog"}:
-            raise ValueError("mode must be day, night, rain, or fog")
+        if mode not in _MODE["enum"]:
+            raise ValueError("mode must be day, night, rain, snow, or fog")
         return {"mode": mode}
     if name == "set_time_of_day":
         if args.get("hour") == "auto":
@@ -550,11 +576,14 @@ def validate_tool_arguments(name: str, arguments: Mapping[str, Any]) -> dict[str
             if not 0 <= wind <= 20:
                 raise ValueError("wind_speed_mps must be between 0 and 20")
             result["wind_speed_mps"] = wind
-        if "rain_amount" in args:
-            rain = str(args["rain_amount"]).strip().lower()
-            if rain not in {"light", "medium", "heavy", "torrential"}:
-                raise ValueError("rain_amount must be light, medium, heavy, or torrential")
-            result["rain_amount"] = rain
+        if "rain_amount" in args and "snow_amount" in args:
+            raise ValueError("Choose either rain_amount or snow_amount")
+        for key in ("rain_amount", "snow_amount"):
+            if key in args:
+                grade = str(args[key]).strip().lower()
+                if grade not in _PRECIPITATION["enum"]:
+                    raise ValueError(f"{key} must be light, medium, heavy, or torrential")
+                result[key] = grade
         if "fog_amount" in args:
             fog = str(args["fog_amount"]).strip().lower()
             if fog not in {"light", "medium", "heavy"}:

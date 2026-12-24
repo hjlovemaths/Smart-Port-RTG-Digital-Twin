@@ -33,12 +33,26 @@ class MetarTests(unittest.TestCase):
             ("-RA BR", "小雨", "light"), ("RA", "中雨", "medium"), ("+RA", "大雨", "heavy"),
             ("+TSRA BR", "强雷阵雨", "torrential"), ("+SHRA", "强阵雨", "torrential"),
             ("TSRA", "雷阵雨", "heavy"), ("-SHRA", "阵雨", "light"), ("DZ", "毛毛雨", "light"),
-            ("FZRA", "冻雨", "medium"), ("RASN", "雨夹雪", "medium"), ("-SN BR", "雪", None),
+            ("FZRA", "冻雨", "medium"), ("GS", "小冰雹", None), ("PL", "冰粒", None),
             ("FG", "雾", None), ("HZ", "霾", None), ("VCSH", "多云", None),
         ):
             with self.subTest(code=code):
                 obs = metar.decode([dict(SAMPLE, wxString=code)], NOW)
-                self.assertEqual((obs.label, obs.rain), (label, grade))
+                self.assertEqual((obs.label, obs.rain, obs.snow), (label, grade, None))
+
+    def test_snow_intensity_and_mixed_precipitation(self):
+        for code, label, grade in (
+            ("-SN BR", "小雪", "light"), ("SN", "中雪", "medium"), ("+SN", "大雪", "heavy"),
+            ("-SHSN", "阵雪", "light"), ("SHSN", "阵雪", "medium"), ("+SHSN", "强阵雪", "torrential"),
+            ("+TSSN", "强雷阵雪", "torrential"), ("SG", "米雪", "light"),
+            ("RASN", "雨夹雪", "medium"), ("-SNRA", "雨夹雪", "light"), ("RA +SN", "雨夹雪", "heavy"),
+        ):
+            with self.subTest(code=code):
+                obs = metar.decode([dict(SAMPLE, wxString=code)], NOW)
+                self.assertEqual((obs.label, obs.rain, obs.snow), (label, None, grade))
+        for code in ("VCSH", "BLSN", "RESN", "TEMPO +SN", "NOSIG RMK SN"):
+            obs = metar.decode([dict(SAMPLE, wxString=None, rawOb=code)], NOW)
+            self.assertIsNone(obs.snow)
 
     def test_clear_sky_forecast_and_obscuration(self):
         clear = dict(SAMPLE, rawOb="METAR ZSPD 180900Z 00000MPS CAVOK 08/03 Q1012 TEMPO +TSRA",

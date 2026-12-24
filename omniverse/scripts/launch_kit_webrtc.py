@@ -15,6 +15,17 @@ from spectator_stream import SPECTATOR_SIGNAL_PORTS, SPECTATOR_TARGET_FPS
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PACED_RENDER_PROFILES = ("balanced", "performance", "quality", "adaptive")
 
+# Reserve memory for geometry, the live CAD fleet and WebRTC surfaces before
+# Kit opens the stage. These settings are local to the headless monitor.
+MONITOR_RESOURCES = {
+    "/rtx-transient/resourcemanager/enableTextureStreaming": True,
+    "/rtx-transient/resourcemanager/texturestreaming/memoryBudget": .16,
+    "/rtx-transient/resourcemanager/texturestreaming/streamingBudgetMB": 32,
+    "/rtx-transient/resourcemanager/maxMipCount": 12,
+    "/rtx-transient/resourcemanager/compressionMipSizeThreshold": 256,
+    "/rtx/rtpt/lightcache/cached/enabled": False,
+}
+
 
 def balanced_run_loop_settings(fps: int) -> dict[str, bool | int | str]:
     rate = max(2 * SPECTATOR_TARGET_FPS, fps)
@@ -37,10 +48,11 @@ def balanced_run_loop_settings(fps: int) -> dict[str, bool | int | str]:
 
 def build_command(kit_root: Path, width: int, height: int, fps: int,
                   http_port: int, signal_port: int, stream_port: int, *,
-                  render_profile: str = "scene", iecs_primary: bool = False) -> list[str]:
+                  render_profile: str = "scene", iecs_primary: bool = False,
+                  sim2real_only: bool = False, monitor: bool = False) -> list[str]:
     release = kit_root / "_build/windows-x86_64/release"
     bootstrap = PROJECT_ROOT / "omniverse/scripts/start_headless_webrtc.py"
-    paced = iecs_primary or render_profile in PACED_RENDER_PROFILES
+    paced = sim2real_only or iecs_primary or render_profile in PACED_RENDER_PROFILES
     loop_rate = max(2 * SPECTATOR_TARGET_FPS, fps) if paced else 0
     command = [
         str(release / "kit/kit.exe"),
@@ -62,6 +74,30 @@ def build_command(kit_root: Path, width: int, height: int, fps: int,
         "--/app/viewport/outline/enabled=false",
         "--/app/viewport/createCameraModelRep=false",
         "--/app/viewport/defaults/hud/visible=false",
+        "--/smartport/webrtc/browserAgentOnly=true",
+        f"--/exts/omni.services.transport.server.http/port={http_port}",
+    ]
+    if monitor:
+        # Composer's developer bundle normally starts debugpy on every launch.
+        # Keep tracing off the production update thread. Kit starts a debugger
+        # only for its 'listen' and 'connect' modes.
+        command.append("--/exts/omni.kit.debug.python/mode=disabled")
+        if fps >= 60 and render_profile == "adaptive":
+            command.extend(f"--{key}={str(value).lower()}" for key, value in MONITOR_RESOURCES.items())
+    if not sim2real_only:
+        command.extend(stream_settings(width, height, fps, signal_port, stream_port, iecs_primary))
+    if iecs_primary:
+        command.extend(("--/smartport/webrtc/iecsPrimary=true", "--/app/window/blockAllInput=true"))
+    if loop_rate:
+        # Apply limits before Kit starts its run loops. Independent pacing also
+        # works before the headless renderer starts producing present events.
+        command.extend(f"--{key}={str(value).lower()}" for key, value in balanced_run_loop_settings(fps).items())
+    return command
+
+
+def stream_settings(width: int, height: int, fps: int, signal_port: int, stream_port: int,
+                    iecs_primary: bool) -> list[str]:
+    return [
         "--/exts/omni.kit.livestream.app/primaryStream/allowDynamicResize=false",
         f"--/exts/omni.kit.livestream.app/primaryStream/width={width}",
         f"--/exts/omni.kit.livestream.app/primaryStream/height={height}",
@@ -76,16 +112,7 @@ def build_command(kit_root: Path, width: int, height: int, fps: int,
                 "targetFps": SPECTATOR_TARGET_FPS, "width": width, "height": height, "allowDynamicResize": "false",
             }.items()
         ],
-        "--/smartport/webrtc/browserAgentOnly=true",
-        f"--/exts/omni.services.transport.server.http/port={http_port}",
     ]
-    if iecs_primary:
-        command.extend(("--/smartport/webrtc/iecsPrimary=true", "--/app/window/blockAllInput=true"))
-    if loop_rate:
-        # Apply limits before Kit starts its run loops. Independent pacing also
-        # works before the headless renderer starts producing present events.
-        command.extend(f"--{key}={str(value).lower()}" for key, value in balanced_run_loop_settings(fps).items())
-    return command
 
 
 def main() -> int:
@@ -93,6 +120,8 @@ def main() -> int:
     parser.add_argument("--kit-root", type=Path,
                         default=Path(os.environ.get("SMARTPORT_KIT_ROOT", "D:/Software/kit-app-template")))
     parser.add_argument("--stage", type=Path, help="USD stage to open (defaults to the configured project stage)")
+    parser.add_argument("--sim2real-only", action="store_true",
+                        help="Serve Sim2Real via HTTP without a persistent port scene or WebRTC streams")
     parser.add_argument("--usd-scene-delegate", action="store_true",
                         help="Use the USD scene delegate for this Kit launch")
     parser.add_argument("--live-twin", action="store_true",
@@ -118,7 +147,15 @@ def main() -> int:
     parser.add_argument("--stream-port", type=int, default=47998)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    if args.stage is None:
+    if args.sim2real_only:
+        if (args.stage or args.live_twin or args.iecs_primary or args.start_edge_fleet
+                or args.start_edge_jobs or args.start_aiv_scale or args.run_aiv_follow):
+            parser.error("--sim2real-only cannot run a shared stage, live twin or IECS fleet")
+        # The tiny Kit window is never streamed. Each camera keeps its native resolution.
+        args.width, args.height, args.fps = 640, 360, 60
+        args.usd_scene_delegate = True
+        args.stage = PROJECT_ROOT / "omniverse/scenes/sim2real_yard.usda"
+    elif args.stage is None:
         config_path = PROJECT_ROOT / "omniverse/config/project.json"
         project = json.loads(config_path.read_text(encoding="utf-8"))
         args.stage = config_path.parent / project.get("webStage", project["stage"])
@@ -133,9 +170,11 @@ def main() -> int:
         parser.error("--run-aiv-follow requires --start-aiv-scale and --iecs-primary")
     if any(not 1 <= port <= 65535 for port in (args.http_port, args.signal_port, args.stream_port)):
         parser.error("Ports must be between 1 and 65535")
+    monitor = bool(os.environ.get("SMARTPORT_MONITOR_DIR"))
     command = build_command(args.kit_root.resolve(), args.width, args.height, args.fps,
                             args.http_port, args.signal_port, args.stream_port,
-                            render_profile=args.render_profile, iecs_primary=args.iecs_primary)
+                            render_profile=args.render_profile, iecs_primary=args.iecs_primary,
+                            sim2real_only=args.sim2real_only, monitor=monitor)
     for path in (Path(command[0]), Path(command[1]), args.stage):
         if not path.is_file():
             parser.error(f"Required file does not exist: {path}")
@@ -145,13 +184,14 @@ def main() -> int:
     # when admin watches the primary stream and IECS uses a spectator stream.
     # Set both Composer settings before loading its scene, without persisting them
     # to the desktop application's preferences. An explicit USD override wins.
-    fleet_renderer = ((args.iecs_primary or args.start_edge_jobs or args.start_aiv_scale) and stage_name == "waisi.usda"
+    fleet_renderer = ((monitor or args.iecs_primary or args.start_edge_jobs or args.start_aiv_scale) and stage_name == "waisi.usda"
                       and not args.live_twin and not args.usd_scene_delegate)
     usd_scene_delegate = args.usd_scene_delegate or (stage_name == "waisi.usda" and not fleet_renderer)
     if fleet_renderer:
         command.extend(("--/app/settings/persistent=false", "--/app/useFabricSceneDelegate=true",
                         "--/persistent/app/useFabricSceneDelegate=true"))
     iecs_vehicle_type = os.environ.get("SMARTPORT_IECS_VEHICLE_TYPE", default_vehicle_type)
+    viewer_url = f"http://localhost:{args.http_port}" + ("/sim2real" if args.sim2real_only else "")
     if args.dry_run:
         print(json.dumps({"command": command, "stage": str(args.stage.resolve()),
                           "render_profile": args.render_profile, "usd_scene_delegate": usd_scene_delegate,
@@ -159,16 +199,16 @@ def main() -> int:
                           "start_edge_jobs": args.start_edge_jobs, "start_aiv_scale": args.start_aiv_scale,
                           "run_aiv_follow": args.run_aiv_follow,
                           "iecs_vehicle_type": iecs_vehicle_type,
-                          "viewer_url": f"http://localhost:{args.http_port}"}, indent=2))
+                          "sim2real_only": args.sim2real_only, "viewer_url": viewer_url}, indent=2))
         return 0
     # Refuse to steal the existing stream or discard an open USD session.
-    for port in (args.http_port, args.signal_port):
+    for port in ((args.http_port,) if args.sim2real_only else (args.http_port, args.signal_port)):
         with socket.socket() as probe:
             probe.settimeout(1)
             if probe.connect_ex(("127.0.0.1", port)) == 0:
                 parser.error(f"Port {port} is already in use. Save and close the running Kit app first.")
     speech_python=PROJECT_ROOT / '.cache/local-speech/venv/Scripts/python.exe'
-    if speech_python.is_file():
+    if not args.sim2real_only and speech_python.is_file():
         try:
             speech=subprocess.run([str(speech_python),str(PROJECT_ROOT/'services/local_speech/manage.py'),'start'],cwd=PROJECT_ROOT,capture_output=True,timeout=45,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             if speech.returncode:
@@ -180,7 +220,7 @@ def main() -> int:
     status_path = run_dir / "status.json"
     config = {"stage": str(args.stage.resolve()), "width": args.width, "height": args.height,
               "target_fps": args.fps, "http_port": args.http_port,
-              "render_profile": args.render_profile,
+              "render_profile": args.render_profile, "sim2real_only": args.sim2real_only,
               "signal_port": args.signal_port, "stream_port": args.stream_port,
               "usd_scene_delegate": usd_scene_delegate, "live_twin": args.live_twin, "start_edge_fleet": args.start_edge_fleet,
               "start_edge_jobs": args.start_edge_jobs, "start_aiv_scale": args.start_aiv_scale,
@@ -192,7 +232,7 @@ def main() -> int:
         process = subprocess.Popen(command, cwd=Path(command[0]).parents[1], env=environment,
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    result = {"pid": process.pid, "viewer_url": f"http://localhost:{args.http_port}",
+    result = {"pid": process.pid, "viewer_url": viewer_url,
               "log": str(run_dir / "kit.log"), "status": str(status_path)}
     (PROJECT_ROOT / ".cache/webrtc-headless/latest.json").write_text(
         json.dumps(result, indent=2), encoding="utf-8")

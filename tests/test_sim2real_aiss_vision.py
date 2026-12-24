@@ -66,6 +66,7 @@ def test_lock_count_requires_both_synchronized_views(count):
     here = _side('C15', locks=(count+1)//2)
     other = _side('C16', locks=count//2, width=960)
     result = read(here, 'locks', 'C15', 20, other)
+    assert [key for key, _ in result['metrics']] == ['C16 本端', 'C15 对端']
     assert result['alarm'] is bool(count)
     assert len(result['boxes']) == (count+1)//2
     assert sum(int(v.split()[0]) for _, v in result['metrics']) == count

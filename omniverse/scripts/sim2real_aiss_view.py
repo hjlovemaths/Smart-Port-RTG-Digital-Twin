@@ -10,6 +10,7 @@ from PIL import Image
 from pxr import Gf, UsdGeom
 
 from sim2real_airs_view import _CameraFeed
+from sim2real_airs_camera import PRODUCT_TO_CROP
 import sim2real_truck_locks
 from sim2real_stage_motion import ROOT
 
@@ -65,6 +66,7 @@ class AissView(_CameraFeed):
         self._travel = 0.
         self._last_step = None
         self._reset_feed(camera)
+        camera = PRODUCT_TO_CROP.get(camera, camera)
         self._last_frame = self.frames
         self._next_pose = self._next_read = 0.
         self.recognition = self._follow = self._scene = None
@@ -115,6 +117,10 @@ class AissView(_CameraFeed):
         elif self._peer:
             self._peer.set_active(False)
             self._peer = None
+
+    def cinema_setup(self, path):
+        from sim2real_aiss_cinema import setup
+        return setup(self, path, self._camera, self._scene)
 
     def tick(self):
         if self.closed or self.error:

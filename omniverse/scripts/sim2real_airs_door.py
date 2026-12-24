@@ -108,15 +108,22 @@ def door_motion(elapsed, peak, cycle, stopped, confirmed):
 class DoorReader:
     """Fuse only JPEGs delivered with this update; retain no prior observations."""
 
-    def __init__(self, display):
+    def __init__(self, display, calibration=None):
         self.display = display
+        self.calibration = calibration or {}
+
+    def _observe(self, camera, jpeg, frame):
+        observation = _observe(self.calibration.get(camera, camera), jpeg, frame)
+        if observation:
+            observation.update(source=camera, direction=DOOR_ENDS[camera])
+        return observation
 
     def read(self, jpeg, frame, others=None):
-        current = _observe(self.display, jpeg, frame)
+        current = self._observe(self.display, jpeg, frame)
         seen = [current] if current else []
         for camera, image in (others or {}).items():
             if image:
-                observation = _observe(camera, image, frame)
+                observation = self._observe(camera, image, frame)
                 if observation:
                     seen.append(observation)
         if not seen:

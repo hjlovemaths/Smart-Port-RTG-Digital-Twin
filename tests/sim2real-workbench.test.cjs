@@ -285,6 +285,7 @@ function runWorkbench(scenario) {
         web('smartport-yard-detection.js') + '</script><script>' +
         web('smartport-yard-scan.js') + '</script><script>' +
         web('smartport-msps.js') + '</script><script>' +
+        web('smartport-camera-tour.js') + '</script><script>' +
         web('smartport-airs.js') + '</script><script>' +
         web('smartport-aiss.js') + '</script><script>' +
         web('smartport-gmss.js') + '</script><script>' +
@@ -960,6 +961,71 @@ test('YPSS freezes the seven-tier alarm, resets to live data and clears unavaila
   assert.ok(result.restored);
 });
 
+async function cinemaExercise() {
+  const get = selector => document.querySelector(selector);
+  const until = async check => {
+    for (let i = 0; i < 200; i++) {
+      if (check()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw Error('Timed out: ' + check);
+  };
+  const out = {};
+  try {
+    const original = window.fetch;
+    const jpeg = document.createElement('canvas').toDataURL('image/jpeg');
+    let request, shot;
+    window.fetch = async (url, options) => {
+      if (!/^\/api\/sim2real\/(airs|aiss|gmss|cpgs|amls)$/.test(url)) return original(url, options);
+      request = JSON.parse(options.body);
+      const tour = request.tour && shot ? {phase:shot, marker:[.23,.34], progress:.32, mount:'端梁'} : null;
+      return Response.json({viewId:request.camera, streamReady:true, frame:5, tour});
+    };
+    for (const module of ['airs', 'aiss', 'gmss', 'cpgs', 'amls']) {
+      const stage = get('#' + module + '-stage');
+      const overlay = stage.querySelector('.camera-tour'), pin = overlay.querySelector('.tour-pin');
+      const frame = get('#' + module + '-frame'), pause = get('#' + module + '-pause');
+      const replay = get('#' + module + '-spec + button');
+      Object.defineProperty(frame, 'src', {set() { frame.setAttribute('src', jpeg); }});
+      shot = 'wide';
+      get('a[href="#' + module + '"]').click();
+      if (module === 'amls') {
+        await until(() => request?.camera === 'overview');
+        get('[data-amls-task="auto"]').click();
+      }
+      await until(() => !overlay.hidden);
+      const first = request.tour;
+      const marked = pin.style.left === '23%' && overlay.textContent.includes('端梁') && pause.disabled;
+      shot = 'medium';
+      await until(() => overlay.textContent.includes('中景'));
+      const stable = request.tour === first;
+      overlay.querySelector('button').click();
+      await until(() => !replay.hidden);
+      const skipped = !request.tour && !pause.disabled && overlay.hidden;
+      shot = 'wide';
+      replay.click();
+      await until(() => !overlay.hidden && overlay.textContent.includes('远景'));
+      const replayed = request.tour > 0 && request.tour !== first;
+      shot = 'medium';
+      await until(() => overlay.textContent.includes('中景'));
+      shot = 'handoff';
+      await until(() => !stage.querySelector('.tour-dissolve').hidden);
+      if (!overlay.textContent.includes('中景')) throw Error('Expected a dissolve from medium shot');
+      shot = null;
+      await until(() => !replay.hidden && !pause.disabled);
+      out[module] = {marked, stable, skipped, replayed};
+    }
+    get('#result').textContent = JSON.stringify(out);
+  } catch (error) { get('#result').textContent = JSON.stringify({error:String(error)}); }
+}
+
+test('cinema keeps each lens marked, supports skip, replay and sensor handoff', {skip:!browser}, () => {
+  const result = runWorkbench(cinemaExercise);
+  for (const module of ['airs', 'aiss', 'gmss', 'cpgs', 'amls']) {
+    assert.deepEqual(result[module], {marked:true, stable:true, skipped:true, replayed:true});
+  }
+});
+
 async function airsExercise() {
   const get = selector => document.querySelector(selector);
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -986,7 +1052,7 @@ async function airsExercise() {
     const original = window.fetch;
     window.fetch = async (url, options) => {
       if (url !== '/api/sim2real/airs') return original(url, options);
-      const request = JSON.parse(options.body);
+      const {tour, ...request} = JSON.parse(options.body);
       requests.push(request);
       const {task, camera, feet, sample} = request;
       if (camera === 'C9') await new Promise(resolve => { release = resolve; });
@@ -1122,7 +1188,8 @@ async function doorExercise() {
     const original = window.fetch;
     window.fetch = async (url, options) => {
       if (url !== '/api/sim2real/airs') return original(url, options);
-      last = JSON.parse(options.body);
+      const {tour, ...selection} = JSON.parse(options.body);
+      last = selection;
       const {camera, task, angle, direction} = last;
       const visible = camera !== 'C6';
       // Distinct input and measurement prove the UI never substitutes the simulated settings.
@@ -1235,7 +1302,7 @@ async function aissExercise() {
     const original = window.fetch;
     window.fetch = async (url, options) => {
       if (url !== '/api/sim2real/aiss') return original(url, options);
-      const request = JSON.parse(options.body);
+      const {tour, ...request} = JSON.parse(options.body);
       requests.push(request);
       const {task, camera, feet, sample} = request;
       if (camera === 'C21') await new Promise(resolve => { release = resolve; });
@@ -1386,7 +1453,7 @@ async function gmssExercise() {
     const original = window.fetch;
     window.fetch = async (url, options) => {
       if (url !== '/api/sim2real/gmss') return original(url, options);
-      const data = JSON.parse(options.body);
+      const {tour, ...data} = JSON.parse(options.body);
       calls.push(data);
       const {task, camera, sample, run} = data;
       if (camera === 'C19') await new Promise(resolve => { release = resolve; });
@@ -1555,7 +1622,8 @@ async function cpgsExercise() {
     window.fetch = async (url, options) => {
       if (url !== '/api/sim2real/cpgs') return original(url, options);
       const request = JSON.parse(options.body);
-      requests.push(request);
+      const {tour, ...settings} = request;
+      requests.push(settings);
       const {mode, lane, truck, slot, run, camera} = request;
       if (lane === 5) await new Promise(resolve => { release = resolve; });
       const state = mode === 'auto' ? 'guiding' : mode;
@@ -1697,7 +1765,8 @@ async function amlsExercise() {
     window.fetch = async (url, options) => {
       if (url !== '/api/sim2real/amls') return original(url, options);
       const input = JSON.parse(options.body);
-      requests.push(input);
+      const {tour, ...settings} = input;
+      requests.push(settings);
       const {sample, attempts, camera, task} = input;
       if (delayCamera && camera === 'C6') await new Promise(resolve => { release = resolve; });
       if (fail) return Response.json({detail:'视口正在使用'}, {status:409});
@@ -1847,12 +1916,12 @@ test('AMLS serves three exercises, follows the selected lens and clears readings
   assert.deepEqual(result.metrics, ['自动对位','+15 mm','-7.4 mm','0°','530 mm','0.35 m/s','-0.1°','C3 识别帧 31']);
   assert.deepEqual(result.lane, {...result.auto, area:'internal', operation:'place', feet:20, tier:1, sample:'lock', attempts:1});
   assert.deepEqual(result.landing, {...result.lane, area:'external', task:'landing', camera:'quad', attempts:2});
-  assert.deepEqual(result.contacts, ['C5 · 车头端 接触', 'C4 · 车尾端 未接触', 'C6 · 车头端 未接触', 'C7 · 车尾端 接触']);
+  assert.deepEqual(result.contacts, ['C7 · 车头端 接触', 'C6 · 车尾端 未接触', 'C4 · 车头端 未接触', 'C5 · 车尾端 接触']);
   assert.deepEqual(result.views, [
-    [0, 0, true, 'C5 · 车头端', 'C5', 'C5', 'RTG220 · C5 · 车头端', true],
-    [0, 1, true, 'C4 · 车尾端', 'C4', 'C4', 'RTG220 · C4 · 车尾端', true],
-    [1, 0, true, 'C6 · 车头端', 'C6', 'C6', 'RTG220 · C6 · 车头端', true],
-    [1, 1, true, 'C7 · 车尾端', 'C7', 'C7', 'RTG220 · C7 · 车尾端', true],
+    [0, 0, true, 'C7 · 车头端', 'C7', 'C7', 'RTG220 · C7 · 车头端', true],
+    [0, 1, true, 'C6 · 车尾端', 'C6', 'C6', 'RTG220 · C6 · 车尾端', true],
+    [1, 0, true, 'C4 · 车头端', 'C4', 'C4', 'RTG220 · C4 · 车头端', true],
+    [1, 1, true, 'C5 · 车尾端', 'C5', 'C5', 'RTG220 · C5 · 车尾端', true],
   ]);
   assert.deepEqual(result.camera, {...result.landing, camera:'C4'});
   assert.deepEqual(result.restart, {...result.camera, run:1});

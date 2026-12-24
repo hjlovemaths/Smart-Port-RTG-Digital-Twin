@@ -85,6 +85,28 @@ def _yard_roofs(stage, anchor, cache):
     return list(top.values())
 
 
+def _stock_roofs(stage, anchor, cache):
+    """Shared rain and snow impact surfaces for surveyed and live stock."""
+    roofs = _yard_roofs(stage, anchor, cache)
+    root = stage.GetPrimAtPath(LIVE_ROOT)
+    if root:
+        it = iter(Usd.PrimRange(root))
+        for prim in it:
+            if not prim.GetName().endswith(('Container', '_ImportedModel', '_WeatheredTop')):
+                continue
+            if UsdGeom.Imageable(prim).ComputeVisibility() != 'invisible':
+                bounds = cache.ComputeWorldBound(prim).ComputeAlignedBox()
+                lo, hi = bounds.GetMin(), bounds.GetMax()
+                if (lo[0] < anchor[0]+55 and hi[0] > anchor[0]-35
+                        and lo[1] < anchor[1]+35 and hi[1] > anchor[1]-25
+                        and .5 < hi[2] < 27):
+                    center = (lo + hi)*.5
+                    half = (hi - lo)*.5
+                    roofs.append((center[0], center[1], half[0]-.02, half[1]-.02, hi[2], 1., 0.))
+            it.PruneChildren()
+    return roofs
+
+
 class RainSurfaceEffects:
     def __init__(self, stage):
         self.stage = stage
@@ -163,29 +185,11 @@ class RainSurfaceEffects:
         self.anchor = anchor
         self.last_scan = now
         self.dirty = False
-        cache = self.bounds
-        root = self.stage.GetPrimAtPath(LIVE_ROOT)
-        roofs = _yard_roofs(self.stage, anchor, cache)
-        if root:
-            it = iter(Usd.PrimRange(root))
-            for prim in it:
-                if not prim.GetName().endswith(('Container', '_ImportedModel', '_WeatheredTop')):
-                    continue
-                if UsdGeom.Imageable(prim).ComputeVisibility() != 'invisible':
-                    bounds = cache.ComputeWorldBound(prim).ComputeAlignedBox()
-                    lo, hi = bounds.GetMin(), bounds.GetMax()
-                    if (lo[0] < anchor[0]+55 and hi[0] > anchor[0]-35
-                            and lo[1] < anchor[1]+35 and hi[1] > anchor[1]-25
-                            and .5 < hi[2] < 27):
-                        center = (lo + hi)*.5
-                        half = (hi - lo)*.5
-                        roofs.append((center[0], center[1], half[0]-.02, half[1]-.02, hi[2], 1., 0.))
-                it.PruneChildren()
-        self.roofs = roofs
+        self.roofs = _stock_roofs(self.stage, anchor, self.bounds)
         xy = self.micro_points[:, :2] + np.asarray(anchor, dtype=np.float32)
         if moved:
             self.micro_floor = self.ground(xy) if self.ground else np.full(len(xy), .13, dtype=np.float32)
-        self.micro_points[:, 2] = landing_heights(roofs, xy, self.micro_floor)
+        self.micro_points[:, 2] = landing_heights(self.roofs, xy, self.micro_floor)
         self.version += 1
 
     def update_splashes(self, contacts, now, visible_layers):

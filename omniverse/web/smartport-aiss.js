@@ -11,7 +11,7 @@
   const mounts = {
     C1:'小车架右后方', C2:'小车架左前方', C3:'吊具姿态俯视',
     C4:'吊具左后角', C5:'吊具右后角', C6:'吊具右前角', C7:'吊具左前角',
-    C8:'车道拖链侧', C9:'车道非拖链侧', C22:'车道平台中部',
+    C8:'拖链侧门腿上方', C9:'非拖链侧门腿上方', C22:'电气房侧大车内侧中央',
     C14:'长箱左侧', C15:'20 尺箱左侧', C16:'20 尺箱右侧', C17:'长箱右侧',
     C18:'电气房拖链侧', C21:'动力房拖链侧', C19:'电气房非拖链侧', C20:'动力房非拖链侧', C23:'电气房外侧',
     'STS-104':'岸桥船扫相机',
@@ -71,6 +71,13 @@
   const visible = () => active && !document.hidden && !paused;
   let active = false, paused = false, task = 'people', target = 'cab', camera;
   let timer, request, data, started, retryAt;
+  const cinema = window.sim2realCinema(get, restart);
+  const subjects = {
+    people:'查看作业区域内的人员', cab:'观察车头与吊具的间距', guide:'查看导板与箱角的间隙',
+    lift:'观察箱底与车板是否分离', adjacent:'查看邻箱与落箱范围', locks:'检查箱底残留扭锁',
+    twin:'查看箱顶接缝和端梁', pickup:'检查吊具与锁孔的对位',
+    'yard-lcps':'观察吊具与邻箱的间距', 'ship-lcps':'查看小车前方的箱堆高度',
+  };
 
   function configure(changeMode) {
     const clearance = task === 'clearance';
@@ -136,6 +143,7 @@
   }
 
   function disconnect() {
+    cinema.hide();
     frame.hidden = true;
     frame.removeAttribute('src');
     data = null;
@@ -161,10 +169,12 @@
 
   function showFrame() {
     if (!visible() || !data || !frame.naturalWidth) return;
-    frame.hidden = pause.disabled = false;
+    frame.hidden = false;
+    const moving = cinema.show(data.tour);
+    pause.disabled = moving;
     get('placeholder').hidden = true;
     get('stage').style.aspectRatio = frame.naturalWidth + ' / ' + frame.naturalHeight;
-    status('playing', '实时识别中');
+    status('playing', moving ? '机位展示中' : '实时识别中');
     const rate = data.fps > 0 ? ' · ' + data.fps.toFixed(1) + ' fps' : '';
     write('spec', frame.naturalWidth + ' × ' + frame.naturalHeight + rate + ' · 视频帧 ' + data.frame);
     render(data.recognition);
@@ -201,7 +211,7 @@
       const response = await window.sim2realFetch('/api/sim2real/aiss', {
         method:'POST', cache:'no-store', credentials:'same-origin', signal:job.signal,
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({task, camera, feet:Number(size.value), sample:sample.value}),
+        body:JSON.stringify({task, camera, feet:Number(size.value), sample:sample.value, ...cinema.options()}),
       });
       if (job !== request) return;
       if (response.status === 401 || (response.redirected && new URL(response.url).pathname === '/login')) {
@@ -212,6 +222,7 @@
       if (job !== request) return;
       if (!response.ok || !next?.viewId) throw Error(next?.detail || '安全感知服务暂不可用。');
       update(next);
+      if (next.tour) delay = 95;
     } catch (error) {
       if (job !== request) return;
       delay = 2000;
@@ -227,6 +238,8 @@
 
   function restart() {
     stop();
+    const mode = task === 'clearance' ? target : task;
+    cinema.select(mode, camera, camera === 'C3' ? '查看吊具偏角' : subjects[mode]);
     paused = false;
     retryAt = 0;
     for (const button of cameras.children) {
@@ -266,6 +279,7 @@
   frame.addEventListener('error', streamError);
   window.aissWorkbench = {setActive(value) {
     active = value;
+    if (!active) cinema.reset();
     if (!active || paused) stop();
     else if (camera) restart();
     else configure(true);

@@ -204,7 +204,7 @@
     try {
       const session = await request('/auth/me');
       text('session-user', session.username || '');
-      find('port-home').hidden = session.role !== 'admin';
+      find('port-home').hidden = session.role !== 'admin' || Boolean(session.sim2real_only);
     } catch (failure) {
       console.warn(failure.message);
     }

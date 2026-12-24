@@ -24,6 +24,17 @@ def scene():
     return Usd.Stage.Open(str(ROOT / 'omniverse/scenes/waisi.usda'))
 
 
+def test_sim2real_yard_keeps_the_full_port_scan_data(scene):
+    yard = Usd.Stage.Open(str(ROOT / 'omniverse/scenes/sim2real_yard.usda'))
+    assert yard.GetPrimAtPath('/World/Port_Overview')
+    assert not yard.GetPrimAtPath('/World/ImportedCranes').IsActive()
+    assert scene.GetPrimAtPath('/World/ImportedCranes').IsActive()
+    devices = catalog(scene)
+    assert catalog(yard) == devices
+    for device in devices:
+        assert scan(yard, device['id']) == scan(scene, device['id'])
+
+
 @pytest.fixture
 def stage(scene):
     session = scene.GetSessionLayer()

@@ -260,6 +260,10 @@
     get('pause').disabled = false;
   }
 
+  function showRays() {
+    return device && camera === 'follow' && (task === 'scan' || task === 'height');
+  }
+
   function drawCloud() {
     const {scan, cloud, projection} = data;
     const orbit = camera === 'cloud';
@@ -297,6 +301,29 @@
         }
       }
     }
+    if (showRays()) {
+      context.save();
+      context.lineWidth = 1.5;
+      context.strokeStyle = 'rgba(34,235,255,.68)';
+      context.fillStyle = '#affaff';
+      cloud.rays?.forEach((indices, sensor) => {
+        const start = project(cloud.origins[sensor]);
+        if (!start || !indices.length) return;
+        context.beginPath();
+        for (const index of indices) {
+          const end = project(cloud.points[index]);
+          if (!end) continue;
+          context.moveTo(...start);
+          context.lineTo(...end);
+        }
+        context.stroke();
+        context.beginPath();
+        context.arc(...start, 3, 0, Math.PI * 2);
+        context.fill();
+      });
+      context.restore();
+    }
+    if (!orbit && !get('overlay').checked) return;
     let index = 0;
     scan.bays.forEach((b, i) => b.rows.forEach((row, j) => {
       context.fillStyle = ['#9dacbc', '#49cbdf', '#74f1b6', '#ffbc61'][Math.min(row.tier, 3)];
@@ -329,7 +356,7 @@
       }
       return;
     }
-    const showCloud = Boolean(device) && (orbit || (ready && get('overlay').checked));
+    const showCloud = Boolean(device) && (orbit || (ready && (showRays() || get('overlay').checked)));
     frame.hidden = !ready || orbit;
     get('pins').hidden = !ready || Boolean(device);
     get('placeholder').hidden = ready || orbit;
@@ -482,7 +509,7 @@
     status('paused', '已暂停');
     if (!frame.hidden) {
       context.drawImage(frame, 0, 0, canvas.width, canvas.height);
-      if (get('overlay').checked) drawCloud();
+      if (device && (showRays() || get('overlay').checked)) drawCloud();
     }
     const frozen = !frame.hidden || !canvas.hidden;
     cancel();

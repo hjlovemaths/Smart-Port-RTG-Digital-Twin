@@ -1,4 +1,4 @@
-"""Rain at the surveyed port. The daylight clock owns the sky and lamps."""
+"""Switch precipitation at the surveyed port. The daylight clock owns the sky and lamps."""
 from pathlib import Path
 
 import smart_port_environment as weather
@@ -66,12 +66,32 @@ def set_mode(stage, mode, *, manual=False):
     hour, live = current_hour(stage), follows_clock(stage)
     amount = weather.normalize_rain_amount(weather._get_attribute_value(
         root, weather.RAIN_AMOUNT_ATTRIBUTE, weather.DEFAULT_RAIN_AMOUNT))
-    configure(stage, amount if mode == "rain" else None)
+    previous = weather.current_environment_mode(stage)
+    # Release the outgoing bindings before sampling the original surfaces.
+    if previous == "snow" and mode != "snow":
+        import waisi_snow
+        waisi_snow.clear(stage)
+    if mode == "snow":
+        import waisi_snow
+        grade = weather.normalize_snow_amount(weather._get_attribute_value(
+            root, weather.SNOW_AMOUNT_ATTRIBUTE, weather.DEFAULT_SNOW_AMOUNT))
+        if previous == "rain":
+            configure(stage, None)
+        try:
+            waisi_snow.configure(stage, grade)
+        except Exception:
+            if previous == "rain":
+                configure(stage, amount)
+            raise
+    elif previous == "rain" or mode == "rain":
+        configure(stage, amount if mode == "rain" else None)
     if manual:
         import shanghai_weather
         shanghai_weather.manual(stage)
     with weather._session_edit_context(stage):
         weather._set_attribute_if_changed(root, weather.RAIN_AMOUNT_ATTRIBUTE, amount, "Token")
+        if mode == "snow":
+            weather._set_attribute_if_changed(root, weather.SNOW_AMOUNT_ATTRIBUTE, grade, "Token")
         weather._set_attribute_if_changed(root, weather.ENVIRONMENT_MODE_ATTRIBUTE, mode, "Token")
     # The Clear button sends "day" even at midnight. Preserve the clock.
     restore_time(stage, hour, live)

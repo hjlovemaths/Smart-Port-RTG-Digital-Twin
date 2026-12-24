@@ -6,6 +6,7 @@
   const modes = Object.fromEntries(buttons.map(el => [el.dataset.cpgsMode, el.textContent.trim()]));
   const frame = get('frame'), still = get('still'), pause = get('pause'), overlay = get('overlay');
   const cameraButton = get('camera');
+  const cinema = window.sim2realCinema(get, connect);
   const lane = get('lane'), truck = get('truck'), slot = get('slot');
   const sign = get('sign'), light = get('light');
   const visible = () => active && !document.hidden && !paused;
@@ -95,6 +96,7 @@
   }
 
   function disconnect() {
+    cinema.hide();
     data = null;
     frame.hidden = true;
     frame.removeAttribute('src');
@@ -128,10 +130,12 @@
   function showFrame() {
     if (!visible() || !data || !frame.naturalWidth) return;
     switchingUntil = 0;
-    frame.hidden = pause.disabled = false;
+    frame.hidden = false;
+    const moving = cinema.show(data.tour);
+    pause.disabled = moving;
     get('placeholder').hidden = true;
     get('stage').style.aspectRatio = frame.naturalWidth + ' / ' + frame.naturalHeight;
-    status('playing', '实时定位中');
+    status('playing', moving ? '机位展示中' : '实时定位中');
     const rate = data.fps > 0 ? ' · ' + data.fps.toFixed(1) + ' fps' : '';
     write('spec', 'Omniverse RTX · ' + frame.naturalWidth + ' × ' + frame.naturalHeight + rate + ' · 视频帧 ' + data.frame);
     render(data.recognition);
@@ -169,7 +173,8 @@
       const response = await window.sim2realFetch('/api/sim2real/cpgs', {
         method:'POST', cache:'no-store', credentials:'same-origin', signal:job.signal,
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({lane:Number(lane.value), truck:truck.value, slot:slot.value, mode, run, camera}),
+        body:JSON.stringify({lane:Number(lane.value), truck:truck.value, slot:slot.value, mode, run, camera,
+          ...cinema.options()}),
       });
       if (job !== request) return;
       if (response.status === 401 || (response.redirected && new URL(response.url).pathname === '/login')) {
@@ -180,6 +185,7 @@
       if (job !== request) return;
       if (!response.ok || !next?.viewId) throw Error(next?.detail || '集卡引导服务暂不可用。');
       update(next);
+      if (next.tour) delay = 95;
     } catch (error) {
       if (job !== request) return;
       delay = 2000;
@@ -198,6 +204,8 @@
     switchingUntil = camera !== nextCamera ? Date.now() + 8000 : 0;
     camera = nextCamera;
     const driver = camera === 'driver';
+    cinema.select(lane.value, driver ? '驾驶室' : 'STS_08',
+      driver ? '从驾驶室查看引导屏' : '观察集卡与目标箱位的对齐情况');
     write('heading', driver ? 'STS_08 · 司机视角' : 'STS_08 · 岸桥俯视');
     write('next-view', driver ? '岸桥俯视' : '司机视角');
     frame.alt = driver ? 'Omniverse 集卡司机侧视引导屏实时视频' : 'Omniverse 岸桥下集卡车道实时视频';
@@ -248,7 +256,7 @@
   frame.addEventListener('error', streamError);
   window.cpgsWorkbench = {setActive(value) {
     active = value;
-    if (!active) stop();
+    if (!active) { cinema.reset(); stop(); }
     else if (!paused) connect();
   }};
 })();

@@ -241,6 +241,7 @@ def _apply_waisi(stage, profile, live):
     # Derive each change from the unfiltered solar profile. A minute tick
     # must not clear a shower or progressively dim the scene.
     amount = current_amount(stage)
+    snow = w.current_snow_amount(stage)
     observation = shanghai_weather.current(stage)
     mode = "day" if profile["daylight"] > .05 else "night"
     angle = .65
@@ -254,6 +255,14 @@ def _apply_waisi(stage, profile, live):
         profile = dict(profile, rain_strength=strength,
                        sun=profile["sun"] * .35 * (1. - strength)**2,
                        lamp_fraction=lamps + (1. - lamps) * .28 * strength)
+    elif snow:
+        mode = "snow"
+        strength = {"light": .26, "medium": .50, "heavy": .76, "torrential": 1.}[snow]
+        angle = 12. + 21. * strength
+        lamps = profile["lamp_fraction"]
+        profile = dict(profile, snow_strength=strength, cloud_cover=.83 + .17 * strength,
+                       sun=profile["sun"] * .19 * (1. - strength)**2,
+                       lamp_fraction=lamps + (1. - lamps) * .34 * strength)
     elif observation:
         # Keep overcast and fog dry. They change the visible sky, the shadow
         # penumbra and the strength of direct sunlight independently of rain.
@@ -378,6 +387,7 @@ def reapply_if_set(stage):
 def build_controls(owner):
     import omni.ui as ui
     import omni.usd
+    import smart_port_environment as w
     stage = omni.usd.get_context().get_stage()
     hour = current_hour(stage) if stage else 12.0
     owner._time_pending = None
@@ -411,6 +421,19 @@ def build_controls(owner):
                 reapply_if_set(current)
 
     owner._shanghai_live.model.add_value_changed_fn(toggle_weather)
+
+    def select_snow(grade):
+        current = omni.usd.get_context().get_stage()
+        if not _optional_prim(current, w.WAISI_DAYLIGHT_PATH):
+            return
+        w.apply_weather_controls(current, snow_amount=grade)
+        if w.current_environment_mode(current) != "snow":
+            w.apply_environment_mode(current, "snow")
+
+    owner._snow_row = ui.HStack(height=26, spacing=4, visible=False)
+    with owner._snow_row:
+        for grade, label in w.SNOW_AMOUNT_LABELS.items():
+            ui.Button(label, clicked_fn=lambda value=grade: select_snow(value))
     with ui.HStack(height=28, spacing=6):
         ui.Label("Time of day", width=90)
         owner._time_slider = ui.FloatSlider(min=0, max=24, step=1/60, format="%.2f h")
@@ -422,7 +445,7 @@ def build_controls(owner):
     owner._night_row = ui.HStack(height=22, spacing=6, visible=False)
     with owner._night_row:
         owner._night_detail = ui.CheckBox(width=20)
-        ui.Label("Detailed lighting in rain and at night (lower FPS)")
+        ui.Label("Detailed lighting in rain, snow and at night (lower FPS)")
 
     def change_detail(model):
         if not owner._time_syncing:
@@ -491,6 +514,8 @@ def tick(owner):
         owner._time_stage = None
         if getattr(owner, "_shanghai_row", None) is not None:
             owner._shanghai_row.visible = False
+        if getattr(owner, "_snow_row", None) is not None:
+            owner._snow_row.visible = False
         return
     if pending is not None and now - owner._time_last_apply < .10:
         return
@@ -501,6 +526,8 @@ def tick(owner):
         import smart_port_environment as w
         root = _optional_prim(stage, w.WAISI_DAYLIGHT_PATH)
         owner._time_waisi = root is not None
+        if getattr(owner, "_snow_row", None) is not None:
+            owner._snow_row.visible = owner._time_waisi
         if getattr(owner, "_shanghai_row", None) is not None:
             import shanghai_weather
             owner._shanghai_row.visible = owner._time_waisi and shanghai_weather.supported(stage)

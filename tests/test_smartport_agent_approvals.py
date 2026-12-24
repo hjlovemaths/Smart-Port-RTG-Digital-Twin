@@ -51,7 +51,7 @@ class Widget:
 @pytest.fixture
 def panel(monkeypatch):
     monkeypatch.syspath_prepend(str(SOURCE.parents[2]))
-    from smartport.agent_panel import agent_api, runtime_catalog
+    from smartport.agent_panel import agent_api, production_devices, production_workers, runtime_catalog
 
     # Importing omni.ui requires Kit. Compile the production class unchanged,
     # replacing only its extension base and external UI/runtime dependencies.
@@ -61,7 +61,8 @@ def panel(monkeypatch):
     module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), cls], type_ignores=[])
     clock = SimpleNamespace(monotonic=time.monotonic)
     scope = {"threading": threading, "time": clock, "json": json, "queue": queue, "urllib": urllib,
-             "agent_api": agent_api, "runtime_catalog": runtime_catalog,
+             "agent_api": agent_api, "runtime_catalog": runtime_catalog, "production_devices": production_devices,
+             "production_workers": production_workers,
              "ui": SimpleNamespace(VStack=Widget, HStack=Widget, Label=Widget, Button=Widget, Pixel=lambda value: value),
              "_APPROVAL_TIMEOUT_SECONDS": .04}
     exec(compile(ast.fix_missing_locations(module), str(SOURCE), "exec"), scope)
@@ -109,6 +110,86 @@ def test_numbered_rtg_prompt_selects_equipment_without_a_model_call(panel):
     assert calls == [("set_viewport_view", {"target": "rtg", "rtg_id": "RTG_10", "follow": False})] * 3
 
 
+def test_production_personnel_queries_stay_local_and_use_fresh_records(panel):
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+    from smartport.agent_panel import production_workers
+
+    rows = [dict(key=f'worker/{i}', x=i*30, y=5, timestamp=time.time(),
+                 info=dict(name=name, number=f'W00{i}', team='甲班', role='理货员'))
+            for i, name in enumerate(['张三', '李四', '张三'])]
+    workers = SimpleNamespace(summary={'state':'live'}, records=Mock(return_value=rows), directory=lambda now: [])
+    monitor = SimpleNamespace(worker_layer=workers, select=Mock(), rows={
+        'rtg/H220':dict(name='H220', good=True, x=0, y=0)})
+    panel._web_bridge = SimpleNamespace(port_monitor=monitor)
+    panel._input_model = SimpleNamespace(get_value_as_string=lambda: panel._input_model.value,
+                                        set_value=lambda value: setattr(panel._input_model, 'value', value))
+
+    def ask(prompt):
+        return AgentWebBridge.execute(panel, 'send', {'text':prompt})['personnel']
+
+    assert '3 个' in ask('全港有多少人？')['text']
+    assert not workers.records.call_args.kwargs['with_profiles']
+    assert '张三' in ask('查看全港人员列表')['text']
+    assert '3 个' in ask('查询班组 甲班')['text']
+    result = ask('查一下工号 w001 在哪里')
+    assert result['key'] == 'worker/1' and '李四' in result['text'] and 'X 30.0' in result['text']
+    assert 'W000' not in result['text'] and 'W002' not in result['text']
+    assert ask('查询工人李四')['key'] == 'worker/1'
+    assert ask('李四在哪里')['key'] == 'worker/1'
+    matches = ask('查询人员：张三')
+    assert '工号区分' in matches['text'] and 'key' not in matches
+    assert '2 个' in ask('H220附近50米有多少人')['text']
+    assert '没有匹配' in ask('工号 W999 的信息')['text']
+    assert production_workers.command('切换到H220') is None
+    assert production_workers.command('H220在哪') is None
+    assert production_workers.command('集装箱在哪里') is None
+    assert not panel._history and not panel._chat_lines
+    panel._input_model.set_value('工号 W002')
+    assert panel._send_message() and '张三' in panel._chat_lines[-1][1]
+    assert not panel._history
+    workers.summary = {'state':'error'}
+    assert '失败' in ask('当前港区多少人')['text']
+    workers.summary = None
+    assert '未启用' in ask('查询人员')['text']
+    monitor.select.assert_not_called()
+
+
+def test_production_device_prompts_use_live_keys_without_a_model_call(panel, monkeypatch):
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+    from smartport.agent_panel import production_devices
+
+    monitor = SimpleNamespace(rows={}, select=Mock(return_value=True), stage=object())
+    panel._web_bridge = AgentWebBridge()
+    panel._web_bridge._app_state = SimpleNamespace(port_monitor=monitor)
+    panel._input_model = SimpleNamespace(get_value_as_string=lambda: panel._input_model.value,
+                                        set_value=lambda value: setattr(panel._input_model, 'value', value))
+    def send(prompt):
+        assert AgentWebBridge.execute(panel, 'send', {'text': prompt})['accepted']
+        return panel._chat_lines[-1][1]
+
+    for model, name, kind in [('RTG','H220','rtg'), ('QC','H106','qc'), ('ITK','H427','vehicle'),
+                              ('OTK','沪A12345','vehicle'), ('AIV','H852','vehicle')]:
+        key = kind+'/'+name
+        monitor.rows[key] = dict(model=model, name=name)
+        assert name in send('切到'+name+'视角')
+        monitor.select.assert_called_with(key)
+    monitor.rows['rtg/H220'].update(slot='4C7')
+    assert '4C7' in send('H220在哪？')
+    assert 'RTG' in send('H220是啥')
+    assert '离线' in send('切到H999视角')
+    assert monitor.select.call_count == 5
+    assert production_devices.command('不要切到H220视角') is None
+    assert production_devices.command('切到沪A123视角') == ('follow','沪A123')
+    assert production_devices.command('切到RTG10') is None
+    assert production_devices.command('把H220移到4C7') is None
+    assert production_devices.command('请帮我把视角切换到 h220。') == ('follow','H220')
+    monkeypatch.setitem(panel._execute_tool.__globals__, 'omni', SimpleNamespace(
+        usd=SimpleNamespace(get_context=lambda: SimpleNamespace(get_stage=lambda: monitor.stage))))
+    result = panel._execute_tool('set_viewport_view', {'target':'monitor','monitor_id':'H220'})
+    assert result['monitor_key']=='rtg/H220' and result['following']
+    monitor.select.assert_called_with('rtg/H220')
+
+
 @pytest.fixture
 def offline_panel(panel):
     from smartport.agent_panel import agent_api
@@ -127,6 +208,47 @@ def offline_panel(panel):
     yield panel
     panel._request_completion.assert_not_called()
     assert not panel._busy
+
+
+def test_production_report_end_to_end_without_model(offline_panel, tmp_path, monkeypatch):
+    from smartport.agent_panel import production_reports
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+    from services import port_reports
+
+    panel=offline_panel
+    monitor=SimpleNamespace(report_folder=tmp_path)
+    panel._web_bridge=SimpleNamespace(port_monitor=monitor)
+    request=Mock(return_value=[dict(machNo='H220',taskStatus=1,soaTaskType='LOAD',containerNo='PRIVATE')])
+    monkeypatch.setattr(port_reports.iecs, 'query_iecs', request)
+    stop=threading.Event()
+    worker=threading.Thread(target=port_reports.poll_reports,args=(('a','b'),tmp_path,None,stop))
+    worker.start()
+    try:
+        def invoke(action,**kw):
+            return AgentWebBridge.execute(panel,action,kw)
+        assert len(invoke('state')['production_reports'])==16
+        assert invoke('send',text='场桥 H220 任务报表')['accepted']
+        panel._handle_ui_event(panel._ui_events.get(timeout=3))
+        revision=invoke('state')['sts_analysis']
+        data=invoke('sts-analysis-data')
+        assert revision==data['revision'] and len(data['reports'])>=5
+        assert 'PRIVATE' not in repr(data) and not panel._history
+        assert request.call_args.kwargs['machNo']=='H220'
+        assert not invoke('sts-analysis-close',revision=revision)['visible']
+        assert invoke('state')['sts_analysis'] is None
+        result=panel._dispatch_kit_tool(production_reports.TOOL,dict(method='getAllRTGTask'))
+        assert result['result']['visible'] and 'H220' not in repr(result)
+        panel._handle_ui_event(panel._ui_events.get(timeout=3))
+        assert invoke('state')['sts_analysis']
+        with pytest.raises(ValueError,match='管理员'):
+            panel._dispatch_kit_tool(production_reports.TOOL,dict(method='getWorker'),active=lambda:True)
+        monitor.report_folder=None
+        assert invoke('send',text='人员定位统计')['accepted']
+        panel._handle_ui_event(panel._ui_events.get(timeout=3))
+        assert '尚未就绪' in panel._chat_lines[-1][1] and not invoke('state')['sts_analysis']
+    finally:
+        stop.set()
+        worker.join(1)
 
 
 def test_rain_local_in_native_and_web_but_not_iecs(offline_panel):
@@ -157,6 +279,51 @@ def test_set_grade_before_enabling_rain(offline_panel, grade, amount):
     assert grade in panel._chat_lines[-1][1]
 
 
+@pytest.mark.parametrize("grade,amount", [
+    ("小雪", "light"), ("中雪", "medium"), ("大雪", "heavy"), ("暴雪", "torrential"),
+])
+def test_snow_grade_matches_tool_and_local_entry_points(offline_panel, grade, amount):
+    from smartport.agent_panel import agent_api
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+
+    panel = offline_panel
+    panel._execute_tool.return_value = {"mode": "snow"}
+    panel._input_model.set_value(f"请把港区天气切换到{grade}。")
+    assert panel._send_message()
+    assert AgentWebBridge.execute(panel, "send", {"text": f"雪量调成{grade}"})["accepted"]
+    args = agent_api.validate_tool_arguments("set_weather", {"snow_amount": amount})
+    preset = agent_api.validate_tool_arguments("set_environment", {"mode": "snow"})
+    assert panel._execute_tool.call_args_list == [
+        call("set_weather", args), call("set_environment", preset),
+    ] * 2
+    assert grade in panel._chat_lines[-1][1]
+
+
+def test_snow_inherits_grade_and_does_not_expand_iecs_permissions(offline_panel):
+    from smartport.agent_panel.web_bridge import AgentWebBridge, IECSConversation
+
+    panel = offline_panel
+    panel._execute_tool.return_value = {"mode": "snow"}
+    payload = {"text": "切换到雪天"}
+    assert AgentWebBridge.execute(panel, "send", payload)["accepted"]
+    with pytest.raises(ValueError, match="API Key"):
+        IECSConversation().handle(panel, "send", payload, lambda: True)
+    panel._execute_tool.assert_called_once_with("set_environment", {"mode": "snow"})
+    assert panel._chat_lines[-1] == ("Agent", "已切换到雪天。")
+    panel._execute_tool.return_value = {"mode": "night"}
+    assert AgentWebBridge.execute(panel, "send", {"text": "关闭降雪"})["accepted"]
+    panel._execute_tool.assert_called_with("set_environment", {"mode": "day"})
+    assert panel._chat_lines[-1] == ("Agent", "已关闭降雪。")
+
+
+def test_snow_weather_arguments_are_exclusive():
+    from smartport.agent_panel import agent_api
+
+    for args in ({"snow_amount": "invalid"}, {"snow_amount": "heavy", "rain_amount": "medium"}):
+        with pytest.raises(ValueError, match="snow_amount"):
+            agent_api.validate_tool_arguments("set_weather", args)
+
+
 def test_clear_can_return_night_without_setting_the_clock(offline_panel):
     panel = offline_panel
     panel._input_model.set_value("关闭降雨")
@@ -168,6 +335,7 @@ def test_clear_can_return_night_without_setting_the_clock(offline_panel):
 
 @pytest.mark.parametrize("text", [
     "不要切换到雨天", "怎么切换到雨天？", "切换到雨天并移动RTG",
+    "不要切换到雪天", "怎么切换到雪天？", "切换到大雪并移动RTG", "雨量调成大雪",
     "如何跟随上海天气？", "恢复自动天气吗", "跟随上海时间？", "不要同步上海天气和时间",
     "跟随上海天气并切到RTG_10", "同步北京天气", "明天上海天气怎么样", "上海天气怎么样并切换到雨天",
 ])

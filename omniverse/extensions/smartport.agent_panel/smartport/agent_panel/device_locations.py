@@ -4,7 +4,7 @@ import math
 import re
 
 from .viewport_navigation import STATIC_RTG_NAMES
-from . import imported_sts
+from . import imported_sts, production_devices
 
 RTG_ROOT = "/World/PortAndRTG/RTG_PRIMARY_DYNAMIC"
 PORT_ROOT = "/World/PortAndRTG"
@@ -526,6 +526,37 @@ def device_for_hit(stage, path, time, world_position=None):
     return _device(stage, description, UsdGeom.XformCache(time), fleet, static_roots)
 
 
+def _monitor_devices(root, transforms, to_geo):
+    # Worker instances are nested under a shared group. Skip its abstract
+    # prototype and keep identity fields out of the map snapshot.
+    workers = root.GetChild("Workers")
+    if workers:
+        for person in list(workers.GetChildren()):
+            if not _visible(person, transforms.GetTime()):
+                continue
+            key = _attr(person, "smartPort:monitorKey", "")
+            if not key.startswith("worker/"):
+                continue
+            x, y, _ = transforms.GetLocalToWorldTransform(person).ExtractTranslation()
+            if math.isfinite(x) and math.isfinite(y):
+                yield {"id": str(person.GetPath()), "monitorKey": key, "kind": "worker",
+                       "name": "人员 · " + key[7:13].upper(), "position": to_geo(x, y)}
+    # Read only the live roots. Hidden trucks can stay resident for 15 s after
+    # expiry, and a root can be removed between slices of the same scan.
+    for prim in list(root.GetChildren()):
+        if prim == workers or not _visible(prim, transforms.GetTime()):
+            continue
+        model = _attr(prim, "smartPort:equipmentType")
+        key = _attr(prim, "smartPort:monitorKey")
+        if model not in production_devices.TYPES or not key:
+            continue
+        x, y, _ = transforms.GetLocalToWorldTransform(prim).ExtractTranslation()
+        if math.isfinite(x) and math.isfinite(y):
+            kind, label = production_devices.TYPES[model]
+            yield {"id": str(prim.GetPath()), "monitorKey": key, "kind": kind,
+                   "name": f"{label} · {_attr(prim, 'smartPort:deviceId')}", "position": to_geo(x, y)}
+
+
 def device_map_scan(stage, time, *, layout=None):
     """Return the layout and a scan that reads at most one device per step."""
     from pxr import UsdGeom
@@ -533,10 +564,17 @@ def device_map_scan(stage, time, *, layout=None):
 
     transforms = UsdGeom.XformCache(time)
     if is_waigaoqiao_kit(stage):
+        to_geo = _survey_coordinates(stage)
+        monitor = stage.GetPrimAtPath("/World/ProductionMonitor")
+        if layout is None or bool(layout.get("production")) != bool(monitor):
+            layout = _survey_layout(stage, to_geo)
+            if monitor:
+                layout.update(production=True, name="外四 · 生产监视")
+        if monitor:
+            return layout, _monitor_devices(monitor, transforms, to_geo)
         from port_equipment_labels import equipment
 
-        to_geo = _survey_coordinates(stage)
-        return (layout if layout is not None else _survey_layout(stage, to_geo)), (
+        return layout, (
             _survey_device(stage, record, prim, transforms, to_geo) if record else
             _parking_device(key, prim, transforms, to_geo) for key, _, prim, record in equipment(stage)
         )

@@ -47,7 +47,10 @@ class ShipView(Sim2RealStreamView):
         """Hold a single pose from the USD edit through the end of GPU readback."""
         self._scene.apply(run, index)
         switch = camera != self._last_angle
-        if switch or camera != 'overview':
+        previous = self._last_run['frames'][self._last_index] if self._last_run is not None else None
+        frame = run['frames'][index]
+        moved = previous is None or frame['spreader'][1] != previous['spreader'][1]
+        if switch or camera != 'overview' or moved:
             pose, fov = self._scene.camera(run, index, camera)
             self._pose.Set(pose)
             if switch:
@@ -58,8 +61,6 @@ class ShipView(Sim2RealStreamView):
         self._draws = 0
         # A capture itself waits for the next rendered resource. Keep extra
         # settling draws only for discontinuities, including laser on/off.
-        previous = self._last_run['frames'][self._last_index] if self._last_run is not None else None
-        frame = run['frames'][index]
         # A change in trolley direction is continuous in USD. No extra
         # settling draws are needed while the same laser remains active.
         jump = (self._last_run is not run or abs(index - self._last_index) > 4

@@ -29,7 +29,7 @@ SIM2REAL_ASSETS=frozenset('/static/' + name for name in (
     'smartport-ship-usd.js', 'smartport-ship-usd.bin',
     'smartport-yard-scan.css', 'smartport-yard-detection.js', 'smartport-yard-scan.js',
     'smartport-msps.css', 'smartport-msps.js',
-    'smartport-gmss.css', 'smartport-gmss.js',
+    'smartport-camera-tour.js', 'smartport-gmss.css', 'smartport-gmss.js',
     'smartport-airs.css', 'smartport-airs.js',
     'smartport-aiss.css', 'smartport-aiss.js',
     'smartport-cpgs.css', 'smartport-cpgs.js',
@@ -193,12 +193,20 @@ class Accounts:
         value=self.sessions.get(token)
         return value if value and value['expires']>time.time() else None
 
-def page(setup=False,error=''):
+def page(setup=False,error='',*,sim2real_only=False):
     fields='''<label>管理员账号<input name="admin" value="admin" autocomplete="username" required></label><label>管理员密码<input name="admin_password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>观众账号<input name="viewer" value="viewer" required></label><label>观众密码<input name="viewer_password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>''' if setup else '''<label>账号<input name="username" autocomplete="username" required autofocus></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label>'''
     title='初始化港区账号' if setup else '登录智慧港口'
     description='请设置管理员和观众账号，密码至少10位。' if setup else '管理员操作港区，观众同步观看；集卡和RTG司机使用各自独立的驾驶画面。'
+    if sim2real_only and not setup:
+        title='登录 Sim2Real 工作台'
+        description='当前为 Sim2Real 专用模式，请使用仿真员或管理员账号登录。'
     body='''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>智慧港口 · 登录</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09131e;color:#e6eef6;font:16px system-ui}main{width:min(360px,80vw);padding:36px;background:#152536;border:1px solid #334c64;border-radius:16px;box-shadow:0 24px 80px #0005}h1{font-size:25px;margin:8px 0}p{color:#a9bccd;line-height:1.6}label{display:grid;gap:7px;margin:17px 0}input{box-sizing:border-box;width:100%;padding:11px;background:#0b1927;border:1px solid #49647c;border-radius:6px;color:white;font:inherit}button{width:100%;padding:12px;border:0;border-radius:6px;background:#2d8bd8;color:white;font:inherit;cursor:pointer}.error{color:#ffb2a9}</style><main><small>SMART PORT · DIGITAL TWIN</small>'''
     return HTMLResponse(body+f'<h1>{title}</h1><p>{description}</p><p class="error">{html.escape(error)}</p><form method="post" action="/auth/{"setup" if setup else "login"}">{fields}<button>{"保存账号并登录" if setup else "登录"}</button></form></main></html>',status_code=400 if error else 200)
+
+def _sim2real_only(request):
+    app = request.scope.get('app')
+    return bool(app and getattr(app.state, 'smartport_sim2real_only', False))
+
 
 class ViewerAuth:
     def __init__(self,app,accounts=None,devices=None):
@@ -208,7 +216,7 @@ class ViewerAuth:
         if scope['type']!='http':return await self.app(scope,receive,send)
         request=Request(scope,receive);path=request.url.path
         try:response=await self.handle(request,path)
-        except ValueError as error:response=page(path=='/auth/setup',str(error))
+        except ValueError as error:response=page(path=='/auth/setup',str(error),sim2real_only=_sim2real_only(request))
         except sqlite3.Error:response=JSONResponse({'detail':'账号数据库暂不可用，请稍后重试'},503)
         if response is None:return await self.app(scope,receive,send)
         response.headers['Cache-Control']='no-store'
@@ -237,14 +245,18 @@ class ViewerAuth:
             return RedirectResponse('/login',303)
         if not configured:
             return RedirectResponse('/auth/setup',303) if local else HTMLResponse('管理员尚未初始化账号，请稍后重试。',503)
+        sim2real_only = _sim2real_only(r)
         session=self.accounts.session(r.cookies.get(COOKIE))
-        if path=='/login':return page()
+        if path=='/login':return page(sim2real_only=sim2real_only)
         if path=='/auth/login':
             if r.method!='POST':return JSONResponse({},405)
             data=await self.form(r)
             token=self.accounts.login(data.get('username','').strip(),data.get('password',''),r.client.host if r.client else '')
             role=self.accounts.session(token)['role']
-            response=RedirectResponse(HOME.get(role,'/login'),303)
+            if sim2real_only and role not in ('admin', 'sim2real'):
+                self.accounts.sessions.pop(token, None)
+                return page(error='此账号需要完整港区服务，请联系管理员切换启动模式。', sim2real_only=True)
+            response=RedirectResponse(SIM2REAL_PATH if sim2real_only else HOME.get(role,'/login'),303)
             response.set_cookie(COOKIE,token,max_age=TTL,httponly=True,samesite='strict',secure=r.url.scheme=='https')
             return response
         if not session:
@@ -254,6 +266,8 @@ class ViewerAuth:
         r.scope['smartport_session']=session
         r.scope['smartport_session_token']=r.cookies.get(COOKIE)
         home=HOME[session['role']]
+        if sim2real_only and path in ('/', '/index.html') and session['role'] in ('admin', 'sim2real'):
+            return RedirectResponse(SIM2REAL_PATH, 303)
         if path in DRIVER_HOME_PATHS and path!=home:
             return RedirectResponse(home,303)
         if path == '/auth/accounts' or path in ACCOUNT_ROLES:
@@ -282,9 +296,54 @@ class ViewerAuth:
             session.pop('spectator_port',None);session.pop('lease_until',None)
             session['driver_released']=True
             return JSONResponse({'ok':True})
+        state = getattr(r.scope.get('app'), 'state', None)
+        monitor = getattr(state, 'port_monitor', None)
+        # The HTTP service accepts connections before Kit opens the stage.
+        # A stopped monitor explicitly sets port_monitor to None.
+        starting = bool(os.environ.get('SMARTPORT_MONITOR_DIR')) and not hasattr(state, 'port_monitor')
+        if path == '/api/port-monitor':
+            if session['role'] != 'admin':
+                return JSONResponse({}, 403)
+            if monitor is None:
+                if starting:
+                    return JSONResponse({'starting': True}, 503, headers={'Retry-After':'2', 'Cache-Control':'no-store'})
+                return JSONResponse({}, 404)
+            if r.method == 'GET':
+                if 'topic' in r.query_params:
+                    # Refresh only the filtered rows. Do not run detail() here:
+                    # inspecting subscriptions must never request IECS tasks.
+                    topics = r.query_params.getlist('topic')
+                    if len(topics) > 8:
+                        return JSONResponse({'detail':'一次最多刷新 8 个主题'}, 400)
+                    streams = monitor.streams
+                    return JSONResponse({'now':int(time.time()*1000),
+                                         'streams':{k:streams[k] for k in topics if k in streams}},
+                                        headers={'Cache-Control':'no-store'})
+                if 'key' in r.query_params:
+                    detail = monitor.detail(r.query_params['key'])
+                    if detail is None:
+                        return JSONResponse({'detail':'设备实时数据已过期或暂不可用'}, 404)
+                    return JSONResponse(detail, headers={'Cache-Control':'no-store'})
+                block = r.query_params.get('block')
+                return JSONResponse(monitor.status(block) if block else monitor.status(), headers={'Cache-Control':'no-store'})
+            if r.method == 'POST':
+                form = await self.form(r)
+                if 'planMode' in form:
+                    if form['planMode'] not in ('all','active','off') or 'key' in form:
+                        return JSONResponse({'detail':'无效的装船计划显示方式'}, 400)
+                    # Only the Kit update loop applies this to the shared stage.
+                    monitor.plan_mode = form['planMode']
+                    return JSONResponse({'ok':True,'planMode':monitor.plan_mode})
+                key = form.get('key', '')
+                if monitor.select(key):
+                    return JSONResponse({'ok': True})
+                return JSONResponse({'detail': '该设备暂无实时位置'}, 404)
+            return JSONResponse({}, 405)
         if path=='/auth/me':
             if session.get('spectator_port'):session['lease_until']=time.time()+90
             return JSONResponse({'username':session['username'],'role':session['role'],'device_id':session.get('device_id'),
+                                 **({'sim2real_only': True} if sim2real_only else {}),
+                                 **({'port_monitor': True} if (monitor is not None or starting) and session['role']=='admin' else {}),
                                  'initial_view_pending':session.get('initial_view_pending',False)})
         if path == PRODUCT_PATH or path in PRODUCT_ASSETS or path in PRODUCT_METHODS:
             if session['role'] not in ('admin', 'product'):

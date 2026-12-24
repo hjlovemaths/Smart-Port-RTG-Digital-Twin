@@ -171,10 +171,12 @@ class ShipStage:
         frame = run['frames'][index]
         x, y, _ = frame['spreader']
         if name == 'overview':
-            eye, target, fov = (-215., -4., 136.), (-16., 100., 14.), 56.
+            eye, target, fov = (72., y + 91., 87.), (-10., y, 26.), 57.
         elif name == 'follow':
             side = 1 if self.crane == 'STS_11' else -1
-            eye, target, fov = (x + 24., y + side * 48., 31.), (x + 1., y, 21.), 76.
+            # Limit tracking across the deck to keep both ends of the 111 m boom in frame.
+            center = -14. + .13 * x
+            eye, target, fov = (center + 25., y + side * 94., 45.), (center, y, 26.), 76.
         elif name == 'mount':
             x, y, z = frame['origin']
             eye = (x + .89, y - .34, z - .49)

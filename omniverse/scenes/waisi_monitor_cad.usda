@@ -1,0 +1,112 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+# All roots face +X (gantry rail or direction of travel), Z up, ground at zero.
+# The references are limited to the equipment subtrees, never the parked fleet.
+def Xform "RTG" {
+    float xformOp:rotateZ = 90
+    uniform token[] xformOpOrder = ["xformOp:rotateZ"]
+    def Xform "Operating" (
+        prepend references = @waisi.usda@</World/SurveyYardRTGs/RTG_4C/Operating>
+    ) {}
+}
+def Xform "RTG1C" {
+    float xformOp:rotateZ = 90
+    uniform token[] xformOpOrder = ["xformOp:rotateZ"]
+    def Xform "Operating" (
+        prepend references = @../assets/rtg/Waisi_1C_Operating.usdc@</RTG1C>
+    ) {}
+}
+def Xform "ITK" (
+    prepend references = @../assets/waisi_itk.usdc@</Truck>
+) {}
+def Xform "AIV" {
+    float xformOp:rotateZ = 90
+    uniform token[] xformOpOrder = ["xformOp:rotateZ"]
+    def Xform "Body" (
+        prepend references = @waisi.usda@</World/SoutheastParking/AGVFleet/AGV001/Body>
+    ) {}
+}
+
+# Cab-over bodywork in metres. Keep the donor's 14 wheels, drive frame
+# and measured flatbed, with the SolidWorks transform local to Body.
+def Xform "OTK" (
+    prepend references = @waisi_vehicle_fittings.usdc@</ParkingVehicleAssets/Truck>
+) {
+    custom double vehicle:deckHeightM = 1.181
+    over "DeckLocks" {
+        # The fitting library faces -Y. Its outer pairs share the long
+        # chassis' lock stations, 5.9925 m either side of the deck centre.
+        matrix4d xformOp:transform = ( (0,1,0,0), (-1,0,0,0), (0,0,1,0), (-2.0820425,0,1.181,1) )
+    }
+    def Xform "Bodywork" (
+        prepend references = @../assets/waisi_otk.usdc@</Truck>
+    ) {}
+    def Xform "Body" (
+        prepend references = @../assets/truck_cad.usdc@</truck>
+    ) {
+        double3 xformOp:translate = (7.216817635, 0, 2.062115351)
+        float xformOp:rotateZ = 180
+        float xformOp:rotateX = 90
+        float3 xformOp:scale = (0.001, 0.001, 0.001)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:rotateX", "xformOp:scale"]
+        # Exclude the two demonstration containers before Fabric imports
+        # the prototype. The live deck load is separate from the vehicle.
+        over "truck" {
+            over "tn__aaa0ab9" {
+                over "tn__MAN_41_d96Zpz4WrSZtX4" (active = false) {}
+                over "tn__2_41_g6vnZ3ip3aqj3" (active = false) {}
+                over "tn__2_42_g6vnZ3ip3aqj3" (active = false) {}
+                over "tn___42_w4WVj2pz2tbx2" (active = false) {}
+                over "tn___43_w4WVj2pz2tbx2" (active = false) {}
+                over "tn__MAN_41_d96ipz4teAYbJqbm4" (active = false) {}
+                over "tn___41_w4ktl2mu5vZ7rfNqoW2" (active = false) {}
+                over "tn___41_w4ktl2mu5WkSaVr1" {
+                    over "Mesh" {
+                        # Recess the top skin for tread panels and lock sockets.
+                        # The edges and their lock-height datum remain unchanged.
+                        point3f[] points = [(25,1250,-6500), (25,-1250,-6500), (-25,-1250,-6500), (-25,1250,-6500), (25,1250,-6500), (-25,1250,-6500), (-25,1250,6500), (25,1250,6500), (-25,1250,6500), (-25,-1250,6500), (25,-1250,6500), (25,1250,6500), (25,-1250,6500), (-25,-1250,6500), (-25,-1250,-6500), (25,-1250,-6500), (25,1250,6500), (25,-1250,6500), (25,-1250,-6500), (25,1250,-6500), (12,-1250,-6500), (12,-1250,6500), (12,1250,6500), (12,1250,-6500)]
+                    }
+                }
+                over "tn__MAN_41_d96ipz4ozEtWEqbm4" {
+                    over "Mesh" (active = false) {}
+                    over "Mesh_1" (active = false) {}
+                    over "Mesh_2" (active = false) {}
+                    over "Mesh_3" (active = false) {}
+                }
+                over "tn__201_w43Yhf5YgNduS" (active = false) {}
+                over "tn__202_w43Yhf5YgNduS" (active = false) {}
+            }
+        }
+    }
+}
+
+# Shared quay CAD baked in world axes. Remove the original quay heading.
+# Hoist and cable endpoints are STS_01's home pose relative to the gantry.
+def Xform "QC" {
+    double3 xformOp:translate = (0, 0, -0.040928673)
+    float xformOp:rotateZ = 28.3983
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+    def Xform "Gantry" (
+        prepend references = @../assets/sts/waigaoqiao_edge_quay.usdc@</Gantry>
+    ) {}
+    def Xform "Trolley" (
+        prepend references = @../assets/sts/waigaoqiao_edge_quay.usdc@</Trolley>
+    ) {}
+    def Xform "Hoist" (
+        prepend references = @../assets/sts/waigaoqiao_edge_quay.usdc@</Hoist>
+    ) {
+        double3 xformOp:translate = (-5.203118, -9.365477, 29.719870)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def BasisCurves "Cables" {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2, 2, 2, 2]
+        point3f[] points = [(-3.50794,-9.80454,30.82971),(-3.1196,-9.90512,41.22327),(-6.49879,-8.1875,30.82971),(-6.79561,-7.91764,41.22327),(-3.90744,-10.54345,30.82971),(-3.61062,-10.81331,41.22327),(-6.8983,-8.92642,30.82971),(-7.28664,-8.82584,41.22327)]
+        float[] widths = [0.08] (interpolation = "constant")
+        color3f[] primvars:displayColor = [(0.08, 0.08, 0.08)]
+    }
+}

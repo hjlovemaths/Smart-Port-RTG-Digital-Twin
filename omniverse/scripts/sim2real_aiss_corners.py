@@ -93,12 +93,20 @@ def _cargo(stage, path, feet, colour):
     return pose, yaw
 
 
-def _spreader(stage, path, feet, jam):
+def _spreader(stage, path, feet, jam, *, overhead=False):
     """Build telescopic beams, end carriages and the four locking pins."""
     from pxr import UsdGeom
 
     rig = UsdGeom.Xform.Define(stage, path)
     half = _HALF[feet]
+    if overhead:
+        from sim2real_cinema_rig import add_spreader
+        add_spreader(stage, path + '/RTG220', half)
+        # Paint the original C3 alignment strips on the CAD end carriages.
+        for j, end in enumerate((-1, 1)):
+            _block(stage, f'{path}/End{j}Stripe', (0, end * (half - .13), 1.044),
+                   (1.68, .17, .013), _GREEN)
+        return rig.AddTranslateOp(), rig.AddRotateZOp()
     pitch = half - {20: .1025, 40: .1035, 45: .11644}[feet]
     for i, side in enumerate((-1, 1)):
         name = f'{path}/Arm{i}'
@@ -132,7 +140,8 @@ class CornerScene:
 
         self.task = task
         self.cargo, self.cargo_yaw = _cargo(stage, path + '/Cargo', feet, _AQUA)
-        self.rig, self.rig_yaw = _spreader(stage, path + '/Spreader', feet, sample == 'jam')
+        self.rig, self.rig_yaw = _spreader(stage, path + '/Spreader', feet, sample == 'jam',
+                                           overhead=camera == 'C3')
         self.attached = sample not in ('place', 'outside')
         # C3 exercises yaw from a stationary trolley. The corner runs isolate
         # engagement at one end, on a level spreader translating with its lens.

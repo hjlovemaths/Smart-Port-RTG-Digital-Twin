@@ -16,10 +16,12 @@ import shanghai_metar as metar  # noqa: E402
 import shanghai_weather as live  # noqa: E402
 import smart_port_environment as env  # noqa: E402
 import smart_port_time_of_day as clock  # noqa: E402
+import waisi_snow  # noqa: E402
 
 
 NOW = 1797584400
 RAIN = metar.Observation("ZSPD", NOW, "小雨", "light", .44, 6000., 8.)
+SNOW = metar.Observation("ZSPD", NOW, "大雪", None, 1., 240., 6., snow="heavy")
 FOG = metar.Observation("ZSSS", NOW, "雾", None, 1., 250., 1.)
 CLEAR = metar.Observation("ZSPD", NOW, "晴", None, 0., 10000., 0.)
 
@@ -27,7 +29,7 @@ CLEAR = metar.Observation("ZSPD", NOW, "晴", None, 0., 10000., 0.)
 @pytest.fixture
 def port(monkeypatch):
     stage = Usd.Stage.OpenMasked(str(live.PORT), Usd.StagePopulationMask([
-        env.WAISI_DAYLIGHT_PATH, env.WEATHER_ROOT_PATH, "/Render",
+        env.WAISI_DAYLIGHT_PATH, env.WEATHER_ROOT_PATH, waisi_snow.ROOT, "/Render",
     ]))
     with Usd.EditContext(stage, stage.GetSessionLayer()):
         UsdRender.Product.Define(stage, "/Render/Port")
@@ -80,6 +82,28 @@ def test_startup_and_automatic_rain_fog_and_sun(port, monkeypatch):
     submit(port, owner, CLEAR, 2 * live.POLL_SECONDS + 4)
     assert cloud.Get() == 0. and sun.Get() > dim
     assert not clock.follows_clock(port) and clock.current_hour(port) == 12.
+
+
+def test_rain_to_snow_at_night_with_observed_visibility_and_manual_takeover(port):
+    owner = SimpleNamespace()
+    clock.apply_time(port, 22.)
+    submit(port, owner, RAIN, 1)
+    submit(port, owner, SNOW, live.POLL_SECONDS + 3)
+    assert env.current_snow_amount(port) == "heavy" and "大雪" in live.describe(port)
+    assert waisi_snow.snow_layer(port) and not rain_pavement.rain_layer(port)
+    assert port.GetPrimAtPath(env.RAIN_EFFECT_PATH).GetAttribute("visibility").Get() == "invisible"
+    product = port.GetPrimAtPath("/Render/Port")
+    assert product.GetAttribute("omni:rtx:fog:endDist").Get() == 240.
+    root = port.GetPrimAtPath(env.WAISI_DAYLIGHT_PATH)
+    assert root.GetAttribute(env.WIND_SPEED_ATTRIBUTE).Get() == 6.
+    assert clock.current_hour(port) == 22. and not clock.follows_clock(port)
+    env.apply_weather_controls(port, snow_amount="暴雪")
+    assert "暴雪" in live.describe(port) and "手动" in live.describe(port)
+    assert product.GetAttribute("omni:rtx:fog:endDist").Get() == 80.
+    live.follow(port)
+    submit(port, owner, CLEAR, 2000)
+    assert env.current_environment_mode(port) == "night"
+    assert not waisi_snow.snow_layer(port) and not rain_pavement.rain_layer(port)
 
 
 def test_manual_selection_owns_scene_even_with_late_response(port):

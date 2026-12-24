@@ -100,6 +100,7 @@ export function createStsStatisticsPanel(api, {analysis = false} = {}) {
       </div>
       ${analysis ? '' : '<label>桥吊 <select aria-label="桥吊编号"></select></label><button type="button" class="sts-statistics-query">查询</button>'}
     </div>
+    <p class="production-report-summary" hidden></p>
     <p class="sts-statistics-status" role="status"></p>
     ${analysis ? '<svg class="agent-data-trend" viewBox="0 0 730 205" role="img" hidden></svg>' : ''}
     ${analysis ? '<div class="agent-pie" hidden><div class="agent-pie-disc" aria-hidden="true"></div><ul aria-label="类别与占比" tabindex="0"></ul></div>' : ''}
@@ -117,6 +118,7 @@ export function createStsStatisticsPanel(api, {analysis = false} = {}) {
   const [start, end] = controls.querySelectorAll('time');
   const query = controls.querySelector('button');
   const status = element.querySelector('[role=status]');
+  const summary = element.querySelector('.production-report-summary');
   const scroller = element.querySelector('.sts-statistics-table');
   const head = scroller.querySelector('thead');
   const body = scroller.querySelector('tbody');
@@ -171,7 +173,7 @@ export function createStsStatisticsPanel(api, {analysis = false} = {}) {
     const coverage = report.missing_replies ? ` · ${report.missing_replies} 次请求无可用明细` : '';
     if (analysis) {
       title.textContent = report.title;
-      element.querySelector('header p').textContent = dataset ? '数据 / Agent 分析' : '桥吊 / Agent 分析';
+      element.querySelector('header p').textContent = report.production ? '外四 / 生产报表' : dataset ? '数据 / Agent 分析' : '桥吊 / Agent 分析';
       element.classList.toggle('sts-analysis-ranking', report.view === 'ranking');
       if (dataset) {
         status.textContent = `${report.source} · 数据源 ${report.input_rows} 行 · ${report.truncated ? '仅显示前 ' : '结果 '}${report.rows.length} 行`;
@@ -181,6 +183,11 @@ export function createStsStatisticsPanel(api, {analysis = false} = {}) {
         const details = invalid_count ? ` · ${invalid_count} 条用时缺失或无效` : '';
         const result = report.rows.length ? ` · 显示 ${report.rows.length} 条结果` : ' · 当前筛选无可展示结果';
         status.textContent = `${report.source} · ${row_count} 条作业 · ${valid_count} 条有效样本${details}${result}${coverage}`;
+      }
+      if (report.production) {
+        summary.hidden = false;
+        summary.textContent = report.summary;
+        status.textContent = report.source + (report.truncated ? ' · 仅展示前 '+report.rows.length+' 项，共 '+report.input_rows+' 项' : '');
       }
       if (report.format === 'chart') {
         renderChart(report);
@@ -222,6 +229,7 @@ export function createStsStatisticsPanel(api, {analysis = false} = {}) {
 
   function resetReport() {
     title.textContent = defaultTitle;
+    summary.hidden = true;
     controls.hidden = true;
     scroller.hidden = true;
     if (chart) {

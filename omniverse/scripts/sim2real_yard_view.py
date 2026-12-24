@@ -2,6 +2,7 @@
 
 from pxr import Gf, Sdf, Usd, UsdGeom
 
+from sim2real_stage_motion import SCENES
 from sim2real_stream_view import Sim2RealStreamView
 from sim2real_yard_cloud import OFFSETS, sample_cloud
 from sim2real_yard_corners import CornerDetector
@@ -65,14 +66,20 @@ def corner_view(data, readings, requested):
 
 class YardView(Sim2RealStreamView):
     def __init__(self, source):
-        self._source = source
+        private = source.GetRootLayer().customLayerData.get('sim2realOnly', False)
+        self._source = None if private else source
         self._layer = None
         self._selection = self._subscription = None
         self._draws = 0
         self._corners = CornerDetector()
-        super().__init__((1280, 720), 15, use_port_context=True)
+        super().__init__((1280, 720), 15, use_port_context=not private)
 
     def _open_scene(self):
+        if self._owns_context:
+            root = Sdf.Layer.FindOrOpen(str(SCENES / 'sim2real_yard.usda'))
+            session = Sdf.Layer.CreateAnonymous('sim2real_yard_session.usda')
+            self._source = Usd.Stage.Open(root, session)
+            self._source.SetEditTarget(session)
         if not self._source.GetPrimAtPath('/World/PortMapData'):
             raise ValueError('请先在 Omniverse 打开外四码头堆场场景。')
         self.stage = self._source

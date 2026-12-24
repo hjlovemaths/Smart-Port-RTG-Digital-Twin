@@ -1,4 +1,4 @@
-import {createSceneInspector} from './smartport-device-map.js?v=12';
+import {createSceneInspector} from './smartport-device-map.js?v=17';
 
 // Model-view controls run before the SDK's document handlers, including when
 // its transparent cursor layer (rather than the video) receives the event.
@@ -19,7 +19,9 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   const inspector = createSceneInspector(api, zoomFromWheel);
   function consume(e) {e.preventDefault(); e.stopImmediatePropagation();}
   function editing(e) {
-    if(e.target?.closest?.('#iecs-aiv-card')) return true;
+    // These controls float over the video. Never capture their pointer on
+    // the video element, or pointerup and click miss the original button.
+    if(e.target?.closest?.('#iecs-aiv-card,#port-monitor')) return true;
     return e.target?.closest?.('input,textarea,select,[contenteditable="true"],#web-agent,#web-agent-settings,#web-agent-response,#web-live-camera,#web-ship-scan,#web-yard-scan,.sts-report-panel,#web-navigation,#web-container-info,#web-device-map,#web-device-map-toggle,#transfer-cinema,#iecs-workbench,#spectator-fullscreen,form[action="/auth/logout"]');
   }
   function settingsOpen() {
@@ -36,7 +38,7 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     const left=r.left+(r.width-width)/2, top=r.top+(r.height-height)/2;
     const point={x:(e.clientX-left)/width,y:(e.clientY-top)/height,viewportWidth:r.width,viewportHeight:r.height};
     if(point.x<0 || point.x>=1 || point.y<0 || point.y>=1) return false;
-    if(iecsView) return point;
+    if(iecsView || document.getElementById('port-monitor')) return point;
     const x=point.x*w, y=point.y*h;
     // The streamed Kit cards retain their own buttons and scrolling.
     const m=Math.min(14,w/20,h/20), available=w-2*m;
@@ -117,7 +119,13 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     drag.x=e.clientX;drag.y=e.clientY;
     enqueue(drag.pan?{pan_x:dx,pan_y:dy}:{orbit_x:dx,orbit_y:dy});
   }
+  // Don't pass a second stream of cursor motion to the native camera.
+  function guardHover(e) {
+    if(!drag && !e.buttons && document.getElementById('port-monitor') && scenePoint(e))
+      e.stopImmediatePropagation();
+  }
   window.addEventListener('pointermove', e=>{
+    guardHover(e);
     if(!drag || drag.id!==e.pointerId) return;
     consume(e);
     updateDrag(e);
@@ -136,7 +144,7 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   // Block legacy mouse events as well; otherwise Kit can also rotate/pan.
   for(const name of ['mousedown','mouseup','auxclick','dblclick','contextmenu'])
     window.addEventListener(name,e=>{if(drag || scenePoint(e)) consume(e);},true);
-  window.addEventListener('mousemove',e=>{if(drag) consume(e);},true);
+  window.addEventListener('mousemove',e=>{if(drag) consume(e); else guardHover(e);},true);
   window.addEventListener('blur',()=>{drag=null;focused=false;});
   const handledKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','w','a','s','d','W','A','S','D','+','=','-','_','Home']);
   window.addEventListener('keydown',e=>{

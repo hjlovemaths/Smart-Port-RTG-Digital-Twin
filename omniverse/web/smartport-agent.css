@@ -1,6 +1,8 @@
 #web-agent {position:fixed;z-index:20;transform:translateX(-50%);box-sizing:border-box;padding:9px 10px;background:#20252b;border:1px solid #59657570;border-radius:8px;color:#e9eef4;font:14px system-ui,sans-serif}
 #web-agent[hidden],#web-agent-settings[hidden]{display:none}
 #web-agent header{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:12px}
+#web-agent header:has(.agent-report-menu:not([hidden])){flex-wrap:wrap;gap:5px}
+#web-agent .agent-report-menu{max-width:100px;min-width:85px;padding:4px 3px;color:#8aedd9;background:#183741;border:1px solid #36706c;border-radius:4px;cursor:pointer}
 #web-agent form{display:flex;gap:8px;margin:0}
 #web-agent input{min-width:0;flex:1}
 #web-agent input,#web-agent-settings input{box-sizing:border-box;background:#14191f;color:#fff;border:1px solid #536274;border-radius:4px;padding:7px;font:16px system-ui,sans-serif}
@@ -72,9 +74,26 @@
 #web-device-map .map-device[aria-pressed="true"]{z-index:3;width:13px;height:13px;outline:2px solid #fff}
 #web-device-map [data-kind="rtg"]{--device-color:#6ed4f6}
 #web-device-map [data-kind="sts"]{--device-color:#ffa95e}
-#web-device-map [data-kind="truck"]{--device-color:#a0e396}
+#web-device-map [data-kind="truck"],#web-device-map [data-kind="itk"]{--device-color:#a0e396}
+#web-device-map [data-kind="otk"]{--device-color:#ff88ae}
+#web-device-map [data-kind="aiv"]{--device-color:#c6a2ff}
 #web-device-map .map-legend{display:flex;gap:14px;margin:7px 0}
-#web-device-map .map-legend span::before{content:'';display:inline-block;width:8px;height:8px;margin-right:5px;border-radius:50%;background:var(--device-color)}
+#web-device-map .map-legend [data-kind]:not([data-kind=""])::before{content:'';display:inline-block;width:8px;height:8px;margin-right:5px;border-radius:50%;background:var(--device-color)}
+#web-device-map.production .map-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(114px,1fr));gap:4px}
+#web-device-map.production .map-legend button{padding:5px 2px;color:#dcebf5;border:1px solid #426477;border-radius:4px;background:#17394d;font:12px system-ui,sans-serif;cursor:pointer}
+#web-device-map.production .map-legend button:is(:hover,[aria-pressed="true"]){background:#265469;border-color:#85e8d7;color:white}
+#web-device-map.production .map-device[aria-pressed="false"]{width:7px;height:7px}
+#web-device-map [data-kind="worker"]{--device-color:#ffe352}
+#web-device-map.production .map-device[data-kind="worker"]{width:15px;height:15px;z-index:3;box-shadow:0 1px 3px #071824aa}
+#web-device-map.production .map-device[data-kind="worker"][aria-pressed="true"]{z-index:5;width:19px;height:19px}
+#web-device-map.production .map-device[data-kind="worker"]::before,
+#web-device-map.production .map-legend button[data-kind="worker"]::before{
+  content:'';display:inline-block;width:13px;height:13px;border-radius:50%;vertical-align:middle;
+  background:radial-gradient(circle at 50% 32%,#132735 0 18%,transparent 20%),
+    radial-gradient(ellipse 33% 34% at 50% 84%,#132735 92%,transparent 100%),var(--device-color)}
+#web-device-map.production .map-device[data-kind="worker"]::before{position:absolute;inset:0;margin:auto;width:100%;height:100%}
+#web-device-map.production .map-device:is(:hover,:focus-visible){z-index:4;outline:2px solid white}
+@media(min-width:621px){#web-device-map.production{width:min(450px,46vw)}#web-device-map.production .map-canvas{max-height:52vh;aspect-ratio:1}}
 #web-device-map select{width:100%;padding:4px;border:1px solid #426477;border-radius:4px;background:#17394d;color:#eff9fc}
 #web-device-map output{color:#ffcda6}
 @media(max-width:620px){#web-container-info{width:min(230px,calc(52vw - 14px))}#web-device-map{width:calc(48vw - 14px)}#web-device-map .map-zoom-hint{display:none}}
@@ -180,6 +199,7 @@
 
 #web-sts-analysis{z-index:25;width:min(980px,calc(100vw - 24px));height:auto;max-height:84dvh}
 #web-sts-analysis .sts-statistics-table{flex:0 1 auto}
+#web-sts-analysis .production-report-summary{margin:0;padding:9px 12px;background:#173944;border-left:3px solid #85e8d7;color:#d4f9f5;line-height:1.6;overflow-wrap:anywhere}
 .agent-data-trend{width:100%;max-height:30vh;flex:none;fill:#bbd1dc;font:13px system-ui,sans-serif}
 .agent-pie{display:grid;grid-template-columns:minmax(100px,280px) minmax(0,1fr);gap:18px;align-items:start;overflow:auto;padding:8px;min-height:0}
 .agent-pie-disc{width:100%;max-width:280px;aspect-ratio:1;border-radius:50%;justify-self:center}

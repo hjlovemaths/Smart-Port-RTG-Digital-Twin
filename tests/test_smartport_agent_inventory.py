@@ -35,6 +35,16 @@ def inventory(*stacks):
     return YardInventory(stacks={item["bayId"]: item for item in stacks})
 
 
+def test_survey_inventory_checks_unknown_block_against_active_stage(monkeypatch):
+    import waigaoqiao_runtime
+
+    monkeypatch.setattr(waigaoqiao_runtime, 'is_waigaoqiao_kit', lambda _: True)
+    monkeypatch.setattr(waigaoqiao_runtime, 'yard_records',
+                        lambda _: [SimpleNamespace(GetName=lambda: 'Yard_35')])
+    with pytest.raises(ValueError, match='5C'):
+        yard_queries.query_yard(object(), ROOT, '5C')
+
+
 def test_4c41_resolves_covering_40ft_bay_and_preserves_row_tier_details():
     data = inventory(stack(heights=(1, 3, 2, 0, 0, 2)))
     before = copy.deepcopy(data.stacks)

@@ -150,6 +150,63 @@ class GmssView:
             self._overview.select(camera if overview else None)
         self._video = self._overview if overview else self.sensor
 
+    def cinema_setup(self, path):
+        """Frame the selected station in RTG coordinates, including steering and travel."""
+        from rtg_product_catalog import DEVICES
+        from sim2real_cinema import Shot, beam_medium, product_optics
+
+        task, camera, _, _ = self._exercise
+        rig = self.sensor._rig.Get()
+
+        def world(x, y, z):
+            return tuple(rig.Transform(Gf.Vec3d(x, y, z)))
+
+        if task == 'rail':
+            # The two laser heads already exist in the exercise. The selected
+            # camera is an observer looking back at the beam, not a detector.
+            from sim2real_gmss_track import LASER_BASE, _LASER_Z, _ORIGIN_X
+
+            end = 1 if camera == 'front' else -1
+            # Stay in the gap between the conductor and the adjacent stacks.
+            wide = world(10, 52 * end, 20)
+            medium = world(11, 13 * end, 5.5)
+            mount = ('拖链侧' if end > 0 else '非拖链侧') + '滑触线 · 仿真观察机位'
+            subject = world(_ORIGIN_X, LASER_BASE / 2 * end, _LASER_Z)
+        elif camera in ('C8', 'C9'):
+            end = 1 if camera == 'C8' else -1
+            wide = world(6, 52 * end, 15)
+            medium = world(*beam_medium(camera))
+        elif camera in ('C22', 'C23'):
+            # Approach from the clear side of the electrical-room leg.
+            outer = camera == 'C23'
+            wide = world(-40, -40, 17) if outer else world(20, -50, 14)
+            medium = world(-15.1 if outer else -8.8, -1.6, 10.15)
+        else:
+            side = 1 if camera in ('C20', 'C21') else -1
+            end = self.sensor.exercise.direction
+            # Stacks beside C19 and C21 block a symmetric outboard approach.
+            if camera == 'C19':
+                wide = world(-6, -51, 28)
+                medium = world(-10.2, -6.35, 5.2)
+            elif camera == 'C21':
+                wide = world(2, 53, 18)
+                medium = world(10.2, 6.35, 5.2)
+            else:
+                wide = world(34 * side, 44 * end, 19)
+                medium = world(14.45 * side, 6.55 * end, 5.2)
+
+        if task != 'rail':
+            mount = next(device['location'] for device in DEVICES if device['id'] == camera)
+            if camera in ('C8', 'C9'):
+                from sim2real_gmss_obstacles import optics
+                subject = world(*optics(camera)[1])
+            else:
+                origin, front = product_optics(self.stage, camera)
+                subject = tuple(origin + front * 1.66)
+        return Shot(feed=self.sensor, wide=wide, target=world(0, 0, 10.2), medium=medium,
+                    subject=subject, mount=mount, fov=58., virtual=task == 'rail',
+                    frame_both=camera in ('C8', 'C9'))
+
     def tick(self):
         self.sensor.tick()
         if self._video is self._overview:

@@ -1,6 +1,6 @@
 # Agent 可调用接口
 
-项目的交互式运行接口已整理为 **52 个 Agent 工具**。在 **Smart Port Agent**
+项目的交互式运行接口已整理为 **54 个 Agent 工具**。在 **Smart Port Agent**
 输入自然语言并点击 **Send** 即可，模型会选择对应接口，不需要输入 Python。
 面板按钮保持英文，助手默认用简体中文回答。中文问答使用启动时加载的 SimHei
 字体与中文字符集；更新后需要完整重启应用，重新加载字体和工具目录。
@@ -18,6 +18,7 @@
 | 俯视指定贝位 | `俯视 4C41 贝位。` |
 | 看岸桥 | `从斜视角看 STS_04。` |
 | 预览夜间灯光 | `把港区时间固定在晚上 9 点半。` |
+| 外四港区降雪 | `切换到雪天`、`切换到小雪`、`切换到中雪`、`切换到大雪`、`切换到暴雪`、`关闭降雪`，这些独立指令由桌面或管理网页在本机执行。 |
 | 恢复自动昼夜 | `让港区光照跟随北京时间，天黑自动开路灯。` |
 | 查询场景时间 | `港区现在几点？光照在跟随北京时间吗？` |
 | 演示船型扫描 | `用 STS_01 演示船型扫描` |
@@ -53,10 +54,10 @@
 | 1 | `get_agent_capabilities` | 当前完整工具目录、参数 schema 和运行条件。无需参数。 |
 | 2 | `get_scene_status` | 当前场景、环境、时间（`time_of_day_hours`）、是否跟随北京时间（`time_follows_clock`）和主 RTG 位置。 |
 | 3 | `get_equipment_status` | RTG／岸桥实际位置、目标、限位、停止状态。`equipment=all/rtg/sts`，可选 `crane_id`。 |
-| | `query_equipment_directory` | 查询场景和台账中的 RTG、STS、车辆。可按 `category`、编号或名称 `identifier`、区域 `area` 筛选，使用 `next_offset` 翻页。返回安装区域、场景可见性及可用的场景位置和轴读数。 |
+| 53 | `query_equipment_directory` | 查询场景和台账中的 RTG、STS、车辆。生产监视启用时按生产点位查询。可按 `category`、编号或名称 `identifier`、区域 `area` 筛选，使用 `next_offset` 翻页。 |
 | 4 | `get_current_tasks` | RTG 最新任务、仿真任务及队列、岸桥任务阶段、IECS 订单／车辆／暂停状态；保留数据时间。 |
 | 5 | `list_viewpoints` | 可用视角、现有 USD 相机路径、当前相机和跟随状态。 |
-| 6 | `set_viewport_view` | 用 `target=rtg` 和 `rtg_id=RTG_10` 指定设备，默认从斜上方观察整台 RTG。`target=iecs_order` 按 `order_index`（工作台列表从 1 开始）或 `order_id` 聚焦指定订单。集卡用 `target=truck` 和 `truck_number=1..20` 指定，默认 `view=chase` 车后跟随，`view=cabin` 为驾驶室前向视角。`target=trolley` 默认用 `under_trolley` 跟随小车。其他目标为 `port/spreader/bay/sts/task`，视角支持 `angled/front/back/left/right/top`。贝位和岸桥视角必须明确编号。 |
+| 6 | `set_viewport_view` | 外四生产监视中，管理员用 `target=monitor` 和 `monitor_id=H220` 跟随生产设备，编号或车牌可从 `query_equipment_directory` 获取。演示场景用 `target=rtg` 和 `rtg_id=RTG_10` 指定设备，默认从斜上方观察整台 RTG。`target=iecs_order` 按 `order_index`（工作台列表从 1 开始）或 `order_id` 聚焦指定订单。集卡用 `target=truck` 和 `truck_number=1..20` 指定，默认 `view=chase` 车后跟随，`view=cabin` 为驾驶室前向视角。`target=trolley` 默认用 `under_trolley` 跟随小车。其他目标为 `port/spreader/bay/sts/task`，视角支持 `angled/front/back/left/right/top`。贝位和岸桥视角必须明确编号。 |
 | 7 | `switch_viewport_camera` | 选择现有 `camera_path` 或明确指定的虚拟相机 `camera_number=1..33`，二选一；停止 Agent 相机跟随。 |
 | 8 | `get_bay_inventory` | `bay_id`：贝位六位箱区图、各排层数、箱号、尺寸、ASCII 占用图和 40 英尺覆盖关系。 |
 | 9 | `get_yard_inventory_summary` | 整个堆场或指定箱区的箱数、TEU、已占用逻辑贝位及箱区图，箱区编号随场景读取。 |
@@ -73,9 +74,9 @@
 | 20 | `control_rtg_simulation` | `status/start/stop/clear_task/preview_scenarios/start_scenarios/continue_scenarios/stop_scenarios/scenario_status`。支持任务数、随机种子、箱区、贝位范围和仿真库存重置选项。 |
 | 21 | `control_iecs` | `status/start/submit/mixed/port_batch/pause/resume/reset/speed/check_scene/inventory_preview/focus/stop`。`port_batch` 发布八场联动任务。单票指定 `port=true` 后可选来源场、目标场、岸桥、车道和尺型。卸船入场和堆场装船还可用 `vessel=berth_01/berth_02/berth_03` 选船。3 号泊位由 STS_08～STS_11 服务，使用 20 尺箱，订单按交接通道顺序放行。卸船入场、堆场装船和场内转栈可用 `truck_number=1..26` 指定车辆。21～26 号使用全港流程，支持单个 20 尺或 40 尺场景箱。倍率 1／5／10／20。`focus` 可带订单编号或列表序号。 |
 | 22 | `control_live_twin` | `action=status/start/stop`，控制已有本机 TwinState 接收器，接收真实数据并更新数字场景。 |
-| 23 | `set_environment` | `mode=day/night/rain/fog`，切换环境预设。 |
+| 23 | `set_environment` | `mode=day/night/rain/snow/fog`，外四港区用 `snow` 开启降雪，`day` 关闭降水并保留场景时间。 |
 | 24 | `set_time_of_day` | `hour="auto"` 恢复跟随北京时间，路灯随天色自动开关。`hour=0..24` 固定预览指定时刻的光照，例如 `21.5` 表示 21:30。 |
-| 25 | `set_weather` | `wind_speed_mps=0..20`、`rain_amount=light/medium/heavy/torrential`、`fog_amount=light/medium/heavy`。 |
+| 25 | `set_weather` | `wind_speed_mps=0..20`、`fog_amount=light/medium/heavy`。雨量 `rain_amount` 和雪量 `snow_amount` 任选其一，均支持 `light/medium/heavy/torrential` 四档，设好档位后用 `set_environment` 启用相应天气。 |
 | 26 | `control_sea_motion` | `status/start/stop/pause/resume/strength/quality/hold/release`；海浪强度 0..3、平滑质量、指定现有船舶的 `ship_path`。 |
 | 27 | `control_camera_display` | `display=work_views/rtsp_popup/spreader_rtsp_grid/model_grid/virtual_cameras`，`action=status/start/stop/refresh`。`rtsp_popup` 使用 `camera_number=1..33` 打开单路，`spreader_rtsp_grid` 打开吊具四角。两种 RTSP 画面都在管理员网页浮层显示。`work_views` 为三维视口的正下视、侧面跟随和整台 RTG 斜视全景。 |
 | 28 | `control_info_panel` | `panel=device/container/alarm`，`action=status/start/stop`，控制信息面板服务。 |
@@ -95,6 +96,32 @@
 | 50 | `describe_dataset` | 获取当前导入表或桥吊回放的字段、类型、空值数和数据集标识。 |
 | 51 | `analyze_dataset` | 按自然语言问题生成只读 SQLite 查询，在完整表上计算筛选、分组、排名或派生指标，生成网页表格、条形图、趋势折线图或饼图。饼图适用于记录数或可加总指标的构成占比。 |
 | 52 | `get_iecs_order_review` | 按 `order_id` 读取单票生命周期和已记录的等待原因。可选 `source=current/simulation/external` 和历史 `run_id`。IECS 工作台的 Agent 可用 `open_panel=true` 展开完整时间线。 |
+| 54 | `show_production_report` | 管理员使用生产采集会话的 IECS 凭据按需生成报表。参数 `method` 仅接受下表列出的 16 个只读接口，可按接口指定 `target` 和 `timestamp`。 |
+
+### 外四生产报表
+
+在管理员画面选择 Agent 上方的「生产报表」，修改自动填入的示例再发送。也可以直接输入下表中的提问，常用指令无需模型密钥。每次发送按需查询一次。报表顶部显示查询时间和来源，页签可切换图表与明细。每页最多显示 200 项，汇总按接口返回的全部记录计算。查询时间和业务统计周期分别解读。
+
+| 接口 | 直接提问示例 | 展示内容 |
+|---|---|---|
+| `getCNTR` | 3C 堆场库存报表 | 各贝存箱量、空重箱、尺寸、堆层 |
+| `getQuayCraneTask` | 岸桥 H106 任务报表 | 指定岸桥的任务、工艺、指令及 TOS 状态 |
+| `getRTGTask` | 场桥 H220 任务报表 | 指定场桥的任务类型和状态 |
+| `getVTask` | 集卡 H427 任务报表 | 指定 ITK 或 AIV 的任务进度及箱型 |
+| `getTaskID` | H220 任务追溯 2026-12-24 08:00:00 | 按设备和北京时间查询任务 ID |
+| `getTaskStatus` | 任务完成状态 TID123 | 使用实际任务 ID 查看完成指示原值 |
+| `getWorker` | 人员定位统计 | 有效定位、重复及失效记录的汇总，不含人员身份 |
+| `getEFence` | 电子围栏报表 | 围栏有效期、时间状态、边界数据是否返回 |
+| `getVESSEL` | 在泊船舶报表 | 船舶动态、长度及贝数对比 |
+| `getVESSELStructure` | 船舶结构 ST FJ | 按船舶代码查看各贝排数及层数之和 |
+| `getAllQuayCraneTask` | 岸桥任务统计 | 岸桥任务状态、装卸类型、工艺及设备对比 |
+| `getAllRTGTask` | RTG 任务统计 | 场桥任务类型、执行状态及设备对比 |
+| `getAllVTask` | 集卡任务统计 | 车辆任务进度、双 20 任务及设备对比 |
+| `selectShipPictureDTOByVslCnName` | 船图统计 ST FJ | 进口船图去重箱位、贝位、舱内与甲板分布 |
+| `getAnalysisOperationYearPlanComMessage` | 全年计划完成情况 | 上游年度计划和累计完成指标 |
+| `getOperationDayNightMessage` | 昼夜作业效率报表 | 上游昼夜指标，按同指标同单位对比 |
+
+生产采集端和 Kit 需同时升级，启动时启用 IECS 查询。年度计划和昼夜效率按返回数值字段生成报表，未给单位或周期时不自行补齐。任务条数不能换算为吞吐量。三类汇总按网关返回范围展示，指定设备可加设备号，例如「H220 场桥任务汇总」。只有核实设备归属的记录才用于指定设备报表。锁钮写接口 `updateLockLogoAllDigital` 不在查询范围。
 
 在管理员网页的 Agent 输入框上方点击「导入数据」，选择带表头的 Excel（.xlsx）、CSV、TSV、JSON 记录数组、含 `columns` 和 `rows` 的 JSON 表，或每行一个对象的 JSONL。Excel 读取第一个可见工作表，首个非空行为表头，公式读取文件保存的计算结果。当前管理员工作区保留一份内存数据表，再次导入会替换它。每个文件最多 2 MiB、20000 行、80 列及 300000 个单元格。空单元格按 NULL 处理，含前导零的文本编号保持原样。
 

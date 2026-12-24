@@ -231,7 +231,14 @@ class ViewportNavigation:
                     target_attr = prim.GetAttribute("smartport:navigationTarget")
                     self.focus_path = (target_attr.Get() or "") if target_attr else ""
                     target = stage.GetPrimAtPath(self.focus_path) if self.focus_path else None
-                    self.focus_local = tuple(transforms.GetLocalToWorldTransform(target).GetInverse().Transform(Gf.Vec3d(center))) if target else (0, 0, 0)
+                    if target:
+                        inverse = transforms.GetLocalToWorldTransform(target).GetInverse()
+                        self.focus_local = tuple(inverse.Transform(Gf.Vec3d(center)))
+                    else:
+                        # A monitor device may already have expired on first drag.
+                        local_attr = prim.GetAttribute("smartport:navigationLocal")
+                        local = local_attr.Get() if local_attr else None
+                        self.focus_local = tuple(local) if local is not None else (0, 0, 0)
                     radius_attr = prim.GetAttribute("smartport:navigationRadius")
                     self.focus_radius = float(radius_attr.Get() or 0) if radius_attr else 0.0
                     look_attr = prim.GetAttribute("omni:kit:centerOfInterest")
@@ -305,6 +312,7 @@ class ViewportNavigation:
                     prim = camera.GetPrim()
                     prim.CreateAttribute("omni:kit:cameraLock", Sdf.ValueTypeNames.Bool).Set(True)
                     prim.CreateAttribute("smartport:navigationTarget", Sdf.ValueTypeNames.String).Set(self.focus_path)
+                    prim.CreateAttribute("smartport:navigationLocal", Sdf.ValueTypeNames.Vector3d).Set(Gf.Vec3d(*self.focus_local))
                     prim.CreateAttribute("smartport:navigationRadius", Sdf.ValueTypeNames.Double).Set(self.focus_radius)
                     prim.CreateAttribute("smartport:navigationPanRadius", Sdf.ValueTypeNames.Double).Set(self.site_pan_radius)
                     prim.CreateAttribute("omni:kit:centerOfInterest", Sdf.ValueTypeNames.Vector3d, custom=True)
@@ -331,6 +339,9 @@ class ViewportNavigation:
                         attr.Set(value)
             self.last_pose = pose
         self.last_anchor = anchor
+        if self.focus_path and self.focus_world is not None:
+            # Hold the most recent pivot if a moving target disappears.
+            self.focus_world = tuple(anchor)
         if str(self.viewport.camera_path) != CAMERA_PATH:
             self.viewport.camera_path = CAMERA_PATH
         return {"ok": True, "distance_m": self.distance, "pitch_deg": self.pitch,

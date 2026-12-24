@@ -1,6 +1,6 @@
 """RTG and STS safety exercises. No supplied images, poses or external streams."""
 
-from sim2real_airs_stream import AirsStream
+from sim2real_airs_stream import AirsStream, camera_tours
 from sim2real_stream_gateway import StreamCommandError
 
 
@@ -44,6 +44,7 @@ class AissStream(AirsStream):
         super().__init__(view_factory or _open_view)
 
     @staticmethod
+    @camera_tours
     def validate(data):
         if (isinstance(data, dict) and data.keys() == {'task', 'camera', 'feet', 'sample'}
                 and type(data['feet']) is int and data['feet'] in (20, 40, 45) and _valid(**data)):

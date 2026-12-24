@@ -54,6 +54,7 @@
   let active = false, paused = false, timer, request, data, started, retryAt = 0;
   let gapTimer;
   const live = () => active && !document.hidden && !paused;
+  const cinema = window.sim2realCinema(get, connect);
 
   function settings() {
     const yard = area.value === 'yard';
@@ -155,6 +156,7 @@
   }
 
   function disconnect() {
+    cinema.hide();
     clearTimeout(gapTimer);
     gapTimer = undefined;
     data = null;
@@ -183,10 +185,12 @@
 
   function showFrame() {
     if (!live() || !data || !frame.naturalWidth) return;
-    frame.hidden = pause.disabled = false;
+    frame.hidden = false;
+    const moving = cinema.show(data.tour);
+    pause.disabled = moving;
     get('placeholder').hidden = true;
     get('stage').style.aspectRatio = frame.naturalWidth + ' / ' + frame.naturalHeight;
-    status('playing', '实时仿真');
+    status('playing', moving ? '机位展示中' : '实时仿真');
     const rate = data.fps > 0 ? ' · ' + data.fps.toFixed(1) + ' fps' : '';
     write('spec', 'Omniverse RTX · ' + frame.naturalWidth + ' × ' + frame.naturalHeight + rate + ' · 视频帧 ' + data.frame);
     render(data.recognition);
@@ -236,7 +240,7 @@
     try {
       const response = await window.sim2realFetch('/api/sim2real/amls', {
         method:'POST', cache:'no-store', credentials:'same-origin', signal:job.signal,
-        headers:{'Content-Type':'application/json'}, body:JSON.stringify(settings()),
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({...settings(), ...cinema.options()}),
       });
       if (job !== request) return;
       if (response.status === 401 || (response.redirected && new URL(response.url).pathname === '/login')) {
@@ -247,6 +251,7 @@
       if (job !== request) return;
       if (!response.ok || !next?.viewId) throw Error(next?.detail || '自动抓放箱服务暂不可用。');
       update(next);
+      if (next.tour) delay = 95;
     } catch (error) {
       if (job !== request) return;
       delay = 2000;
@@ -262,6 +267,9 @@
 
   function connect() {
     stop();
+    const subject = {plan:'观察吊具与目标箱位', auto:'查看抓放时的对位和下降过程',
+      landing:'检查角孔与锁头的接触位置'};
+    cinema.select(task, camera, subject[task], camera === 'overview' || camera === 'quad');
     paused = false;
     retryAt = 0;
     write('pause', '暂停画面');
@@ -311,7 +319,7 @@
   frame.addEventListener('error', streamError);
   window.amlsWorkbench = {setActive(value) {
     active = value;
-    if (!active) stop();
+    if (!active) { cinema.reset(); stop(); }
     else if (!paused) connect();
   }};
 })();

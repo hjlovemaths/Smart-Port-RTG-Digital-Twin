@@ -105,6 +105,34 @@ class CpgsView(_CameraFeed):
         if self._driver:
             self._driver.follow()
 
+    def cinema_setup(self, path):
+        from sim2real_cinema import Shot
+
+        self._paused_at = time.monotonic()
+        lane = self._settings[0]
+        x = LANE_X[lane]
+        side = 1 if x > 0 else -1
+        if self._driver:
+            # The driver's viewpoint has no physical camera. Come up to
+            # the open side window from within the lane, never add a mount.
+            deck = self._driver._deck.ComputeLocalToWorldTransform(0.)
+            window = deck.Transform(Gf.Vec3d(-side * .91, 8.10, 1.44))
+            outward = deck.TransformDir(Gf.Vec3d(-side, 0., -.12)).GetNormalized()
+            return Shot(self._driver, (x - side * 11., window[1] + 22., 9.),
+                        (x, window[1] - 5., 2.), (window[0] - side * 2., window[1] + 4., 2.8),
+                        (x, window[1] - 2., 1.6), f'{lane} 车道 · 集卡驾驶室',
+                          virtual=True, optics=(window, outward))
+        eye, direction = self._quay.lane_lens()
+        return Shot(self, (-side * 13., -98., 5.), (-15., 0., 28.),
+                    (eye[0] - side * 2.6, eye[1] - .55, eye[2] + .68),
+                    (x, 0., 3.9), f'STS_08 联系梁 · {lane} 车道上方', fov=71.,
+                    frame_both=True, optics=(eye, direction), medium_min_fov=104.)
+
+    def cinema_finished(self):
+        if self._origin is not None:
+            self._origin += time.monotonic() - self._paused_at
+        self.recognition = None
+
     def tick(self):
         if self.closed or self.error:
             return
@@ -169,5 +197,7 @@ class CpgsView(_CameraFeed):
         if self._worker:
             self._worker.shutdown(wait=False, cancel_futures=True)
             self._worker = None
-        self._quay = None
+        if self._quay:
+            self._quay.crane.close()
+            self._quay = None
         super().close()

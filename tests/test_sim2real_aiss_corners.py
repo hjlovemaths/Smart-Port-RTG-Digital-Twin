@@ -76,11 +76,15 @@ def test_lock_visibility_interpreted_by_operation_only(camera, depth):
 
 
 @pytest.mark.parametrize('angle', [0., -4.5, 5.6, -6.9])
-@pytest.mark.parametrize('feet, pitch', [(20, 2.6965), (40, 5.7625), (45, 6.512)])
-def test_trolley_measures_visible_skew(angle, feet, pitch):
+@pytest.mark.parametrize('feet, pitch, depth', [
+    (20, 2.6965, 13.1), (40, 5.7625, 13.1), (45, 6.512, 13.1),
+    *((feet, pitch, depth) for feet, pitch in ((20, 2.899), (40, 5.966), (45, 6.728))
+      for depth in (12.35, 12.98)),
+])
+def test_trolley_measures_visible_skew(angle, feet, pitch, depth):
     image = Image.new('RGB', (1600, 900), '#243539')
     theta = radians(angle)
-    k = 800 / tan(radians(36)) / 13.1
+    k = 800 / tan(radians(36)) / depth
     for sign in (-1, 1):
         ImageDraw.Draw(image).polygon([
             (800 + k * (y*cos(theta) + x*sin(theta)), 450 + k * (x*cos(theta) - y*sin(theta)))

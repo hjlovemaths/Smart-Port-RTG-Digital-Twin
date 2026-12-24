@@ -7,7 +7,7 @@ from math import radians, tan
 import time
 
 from PIL import Image
-from pxr import Gf, UsdGeom
+from pxr import Gf, Usd, UsdGeom
 
 from role_viewport import next_capture_deadline
 from sim2real_airs_view import _CameraFeed
@@ -18,7 +18,7 @@ from sim2real_stream_view import encode_jpeg, restore_idle_rendering, shorten_id
 
 
 # The tractor points left (+Y), so its two cameras form the left column.
-CORNERS = ('C5', 'C4', 'C6', 'C7')
+CORNERS = ('C7', 'C6', 'C4', 'C5')
 TILE_WIDTH, TILE_HEIGHT = 512, 288
 VIDEO_FPS = 30
 SENSOR_FPS = 15
@@ -260,6 +260,29 @@ class AmlsView:
 
     def _numbers(self):
         return tuple(feed.frames for feed in self._peers) if self._peers else (self._sensor.frames,)
+
+    def cinema_setup(self, path):
+        from sim2real_amls_cinema import shot
+
+        # The initial target survey hides the suspended load. Show it only
+        # for the move, then take a fresh unobstructed measurement.
+        feed = self._peers[0] if self._peers else self._sensor
+        setup = shot(feed, self._scene, path, yard=self._settings[1] == 'yard')
+        # The session overrides the disposable tour sublayer.
+        with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
+            self._scene.survey(False)
+        return setup
+
+    def cinema_frame(self, jpeg):
+        self.frames += 1
+        self._output = time.perf_counter(), jpeg
+
+    def cinema_finished(self):
+        self._scene.survey(self._datum is None)
+        self._output = self._last = self._measured = None
+        self._sensor._reset_feed('C3')
+        self._seen = self._sensor.frames
+        self._reset_display()
 
     def _infer(self, now):
         sensor = self._sensor

@@ -142,7 +142,7 @@ class AmlsVideo(unittest.TestCase):
             save.assert_called_once()
         with Image.open(BytesIO(jpeg)) as image:
             self.assertEqual((image.format, image.size), ('JPEG', (64, 64)))
-            for i, name in enumerate(('C5', 'C4', 'C6', 'C7')):
+            for i, name in enumerate(('C7', 'C6', 'C4', 'C5')):
                 actual = image.getpixel((16 + 32 * (i % 2), 20 + 32 * (i // 2)))
                 for a, b in zip(actual, colors[name]):
                     self.assertAlmostEqual(a, b, delta=3, msg=name)

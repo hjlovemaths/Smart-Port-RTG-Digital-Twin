@@ -51,6 +51,7 @@ def opening_problem():
         if now >= _next_warning:
             LOGGER.warning('Deferring Sim2Real scene creation with %.2f GiB commit available', remaining / 1024**3)
             _next_warning = now + 30.
-        return f'系统可提交内存不足 {MIN_COMMIT_BYTES >> 30} GiB，已暂停加载新场景。请释放内存后重试。'
+        return (f'服务器可提交内存不足 {MIN_COMMIT_BYTES >> 30} GiB（剩余 {remaining >> 20} MiB）。'
+                '已暂停加载新场景，请关闭闲置的仿真页面或占用内存较多的程序后重试。')
     _next_warning = 0.
     return ''

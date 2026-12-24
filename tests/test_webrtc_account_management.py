@@ -192,7 +192,7 @@ async def test_sim2real_account_uses_only_its_workbench_and_assets(server, monke
             "/static/smartport-yard-scan.css", "/static/smartport-yard-detection.js", "/static/smartport-yard-scan.js",
             "/static/smartport-airs.css", "/static/smartport-airs.js",
             "/static/smartport-aiss.css", "/static/smartport-aiss.js",
-            "/static/smartport-gmss.css", "/static/smartport-gmss.js",
+            "/static/smartport-camera-tour.js", "/static/smartport-gmss.css", "/static/smartport-gmss.js",
             "/static/smartport-cpgs.css", "/static/smartport-cpgs.js",
         )
         assert (await sim2real.get(destination)).headers["location"] == "/login"

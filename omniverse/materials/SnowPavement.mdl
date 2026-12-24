@@ -1,0 +1,114 @@
+mdl 1.7;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+float snow_noise(uniform texture_2d tile, float2 uv) =
+    tex::lookup_float3(tile, uv, tex::wrap_repeat, tex::wrap_repeat).x;
+
+float fade(float start, float end, float value) = let {
+    float t = math::clamp((value-start)/(end-start), 0., 1.);
+} in t*t*(3.-2.*t);
+
+// Distance in metres to each truck axis and the strength at the row ends.
+// The six quay lanes form two banks of three separated by a hatched median.
+float2 quay_track(float2 p, uniform float3 lanes, uniform float2 span) = let {
+    float across = math::abs(p.y-lanes.x) - lanes.y;
+    float lane = math::clamp(math::floor(across/lanes.z), 0., 2.);
+    float margin = math::min(p.x-span.x, span.y-p.x);
+} in float2(math::abs(across-(lane+.5)*lanes.z), fade(0., 5., margin));
+
+float yard_pair(float across, float midpoint) = math::abs(math::abs(across-midpoint)-5.70);
+
+// Projecting the Waisi iecs:truckLaneCenter records onto the -32.09 degree
+// yard axis puts adjacent truck routes 11.4 m apart. The spacing between
+// pairs changes at the cross roads. Exclude the shortened end rows.
+float2 yard_track(float2 p) = let {
+    float pair_a = math::min(yard_pair(p.y, 310.14), yard_pair(p.y, 252.68));
+    float pair_b = math::min(yard_pair(p.y, 191.25), yard_pair(p.y, 133.82));
+    float pair_c = math::min(yard_pair(p.y, 76.36), yard_pair(p.y, -2.08));
+    float pair_d = math::min(yard_pair(p.y, -59.53), yard_pair(p.y, -116.94));
+    float pair_e = math::min(yard_pair(p.y, -178.42), yard_pair(p.y, p.x>450. ? -250.4 : -249.88));
+    float north = math::min(math::min(pair_a, pair_b), math::min(pair_c, pair_d));
+    float nearest = math::min(north, math::min(pair_e, math::abs(p.y+301.18)));
+    float west = math::max(148.-math::abs(p.x+394.), 148.-math::abs(p.x+59.5));
+    float east = math::max(149.-math::abs(p.x-275.5), 68.-math::abs(p.x-531.));
+    float margin = math::max(west, east);
+    bool cut = (p.x < -410. && math::abs(p.y-3.6) < 3.) ||
+               (p.x > -218. && p.x < -174. && p.y > 313.) ||
+               (p.x > 577. && math::abs(p.y-258.35) < 3.) ||
+               (p.x > 450. && p.y < -249.) ||
+               (p.x > 120. && p.x < 430. && math::abs(p.y+244.2) < 3.);
+} in float2(nearest, cut ? 0. : fade(0., 5., margin));
+
+export material SnowPavement(
+    uniform texture_2d albedo_map = texture_2d(),
+    uniform texture_2d drift_map = texture_2d(),
+    uniform texture_2d grain_map = texture_2d(),
+    uniform color tint = color(1.),
+    uniform float2 uv_scale = float2(1.),
+    uniform float3 weather = float3(.503, .18, .147),
+    uniform float3 quay_lanes = float3(0., 0., 1.),
+    uniform float2 quay_span = float2(0.),
+    uniform bool marking = false,
+    uniform bool runway = false
+) = let {
+    float3 world = state::transform_point(state::coordinate_internal, state::coordinate_world, state::position());
+    float2 xy = float2(world.x, world.y);
+    float2 quay = float2(.87966268*xy.x-.47559811*xy.y, .47559811*xy.x+.87966268*xy.y);
+    float2 yard = float2(.84721466*xy.x-.53125072*xy.y, .53125072*xy.x+.84721466*xy.y);
+    float3 st = state::texture_coordinate(0);
+    float2 uv = float2(st.x, st.y) * uv_scale;
+    color base_color = tint * (tex::texture_isvalid(albedo_map) ?
+        tex::lookup_color(albedo_map, uv, tex::wrap_repeat, tex::wrap_repeat) : color(1.));
+    float3 upward = state::transform_vector(state::coordinate_world, state::coordinate_internal, float3(0.,0.,1.));
+    float exposure = fade(.56,.95, math::dot(state::normal(), upward));
+
+    // Multi-scale wind drift with a broken, granular melt boundary.
+    float dune = snow_noise(drift_map, quay/float2(53.,21.));
+    float crust = snow_noise(drift_map, xy/10.5 + float2(.33,.74));
+    float fleck = snow_noise(drift_map, yard/1.15);
+    float3 grain = tex::lookup_float3(grain_map, xy/2.8, tex::wrap_repeat, tex::wrap_repeat) - float3(.498,.498,1.);
+    float field = .53*dune + .28*crust + .19*fleck + 1.4*grain.x;
+
+    // Twin wheel paths drift gently and break up where new snow settles.
+    // The RTG runway UVs already put the gantry tyre band at v = 0.5.
+    float lateral = snow_noise(drift_map, yard/float2(229., 48.)) - .5;
+    float2 lane = quay_track(quay, quay_lanes, quay_span);
+    float2 row = yard_track(yard);
+    float2 path = lane.y > 0. && (row.y == 0. || lane.x < row.x) ? lane : row;
+    float track = runway ? 1. : path.y;
+    float tire = runway ? math::abs(uv.y-.5)*1.48 : math::abs(path.x-.94-.39*lateral);
+    float edge = tire + .085*(fleck-.5) + .76*grain.y;
+    float rolled = (1.-fade(.14,.32,edge)) * (.91+.18*crust);
+    float groove = .15*(1.-fade(.01,.042,math::abs(tire-.087)));
+    float packed = track*rolled*(1.-groove);
+    float bank = track*.038*(1.-fade(.02,.16,math::abs(edge-.36)));
+    float depth = weather.x + bank - field - weather.y*packed;
+    float cover = exposure*fade(-.064, .056, depth);
+    float fresh = fade(-.02,.133,depth)*(1.-.79*packed);
+    float snow = cover * (marking ? .51 : 1.);
+
+    color powder = color(.763,.816,.866) * (.78 + .32*crust + .12*fleck + 1.2*grain.y);
+    color slush = color(.15,.17,.185) + .22*base_color;
+    color pavement = base_color * (marking ? .92 : .62);
+    color surface_color = math::lerp(pavement, math::lerp(slush, powder, fresh), snow);
+
+    // Shallow glossy water in compression bands fades into broad diffuse
+    // reflections on soft snow. No extra overlay plane over the lane paint.
+    float thaw = math::max(packed, 1.-fade(.44,.65,dune));
+    float rough = math::lerp(.42, weather.z, thaw);
+    float r = math::lerp(rough, .76, fresh*cover);
+    float2 grains = float2(grain.x, grain.y);
+    float2 slope = (.027*float2(crust-.5, fleck-.5) + 1.6*grains)*cover +
+                   (1.-cover)*grains*(2.4-1.9*thaw);
+    float3 n = math::normalize(state::normal() + state::transform_vector(
+        state::coordinate_world, state::coordinate_internal, float3(slope.x, slope.y, 0.)));
+    bsdf gloss = df::microfacet_ggx_smith_bsdf(roughness_u: r*r);
+    bsdf film = df::fresnel_layer(ior: 1.333, weight: .88-.60*fresh*cover,
+        layer: gloss, base: df::diffuse_reflection_bsdf(tint: surface_color));
+} in material(
+    ior: color(1.333),
+    surface: material_surface(scattering: film),
+    geometry: material_geometry(normal: n));

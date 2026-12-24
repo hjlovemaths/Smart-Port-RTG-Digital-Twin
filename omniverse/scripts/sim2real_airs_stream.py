@@ -3,6 +3,7 @@
 import logging
 import secrets
 import time
+from functools import wraps
 
 from sim2real_stream_gateway import STARTUP_SECONDS, StreamCommandError, _session_active, check_new_view
 
@@ -16,6 +17,22 @@ SAMPLES = {
 }
 
 
+def camera_tours(validate):
+    """A positive playback id is stable across polls. Omitting it skips the move."""
+    @wraps(validate)
+    def check(data):
+        if isinstance(data, dict) and 'tour' in data:
+            selection = data.copy()
+            tour = selection.pop('tour')
+            if (type(tour) is not int or not 0 < tour < 2**31 or selection.get('view') == 'overview'
+                    or selection.get('camera') in ('overview', 'quad')):
+                raise StreamCommandError('请选择有效的单机镜头。')
+            validate(selection)
+            return data
+        return validate(data)
+    return check
+
+
 class AirsStream:
     """Only command/tick/close touch Kit. MJPEG readers only see the latest immutable frame."""
 
@@ -24,11 +41,13 @@ class AirsStream:
     def __init__(self, view_factory=None):
         self._factory = view_factory
         self._view = self._session = self._selection = None
+        self._tour = self._tour_id = None
         self._published = (None, None, 0, None)
         self._opened_at = self._last_poll = self._last_image = 0.
         self._error = ''
 
     @staticmethod
+    @camera_tours
     def validate(data):
         if isinstance(data, dict) and data.get('task') == 'door':
             if (data.keys() - {'cycle'} == {'task', 'camera', 'feet', 'sample', 'direction', 'angle'}
@@ -100,7 +119,8 @@ class AirsStream:
             raise StreamCommandError(error, 503)
 
         selection = self._selection_for(payload)
-        if selection != self._selection:
+        tour_id = payload.get('tour')
+        if selection != self._selection or (tour_id and tour_id != self._tour_id):
             if self._view is None:
                 check_new_view()
             # Retire all readers before changing cameras or replacing an asset.
@@ -113,7 +133,14 @@ class AirsStream:
                         factory = AirsView
                     self._view = factory()
                     self._opened_at = time.monotonic()
+                if self._tour:
+                    self._tour.restore()
+                    self._tour = None
                 self._view.select(*selection)
+                if tour_id:
+                    from sim2real_cinema import CameraTour
+                    self._tour = CameraTour(self._view)
+                self._tour_id = tour_id
                 self._selection = selection
                 self._before_switch = self._video_revision()
                 self._last_image = time.monotonic()
@@ -121,13 +148,19 @@ class AirsStream:
                 LOGGER.exception('Opening the recognition viewport failed')
                 self.close()
                 raise StreamCommandError(f'无法打开{self.view_label}，请检查仿真场景和 RTX 渲染器。', 503) from error
+        elif self._tour and not tour_id:
+            self._tour.restore()
 
         self._last_poll, self._session = time.monotonic(), session
         _, view_id, revision, jpeg = self._published
         width, height = self._video_size()
-        result = self._result_for(revision, jpeg)
-        return dict(viewId=view_id, streamReady=bool(jpeg), frame=revision, width=width, height=height,
-                    fps=self._view.stats()['capture_fps'] if jpeg else 0, recognition=result)
+        state = dict(viewId=view_id, streamReady=bool(jpeg), frame=revision, width=width, height=height,
+                     fps=self._view.stats()['capture_fps'] if jpeg else 0, recognition=None)
+        if self._tour:
+            state['tour'] = self._tour.state()
+        else:
+            state['recognition'] = self._result_for(revision, jpeg)
+        return state
 
     def tick(self):
         if self._view is None:
@@ -137,7 +170,11 @@ class AirsStream:
             self.close()
             return
         try:
-            self._view.tick()
+            if self._tour:
+                if self._tour.tick(now):
+                    self._tour = None
+            else:
+                self._view.tick()
             if self._view.error:
                 raise RuntimeError(self._view.error)
             revision = self._video_revision()
@@ -146,6 +183,8 @@ class AirsStream:
                 self._last_image = now
             elif now - self._last_image > STARTUP_SECONDS:
                 raise RuntimeError('No recognition frames')
+            elif self._tour:
+                return  # Hold the last exterior frame during sensor settling.
             self._published = (*self._published[:2], revision if jpeg else 0, jpeg)
         except Exception:
             LOGGER.exception('The recognition viewport stopped')
@@ -158,6 +197,10 @@ class AirsStream:
         self._published = (None, None, 0, None)
         if view is not None:
             try:
+                if self._tour:
+                    self._tour.restore()
+                    self._tour = None
+                self._tour_id = None
                 view.close()
             except Exception:
                 LOGGER.exception('Could not close the recognition viewport')

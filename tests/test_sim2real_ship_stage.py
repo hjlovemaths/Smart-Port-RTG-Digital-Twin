@@ -216,8 +216,13 @@ def test_camera_modes_frame_their_targets_at_16_by_9(replay, runs):
             pose, fov = replay.camera(run, index, name)
             assert pose.GetDeterminant() == pytest.approx(1.)
             targets = [_world(replay, frame['origin'])]
-            if name == 'overview':
-                targets += [_world(replay, p) for p in ((0, 0, 0), (0, run['scene']['length'], 0))]
+            if name in ('overview', 'follow'):
+                y = frame['spreader'][1]
+                # Both ends of the CAD boom, the mast and the working deck.
+                targets += [_world(replay, (x, y + dy, z)) for dy in (-9, 9)
+                            for x, z in ((-77.5, 41), (33.14, 36), (-26, 62), (-20, 0), (20, 0))]
+                if name == 'overview':
+                    assert pose.GetInverse().Transform(_world(replay, (33, y, 38)))[0] > 0
             if name == 'mount':
                 targets.append(_world(replay, np.add(frame['origin'], run['scene']['cameraOffset'])))
             else:

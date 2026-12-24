@@ -4,12 +4,12 @@ from collections import Counter
 from pxr import Gf, Sdf, UsdGeom, UsdShade, Vt
 
 from rtg05_cad_finishes import finish_uvs
+from truck_deck_layout import LOCK_PITCH
 
 
 # Negative/positive signs are the CAD assembly X axis. Opposite grooves share
 # two stationary twin-slot guide housings. The real CAD has four outer members.
 SLIDE_SIDES = {"Mesh_65": -1, "Mesh_76": -1, "Mesh_87": 1, "Mesh_98": 1}
-LOCK_PITCH = {20: 5.853, 40: 11.985}
 EXTENSION_TRAVEL_M = (LOCK_PITCH[40] - LOCK_PITCH[20]) / 2
 FIXED_GUIDES = {"Mesh_20", "Mesh_22", "Mesh_23", "Mesh_24", "Mesh_25", "Mesh_26",
                 "tn__13_kVX1ybY1", "tn__14_kVX1ybY1"}

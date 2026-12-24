@@ -19,6 +19,7 @@
   <script src="/static/smartport-yard-detection.js" defer></script>
   <script src="/static/smartport-yard-scan.js" defer></script>
   <script src="/static/smartport-msps.js" defer></script>
+  <script src="/static/smartport-camera-tour.js" defer></script>
   <script src="/static/smartport-airs.js" defer></script>
   <script src="/static/smartport-aiss.js" defer></script>
   <script src="/static/smartport-gmss.js" defer></script>
@@ -1085,11 +1086,11 @@
           <div id="amls-cameras" role="group" aria-label="实时机位">
             <button class="button button-small" type="button" data-amls-camera="overview" aria-pressed="true" title="作业全景">全景</button>
             <button class="button button-small" type="button" data-amls-camera="C3" aria-pressed="false" title="吊具姿态俯视">C3</button>
-            <!-- 联屏左列为车头端，右列为车尾端。传感器数组沿用 C4、C5、C6、C7 顺序。 -->
-            <button class="button button-small" type="button" data-amls-camera="C5" data-corner="车头端" data-sensor="1" aria-pressed="false">C5</button>
-            <button class="button button-small" type="button" data-amls-camera="C4" data-corner="车尾端" data-sensor="0" aria-pressed="false">C4</button>
-            <button class="button button-small" type="button" data-amls-camera="C6" data-corner="车头端" data-sensor="2" aria-pressed="false">C6</button>
-            <button class="button button-small" type="button" data-amls-camera="C7" data-corner="车尾端" data-sensor="3" aria-pressed="false">C7</button>
+            <!-- 机位使用 Product 编号。左列为车头端，接触信号仍按原始吊具通道读取。 -->
+            <button class="button button-small" type="button" data-amls-camera="C7" data-corner="车头端" data-sensor="1" aria-pressed="false">C7</button>
+            <button class="button button-small" type="button" data-amls-camera="C6" data-corner="车尾端" data-sensor="0" aria-pressed="false">C6</button>
+            <button class="button button-small" type="button" data-amls-camera="C4" data-corner="车头端" data-sensor="2" aria-pressed="false">C4</button>
+            <button class="button button-small" type="button" data-amls-camera="C5" data-corner="车尾端" data-sensor="3" aria-pressed="false">C5</button>
             <button class="button button-small" type="button" data-amls-camera="quad" aria-pressed="false" title="吊具四角联屏">四角联屏</button>
           </div>
         </div>
