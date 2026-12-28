@@ -55,8 +55,14 @@ class Steering:
         if not 0. < dt <= .65 or distance > 20.*dt+.12 or abs(turn)>60.*dt+.5:
             return
         mid = math.radians(start[2]+turn*.5)
-        if abs(dx*math.cos(mid)+dy*math.sin(mid)) < .6*distance:
+        travel = dx*math.cos(mid)+dy*math.sin(mid)
+        if abs(travel) < .6*distance:
             return  # transverse map corrections are not tyre travel
+        if not old_joint and not joint:
+            # Aligned tractor and trailer share the same signed projection.
+            self.tractor_metres += travel
+            self.trailer_metres += travel
+            return
         share = TRAIL_SHARE[self.model]
         bend = math.radians((old_joint+joint)*.5)
         deck = mid - share*bend
@@ -95,6 +101,11 @@ class Steering:
                 and abs(turn)<.35):
             return self.angles
 
+        if self.angles == NEUTRAL and abs(turn) <= .18*distance:
+            # The curvature threshold below guarantees a zero target. Only
+            # skip angle integration once both axles and the hitch are home.
+            self.curvature = 0.
+            return self.angles
         mid = math.radians(old[2]+.5*turn)
         travel = dx*math.cos(mid)+dy*math.sin(mid)
         # Signed travel keeps steering correct when backing up. Suppress GPS
@@ -168,13 +179,15 @@ def clear_angles(row, angles, yard, others):
     """Reduce the bend before clipping a neighbouring vehicle or fixed object."""
     size = yard.SIZE[row['model']]
     def candidate(scale):
-        trial = tuple(v*scale for v in angles)
+        trial = tuple(angles) if scale == 1. else tuple(v*scale for v in angles)
         deck,cab,cab_size = _parts(row,size,trial)
         if yard_hit(yard,row,deck) or yard.overlaps(*cab,*cab_size):
             return None
         parts = _body(deck,size,row),_body(cab,cab_size,{})
-        if not any(_touch(part,other) for other in others for part in parts):
-            return trial,parts
+        for other in others:
+            if _touch(parts[0],other) or _touch(parts[1],other):
+                return None
+        return trial,parts
 
     full = candidate(1.)
     if full:
@@ -197,11 +210,11 @@ def clear_angles(row, angles, yard, others):
 
 class TruckRig:
     """Per-truck ops only. Geometry is shared by the production session."""
-    def __init__(self, stage, path, library, model):
+    def __init__(self, stage, path, library, model, *, live_locks=False):
         from pxr import UsdGeom
         from port_mqtt_steering_cad import mount
         self.motion = Steering(model)
-        self.cad = mount(stage,path,library,model)
+        self.cad = mount(stage,path,library,model, live_locks=live_locks)
         self.trailer = UsdGeom.Xformable(stage.GetPrimAtPath(path)).AddRotateZOp(opSuffix='trailer')
         self.labels = []
         for name in ('Status','Number','FleetNumber'):
@@ -213,6 +226,7 @@ class TruckRig:
                 xf.SetXformOpOrder([op]+ops)
                 self.labels.append(op)
         self.drawn = None
+        self.defer_roll = False
         self.write(NEUTRAL)
 
     def write(self, angles):
@@ -229,8 +243,8 @@ class TruckRig:
             self.cad.set_angles(joint,left,right)
             self.drawn = angles
         motion = self.motion
-        if motion.tractor_metres or motion.trailer_metres:
-            self.cad.roll(motion.tractor_metres,motion.trailer_metres)
+        if motion.tractor_metres or motion.trailer_metres or (self.cad.pending_roll and not self.defer_roll):
+            self.cad.roll(motion.tractor_metres, motion.trailer_metres, publish=not self.defer_roll)
             motion.tractor_metres = motion.trailer_metres = 0.
 
 
@@ -244,10 +258,19 @@ def steer_fleet(rigs, objects, hidden, now, yard, *, snapshot=False, deferred=()
             continue
         # apply() rebinds rows, but only animate() traverses the accepted path.
         last = rig.motion.last
-        jump = snapshot and last and last[:3] != (row['x'],row['y'],row['yaw'])
+        unchanged = last and last[0]==row['x'] and last[1]==row['y'] and last[2]==row['yaw']
+        jump = snapshot and last and not unchanged
         # Snapshot receipt can lag the Kit tick. Don't consume the elapsed
         # time twice when apply() just copies the pose from animate().
         stamp = last[3] if snapshot and last and not jump and now-last[3]<.1 else now
+        if (unchanged and rig.motion.angles == NEUTRAL
+                and 0. <= stamp-last[3] <= .65 and not rig.motion.curvature
+                and not rig.motion.tractor_metres and not rig.motion.trailer_metres
+                and rig.drawn == NEUTRAL and not rig.cad.pending_roll):
+            # A straight stationary vehicle cannot sweep into another lane.
+            # It still participates in the neighbour index below.
+            rig.motion.last = row['x'], row['y'], row['yaw'], stamp
+            continue
         old_joint = rig.motion.angles[0]
         angles = rig.motion.advance(row,stamp,jump)
         if angles == NEUTRAL or not yard:
@@ -258,35 +281,45 @@ def steer_fleet(rigs, objects, hidden, now, yard, *, snapshot=False, deferred=()
             turns[key] = (row,angles,last,old_joint,jump)
     if not turns:
         return
-    # Index the original envelope (including cargo overhang). A turn adds
-    # parts to that envelope but never moves its centre during this pass.
-    bodies = {}
-    cells = {}
+    # Index the query windows. Collect neighbours in fleet order and only
+    # build the oriented body of a truck actually inside a turning window.
     reach = _NEIGHBOUR_RANGE
+    cells = {}
+    neighbours = {}
+    for key,turn in turns.items():
+        row = turn[0]
+        x,y = row['x'],row['y']
+        i,j = math.floor(x/reach),math.floor(y/reach)
+        nearby = neighbours[key] = []
+        window = key,x,y,nearby
+        for u in (i-1,i,i+1):
+            for v in (j-1,j,j+1):
+                cells.setdefault((u,v),[]).append(window)
     for key,obj in objects.items():
         if key[0]!='vehicle' or key in hidden or obj[-1].get('pin'):
             continue
         row = obj[-1]
-        pose = row['x'],row['y'],row['yaw']
-        body = _body(pose,yard.SIZE[row['model']],row)
-        cell = math.floor(body[0]/reach),math.floor(body[1]/reach)
-        cells.setdefault(cell,[]).append((len(bodies),key))
-        bodies[key] = (body,)
-    for key,(row,angles,last,old_joint,jump) in turns.items():
         x,y = row['x'],row['y']
-        i,j = math.floor(x/reach),math.floor(y/reach)
-        nearby = []
-        for u in (i-1,i,i+1):
-            for v in (j-1,j,j+1):
-                nearby.extend(cells.get((u,v),()))
-        # Keep object order and read the parts accepted for earlier turns.
+        body = None
+        if '_longitudinal' in row:
+            # A 45 ft load shifts the centre used by the exact cutoff.
+            body = _body((x,y,row['yaw']),yard.SIZE[row['model']],row)
+            x,y = body[:2]
+        for other,ox,oy,nearby in cells.get((math.floor(x/reach),math.floor(y/reach)),()):
+            if other != key and abs(x-ox)<reach and abs(y-oy)<reach:
+                if body is None:
+                    body = _body((x,y,row['yaw']),yard.SIZE[row['model']],row)
+                nearby.append((key,body))
+    accepted_parts = {}
+    for key,(row,angles,last,old_joint,jump) in turns.items():
+        # Earlier turns also reserve the swept cab and articulated trailer.
         others = []
-        for _,other in sorted(nearby):
-            parts = bodies[other]
-            if other!=key and abs(parts[0][0]-x)<reach and abs(parts[0][1]-y)<reach:
-                others.extend(parts)
+        for other,body in neighbours[key]:
+            others.append(body)
+            if other in accepted_parts:
+                others.extend(accepted_parts[other])
         accepted,parts = clear_angles(row,angles,yard,others)
-        bodies[key] += parts
+        accepted_parts[key] = parts
         rigs[key].motion.angles = accepted
         rigs[key].motion.integrate_roll(last,old_joint,row,accepted[0],jump)
         if key not in deferred:

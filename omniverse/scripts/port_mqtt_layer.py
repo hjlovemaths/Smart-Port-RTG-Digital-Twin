@@ -13,7 +13,7 @@ import traceback
 from pxr import Gf, Sdf, Usd, UsdGeom
 from waigaoqiao_pavement_font import GLYPHS, lettering, text_width
 from port_mqtt_waisi import Survey
-from port_mqtt_motion import feedback
+from port_mqtt_motion import feedback, GantryRun
 from port_mqtt_vehicle_motion import VehicleMotion
 from port_mqtt_vehicle_frame import include_load, yard_hit
 from port_mqtt_steering import TruckRig, steer_fleet
@@ -33,6 +33,9 @@ HEIGHT = {'RTG': 22.3, 'QC': 66.}
 ROOF = {'ITK': (6.43, 3.225, 1.42), 'OTK': (7.10, 3.52, 1.64),
         'AIV': (5.08, 1.6502, 1.54)}
 GROUND = {'rtg': .112, 'qc': .105, 'vehicle': .06, 'ship': 0.}
+# Keep the reusable geometry only. Position, contact and PLC state expire
+# immediately, including when an entire monitor shard drops out together.
+_REUSE_SECONDS = 15.
 
 
 def _yard_type():
@@ -90,10 +93,10 @@ def quay_numbers(stage, path, name):
         mesh.CreateFaceVertexCountsAttr([4]*(len(points)//4))
         mesh.CreateFaceVertexIndicesAttr(list(range(len(points))))
         mesh.CreateSubdivisionSchemeAttr('none')
-        mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.constant).Set([(.012,.019,.033)])
+        mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.uniform).Set([(.012,.019,.033)]*len(glyphs))
 
 
-def badge(stage, path, row):
+def badge(stage, path, row, *, uniform=False):
     """Keep telemetry colour and equipment numbers outside the shared CAD."""
     model, name = row['model'], row['name']
     vehicle = model in ROOF
@@ -125,7 +128,10 @@ def badge(stage, path, row):
             label.CreateFaceVertexIndicesAttr(list(range(len(vertices))))
             label.CreateDoubleSidedAttr(True)
             label.CreateSubdivisionSchemeAttr('none')
-            label.CreateDisplayColorPrimvar(UsdGeom.Tokens.constant).Set([ink])
+            if uniform:
+                label.CreateDisplayColorPrimvar(UsdGeom.Tokens.uniform).Set([ink]*(len(vertices)//4))
+            else:
+                label.CreateDisplayColorPrimvar(UsdGeom.Tokens.constant).Set([ink])
         stencil('/Number',points)
         if model == 'ITK':
             height = min(.147,.586/text_width(name,1.))
@@ -151,7 +157,7 @@ def vehicle_marker(stage, path, model):
     mesh.CreatePointsAttr(points)
     mesh.CreateFaceVertexCountsAttr([4]*8)
     mesh.CreateFaceVertexIndicesAttr(list(range(len(points))))
-    mesh.CreateDisplayColorAttr([UNCERTAIN])
+    mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.uniform).Set([UNCERTAIN]*8)
     mesh.CreateExtentAttr([(-hx,-hy,.105),(hx,hy,.105)])
 
 
@@ -171,7 +177,7 @@ def beam_numbers(stage, path, name, narrow=False):
         mesh.CreateFaceVertexCountsAttr([4]*(len(points)//4))
         mesh.CreateFaceVertexIndicesAttr(list(range(len(points))))
         mesh.CreateSubdivisionSchemeAttr('none')
-        mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.constant).Set([(1., 1., 1.)])
+        mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.uniform).Set([(1., 1., 1.)]*len(glyphs))
 
 
 def boxes(kind):
@@ -210,12 +216,31 @@ def vehicle_planes(viewport):
         return ()
 
 
+def vehicle_pixel_scale(viewport):
+    """Coefficients for metres per pixel at the near end of a vehicle."""
+    try:
+        matrix = viewport.world_to_ndc
+        x, y, z, _ = matrix.GetColumn(1)
+        _, height = viewport.resolution
+        # The NDC Y axis spans two units. Allow ten metres towards the
+        # lens to cover the full rig when approaching or zooming in.
+        a, b, c, d = matrix.GetColumn(3)
+        scale = math.hypot(x, y, z) * height * .5
+        if scale > 0 and all(map(math.isfinite, (a, b, c, d, scale))):
+            return a/scale, b/scale, (d - 10.*math.hypot(a,b,c))/scale
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        pass
+    return None
+
+
 class Layer:
-    def __init__(self, stage, cad=True, smooth=False, *, fleet_mask=None):
+    def __init__(self, stage, cad=True, smooth=False, *, fleet_mask=None, high_rate=False):
         self.stage = stage
         self.cad = cad
         self.smooth = smooth
+        self.high_rate = high_rate
         self.drives = {}
+        self.gantry_runs = {}
         self.stacks = None
         self.trucks = None
         self.lighting = None
@@ -229,6 +254,7 @@ class Layer:
         self.static_trucks = set()
         self.deferred = {}
         self.axis_changes = Counter()
+        self.qc_edges = {}
         self.failed_rigs = set()
         if stage.GetPrimAtPath(ROOT):
             raise RuntimeError('Monitor layer already present')
@@ -251,11 +277,19 @@ class Layer:
             from port_mqtt_truck_cargo import TruckDecks
             from port_mqtt_truck_lanes import WorkLanes
             from port_mqtt_inferred import InferredTrucks
-            self.stacks = YardStacks(stage)
+            if high_rate:
+                from port_mqtt_qc_motion import warm_quay_tools
+                try:
+                    warm_quay_tools(LIBRARY)
+                except Exception:
+                    # Keep lazy mounting available for alternate CAD libraries.
+                    traceback.print_exc()
+            self.stacks = YardStacks(stage, high_rate=high_rate)
             self.clearance.stock = self.stacks
             self.trucks = TruckDecks(self.stacks,GROUND['vehicle'],self.clearance)
             self.work_lanes = WorkLanes(self.survey)
-            self.inferred = InferredTrucks(stage,ROOT,LIBRARY.as_posix(),self.clearance,GROUND['vehicle'])
+            self.inferred = InferredTrucks(stage,ROOT,LIBRARY.as_posix(),self.clearance,GROUND['vehicle'],
+                                           reuse_seconds=_REUSE_SECONDS if high_rate else 0.)
             if stage.GetPrimAtPath('/World/KitDaylight'):
                 from port_mqtt_lighting import FleetLighting
                 with Usd.EditContext(stage, stage.GetSessionLayer()):
@@ -298,15 +332,19 @@ class Layer:
             elif model == 'QC':
                 quay_numbers(self.stage, path, row['name'])
             else:
-                colors.append(badge(self.stage, path, row))
+                colors.append(badge(self.stage, path, row, uniform=self.smooth))
             if self.trucks and model in ('ITK','OTK') and model not in self.static_trucks:
                 try:
-                    self.steering[key] = TruckRig(self.stage, path, LIBRARY.as_posix(), model)
+                    self.steering[key] = TruckRig(self.stage, path, LIBRARY.as_posix(), model,
+                                                  live_locks=self.high_rate)
                 except Exception:
                     # A changed CAD hierarchy must not interrupt production monitoring.
                     traceback.print_exc()
                     self.static_trucks.add(model)
                     self.stage.RemovePrim(path+'/Tractor')
+                    self.stage.RemovePrim(path+'/LiveDeckLocks')
+                    self.stage.RemovePrim(path+'/TrailerFrontAxle')
+                    self.stage.RemovePrim(path+'/TrailerRearAxle')
                     self.stage.RemovePrim(path+'/CAD')
                     body = UsdGeom.Xform.Define(self.stage, path+'/CAD').GetPrim()
             if key not in self.steering and (model != 'RTG' or key in self.failed_rigs):
@@ -314,6 +352,8 @@ class Layer:
                 if model == 'QC':
                     from port_mqtt_qc_motion import mount_wires
                     mount_wires(body)
+                elif model == 'AIV' and body.GetChild('Body').IsInstance():
+                    body.GetChild('Body').SetInstanceable(False)
                 body.SetInstanceable(True)
             if model == 'OTK':
                 from port_mqtt_plate import add_plate
@@ -355,16 +395,24 @@ class Layer:
         try:
             if key not in self.rigs:
                 from port_mqtt_qc_motion import QCMotion
-                self.rigs[key] = QCMotion(self.stage.GetPrimAtPath(device_path(row)+'/CAD'))
+                self.rigs[key] = QCMotion(self.stage.GetPrimAtPath(device_path(row)+'/CAD'),
+                                          high_rate=self.high_rate)
             if drive and self.stacks and key not in self.drives:
                 self.drives[key] = SpreaderDrive(self.rigs[key], self.stacks,
                                                 self.vessels if row['model']=='QC' else None,
                                                 self.trucks)
             if motion is None and key in self.drives and self.drives[key].hold(row, now):
                 return
+            qc = self.rigs[key] if drive and row['model']=='QC' else None
+            if qc:
+                old_lock = qc.locked if qc.axes is not None else None
+                start_qc = time.perf_counter()
             active = (self.drives[key].accept(row, drive, now, writes) if key in self.drives
                       else self.rigs[key].update(drive))
-            if drive:
+            if active and qc and old_lock is not None and qc.locked!=old_lock:
+                self.qc_edges[key[1]] = dict(at=now, locked=qc.locked,
+                    handling_ms=round((time.perf_counter()-start_qc)*1000,3))
+            if drive and row.get('motion') is motion:
                 motion['state'] = 'live' if active else 'limits'
                 before = previous.get('motion') or {}
                 if active and before.get('state') == 'live':
@@ -382,21 +430,49 @@ class Layer:
             if motion:
                 motion['state'] = 'error'
 
-    def animate(self, now, planes=(), focus=''):
+    def _plan_gantries(self, rows, now):
+        runs = {}
+        for row in rows:
+            if row['model'] != 'RTG':
+                continue
+            key = row['kind'], row['name']
+            if key not in self.objects or key in self.hidden:
+                continue
+            previous = self.objects[key][-1]
+            prior = self.gantry_runs.get(key)
+            run = GantryRun.plan(previous, row, now, prior[0] if prior else None)
+            if run:
+                runs[key] = run, row
+                row['_gantry_from'] = previous['x'], previous['y']
+        self.gantry_runs = runs
+
+    def animate(self, now, planes=(), focus='', pixel_scale=None):
         """Use the same display pose for the model and the follow camera."""
         writes = []
         self.deferred_tools = 0
+        finished = []
+        for key, (run, row) in self.gantry_runs.items():
+            x, y = run.sample(now)
+            pos, _, _, _, prev = self.objects[key]
+            row['x'] = prev['x'] = x
+            row['y'] = prev['y'] = y
+            writes.append((pos, Gf.Vec3d(x, y, GROUND['rtg'])))
+            if (x, y) == run.target:
+                finished.append(key)
+        gantry_writes = len(writes)
         for key, drive in list(self.drives.items()):
-            if drive.moving:
+            if drive.moving or (key in self.gantry_runs and drive.row is not None):
                 start = len(writes)
                 try:
                     # Vehicle planes already include 25 m. Allow 45 m for
                     # a yard crane and 160 m for the full waterside reach.
                     row = drive.row
                     extra = 135. if drive.quay else 20.
-                    outside = (planes and focus != '/'.join(key) and
+                    following = focus == '/'.join(key)
+                    outside = (planes and not following and
                                any(a*row['x']+b*row['y']+d < -extra for a,b,d in planes))
-                    drive.step(now, writes, defer_geometry=outside)
+                    drive.step(now, writes, defer_geometry=outside,
+                               pixel_scale=None if following or outside else pixel_scale)
                     self.deferred_tools += drive.pending_draw is not None
                 except Exception:
                     del writes[start:]
@@ -404,7 +480,9 @@ class Layer:
                     self.failed_rigs.add(key)
                     drive.reset()
                     self.rigs[key].update(None)
-        self.tool_writes = len(writes)
+        for key in finished:
+            del self.gantry_runs[key]
+        self.tool_writes = len(writes) - gantry_writes
         if not self.travel and not writes:
             return
         # Resolve references and geometry before entering the change block.
@@ -412,20 +490,28 @@ class Layer:
         with Usd.EditContext(self.stage, self.stage.GetSessionLayer()), Sdf.ChangeBlock():
             for attr, value in writes:
                 attr.Set(value)
-            self._write_vehicles(self.travel.step(now), planes, focus, now)
+            self._write_vehicles(self.travel.step(now), planes, focus, now, pixel_scale)
             if self.steering:
                 steer_fleet(self.steering,self.objects,self.hidden,now,self.clearance,
                             deferred=self.deferred)
 
-    def _write_vehicles(self, poses, planes=(), focus='', now=0.):
+    def _write_vehicles(self, poses, planes=(), focus='', now=0., pixel_scale=None):
         for key, row, x, y, yaw in poses:
             pos, rot, _, _, prev = self.objects[key]
             pending = self.deferred.get(key)
-            # Keep every accepted pose, clearance check and steering calculation
-            # on the same clock. Only defer intermediate off-camera USD writes.
-            if (planes and (not pending or now < pending[0])
-                    and self.travel.moving(key) and focus != 'vehicle/'+key[1]
-                    and any(a*x + b*y + d < 0. for a,b,d in planes)):
+            moving = self.travel.moving(key) and focus != 'vehicle/'+key[1]
+            outside = moving and planes and any(a*x + b*y + d < 0. for a,b,d in planes)
+            before = pending[1:] if pending else (prev['x'],prev['y'],prev['yaw'])
+            mpp = pixel_scale[0]*x + pixel_scale[1]*y + pixel_scale[2] if moving and pixel_scale else 0.
+            rig = self.steering.get(key)
+            if rig:
+                # At eight pixels per metre the tyre mark is under one pixel.
+                rig.defer_roll = bool(outside or mpp > .125)
+            # In a wide shot, accumulate subpixel translations against the
+            # last *published* pose. Never defer a visible turn or a stop.
+            tiny = (mpp > .25 and yaw == before[2] and (not rig or not rig.motion.angles[0])
+                    and math.hypot(x-before[0], y-before[1]) < .35*mpp)
+            if (outside or tiny) and (not pending or now < pending[0]):
                 if not pending:
                     # Stagger distant trucks over the 200 ms telemetry period
                     # instead of flushing every cab and wheel on the same frame.
@@ -433,7 +519,6 @@ class Layer:
                     due = (math.floor((now-offset)*5.)+1)*.2 + offset
                     self.deferred[key] = due, prev['x'], prev['y'], prev['yaw']
             else:
-                before = pending[1:] if pending else (prev['x'],prev['y'],prev['yaw'])
                 if (x,y) != before[:2]:
                     pos.Set(Gf.Vec3d(x, y, GROUND['vehicle']))
                 if yaw != before[2]:
@@ -445,6 +530,7 @@ class Layer:
 
     def apply(self, rows, now=None, tasks=None, *, camera_path=None):
         now = time.time() if now is None else now
+        self.qc_edges.clear()
         seen = set()
         writes = []
         if self.vessels:
@@ -456,6 +542,8 @@ class Layer:
             rows = sorted(rows, key=lambda r: {'ship':0,'vehicle':2}.get(r['kind'],1))
         if self.trucks:
             self.work_lanes.apply(rows,tasks,now)
+        if self.smooth:
+            self._plan_gantries(rows, now)
         if self.clearance:
             self.clearance.protect(rows,now)
         if self.trucks:
@@ -464,6 +552,8 @@ class Layer:
             for row in rows:
                 kind = row['kind']
                 key = kind, row['name']
+                if key in self.gantry_runs:
+                    row['x'], row['y'] = row.pop('_gantry_from')
                 if kind=='vehicle' and self.yard and not row.get('pin'):
                     if self.trucks:
                         include_load(row,self.yard.SIZE[row['model']],self.trucks.visible_load(row))
@@ -489,20 +579,22 @@ class Layer:
                 restored = key in self.hidden
                 if restored:
                     self.hidden.pop(key)
-                if restored or bool(row.get('offSurface'))!=bool(prev.get('offSurface')):
-                    UsdGeom.Imageable(pos.GetAttr().GetPrim()).GetVisibilityAttr().Set(
-                        'invisible' if row.get('offSurface') else 'inherited')
+                    if kind in ('rtg', 'qc'):
+                        prev.pop('motion', None)
                 if prev and math.hypot(row['x']-prev['x'],row['y']-prev['y']) > .05:
                     self.moves[kind] += 1
                 if self.smooth and kind == 'vehicle':
                     if self.trucks:
-                        self.trucks.render(row,pos.GetAttr().GetPrim())
+                        if not (self.high_rate and row.get('pin')):
+                            self.trucks.render(row,pos.GetAttr().GetPrim())
                         if ((row.get('deck_alignment') and not row['deck_alignment'].get('departing'))
                                 or (row.get('work_lane') and not prev.get('work_lane'))
                                 or (row.get('inlandFix') and not prev.get('inlandFix'))
                                 or row.get('_longitudinal')!=prev.get('_longitudinal')):
                             self.travel.pop(key,None)
                     self.travel.push(key, row, prev, now)
+                    if key in self.steering and not self.travel.moving(key):
+                        self.steering[key].defer_roll = False
                 # A continuous offscreen run already has an independent USD
                 # deadline. Jumps, stops and reappearances publish immediately.
                 dirty = restored or (key in self.deferred and (
@@ -514,17 +606,37 @@ class Layer:
                 if row['model'] in HEIGHT:
                     self.apply_motion(key, row, now, prev, writes)
                     pos, rot, scale, colors, prev = self.objects[key]
+                    if kind=='qc' and self.clearance and key in self.drives:
+                        drive = self.drives[key]
+                        target = drive.quay.target
+                        if drive.quay.station:
+                            self.clearance.reserve_quay_alignment(row,drive.quay.station[2])
+                        if target and drive.rig.axes:
+                            angle = math.radians(row['yaw'])
+                            offset = ((target['x']-row['x'])*math.cos(angle)
+                                      +(target['y']-row['y'])*math.sin(angle)-drive.rig.contact_x)
+                            self.clearance.reserve_quay_alignment(row,offset)
+                if restored or bool(row.get('offSurface'))!=bool(prev.get('offSurface')):
+                    visibility = UsdGeom.Imageable(pos.GetAttr().GetPrim()).GetVisibilityAttr()
+                    writes.append((visibility, 'invisible' if row.get('offSurface') else 'inherited'))
                 if dirty or (prev.get('x'),prev.get('y')) != (row['x'],row['y']):
                     writes.append((pos, Gf.Vec3d(row['x'], row['y'], GROUND[kind])))
                 if dirty or prev.get('yaw') != row['yaw']:
                     writes.append((rot, row['yaw']))
-                if row.get('pin') != prev.get('pin'):
+                if bool(row.get('pin')) != bool(prev.get('pin')):
                     prim = pos.GetAttr().GetPrim()
+                    hide = bool(row.get('pin'))
+                    reuse = self.high_rate and kind == 'vehicle'
                     for child in prim.GetChildren():
-                        hide = bool(row.get('pin'))
-                        UsdGeom.Imageable(child).CreateVisibilityAttr().Set('invisible' if hide else 'inherited')
+                        if reuse:
+                            hidden = hide != (child.GetName() == 'Conflict')
+                            writes.append((UsdGeom.Imageable(child).GetVisibilityAttr(),
+                                           'invisible' if hidden else 'inherited'))
+                        else:
+                            UsdGeom.Imageable(child).CreateVisibilityAttr().Set('invisible' if hide else 'inherited')
                     if row.get('pin') and kind=='vehicle':
-                        vehicle_marker(self.stage,prim.GetPath().AppendChild('Conflict'),row['model'])
+                        if not prim.GetChild('Conflict'):
+                            vehicle_marker(self.stage,prim.GetPath().AppendChild('Conflict'),row['model'])
                     elif row.get('pin'):
                         pin = UsdGeom.Cone.Define(self.stage, prim.GetPath().AppendChild('Conflict'))
                         pin.CreateRadiusAttr(.85)
@@ -533,10 +645,10 @@ class Layer:
                         if row['model'] == 'RTG':
                             pin.AddTranslateOp().Set(Gf.Vec3d(0,0,21.6))
                             pin.AddRotateXOp().Set(180.)
-                            badge(self.stage, str(prim.GetPath()), row).Set([Gf.Vec3f(*UNCERTAIN)])
+                            badge(self.stage, str(prim.GetPath()), row, uniform=self.smooth).Set([Gf.Vec3f(*UNCERTAIN)])
                         else:
                             pin.AddTranslateOp().Set(Gf.Vec3d(0,0,4.8))
-                    elif prim.GetChild('Conflict'):
+                    elif not reuse and prim.GetChild('Conflict'):
                         self.stage.RemovePrim(prim.GetPath().AppendChild('Conflict'))
                         if row['model'] == 'RTG':
                             for child in ('Number', 'Status'):
@@ -552,16 +664,25 @@ class Layer:
                 prev.clear()
                 prev.update(row)
             for key in self.objects.keys() - seen:
-                # Avoid repeatedly destroying and rebuilding shared CAD instances
-                # on short dropouts. Hidden vehicles leave the live list immediately.
-                if self.smooth and key[0] == 'vehicle':
+                # Rebuilding a whole shard of articulated cranes in one frame
+                # also churns Hydra's shared instancers. Hide the roots in the
+                # same value batch as the other poses, without keeping a load.
+                keep = self.smooth and key[0] in ('vehicle', 'rtg', 'qc')
+                if self.high_rate and key[0] == 'ship' and self.vessels:
+                    keep = key in self.hidden or self.vessels.hide_idle(
+                        self.objects[key][0].GetAttr().GetPrim().GetPath())
+                if keep:
                     if key not in self.hidden:
                         root = self.objects[key][0].GetAttr().GetPrim()
-                        UsdGeom.Imageable(root).CreateVisibilityAttr().Set('invisible')
+                        writes.append((UsdGeom.Imageable(root).GetVisibilityAttr(), 'invisible'))
                         self.hidden[key] = now
                         self.deferred.pop(key, None)
                         self.travel.pop(key, None)
-                    if now-self.hidden[key] < 15:
+                        drive = self.drives.pop(key, None)
+                        if drive:
+                            drive.reset()
+                            self.rigs[key].update(None, writes)
+                    if now-self.hidden[key] < _REUSE_SECONDS:
                         continue
                 self.remove(key)
 
@@ -582,6 +703,7 @@ class Layer:
             self.vessels.update_water()
 
     def remove(self, key):
+        self.gantry_runs.pop(key, None)
         self.deferred.pop(key, None)
         self.hidden.pop(key, None)
         if key[0]=='vehicle' and self.trucks:
@@ -657,6 +779,14 @@ class YardCatalog:
             self.layouts[block] = dict(updated=entry['updated'], mapped=None, error=True)
 
 
+def _close_optional(controller):
+    if controller is not None:
+        try:
+            controller.close()
+        except Exception:
+            traceback.print_exc()
+
+
 async def follow(context, folder, target_fps=30, *, fleet_mask=None):
     import omni.kit.app
     from omni.services.core import main
@@ -665,7 +795,7 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
     from port_mqtt_snapshot import SnapshotReader
     from port_mqtt_workers import WorkerLayer
     server = main.get_app()
-    view = capture = None
+    view = capture = roam = lod = None
     folder = Path(folder)
     stage = context.get_stage()
     layer = None
@@ -678,11 +808,14 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
     previous_tick = None
     period = 1. / target_fps
     timings = Counter()
+    intervals = []
     wheel_phases = {}
+    last_qc_edges = {}
+    pending_qc_edges = ()
     try:
         reader.start()
         layer = Layer(stage, cad=os.environ.get('SMARTPORT_MONITOR_CAD') == '1', smooth=True,
-                      fleet_mask=fleet_mask)
+                      fleet_mask=fleet_mask, high_rate=target_fps >= 60)
         catalog = YardCatalog(folder, layer.stacks)
         workers = WorkerLayer(stage, ROOT, layer.clearance.surface if layer.clearance else None)
         vessels = VesselCatalog(folder)
@@ -693,6 +826,25 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
             view = MonitorView(stage, viewport, layer.clearance)
             view.report_folder = None
             view.worker_layer = workers
+            if (Path(stage.GetRootLayer().realPath).name.casefold() == 'waisi.usda'
+                    and layer.clearance and layer.stacks and os.environ.get('SMARTPORT_MONITOR_CAD') == '1'):
+                # Optional camera and detail controllers must never stop live poses.
+                try:
+                    from port_roam import PortRoam
+                    view.roam = roam = PortRoam(view, layer)
+                except Exception:
+                    traceback.print_exc()
+                # Keep the experimental material/prototype switches opt-in
+                # until RTX soak tests cover weather changes on this GPU.
+                if os.environ.get('SMARTPORT_MONITOR_LOD') == '1' and not (folder/'disable-lod').exists():
+                    try:
+                        from port_mqtt_lod import PortLod
+                        lod = PortLod(stage)
+                        lod.prepare(layer)
+                    except Exception:
+                        traceback.print_exc()
+                        _close_optional(lod)
+                        lod = None
             server.state.port_monitor = view
             if os.environ.get('SMARTPORT_MONITOR_CAPTURE') == '1':
                 capture = asyncio.ensure_future(capture_views(
@@ -704,6 +856,12 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
             clock = time.perf_counter()
             if previous_tick is not None:
                 interval = (clock-previous_tick)*1000
+                # Associate each effective load change with the update
+                # interval that included it, even across a report boundary.
+                for name,event in pending_qc_edges:
+                    last_qc_edges[name] = dict(event,frame_ms=round(interval,2))
+                pending_qc_edges = ()
+                intervals.append(interval)
                 timings['peak_frame_ms'] = max(timings['peak_frame_ms'], interval)
                 if interval > 50.:
                     timings['slow_frames'] += 1
@@ -715,9 +873,12 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
             next_frame = max(next_frame + period, clock + .5*period) if next_frame else clock + period
             now = time.time()
             planes = vehicle_planes(viewport) if target_fps >= 60 and view and not view.pending else ()
-            layer.animate(now, planes, view.focus if view else '')
+            focus = (roam.focus if roam else '') or (view.focus if view else '')
+            layer.animate(now, planes, focus,
+                          vehicle_pixel_scale(viewport) if planes else None)
             timings['deferred_poses'] += len(layer.deferred)
             timings['deferred_tools'] += layer.deferred_tools
+            timings['gantry_steps'] += len(layer.gantry_runs)
             timings['tool_writes'] += layer.tool_writes
             timings['steps'] += 1
             end_pose = time.perf_counter()
@@ -741,6 +902,7 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
                 timings['survey_ms'] += (start_apply-start_survey)*1000
                 layer.apply(rows, now, snap.get('deviceTasks') if fresh else None,
                             camera_path=viewport.camera_path if viewport else None)
+                pending_qc_edges = tuple(layer.qc_edges.items())
                 workers.update(snap.get('workers'), now, fresh)
                 timings['snapshots'] += 1
                 timings['apply_ms'] += (time.perf_counter()-start_apply)*1000
@@ -758,11 +920,35 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
                         initial_focus = ''
             elif view and (view.focus or view.pending):
                 view.tick()
+            if roam:
+                start = time.perf_counter()
+                try:
+                    roam.tick()
+                except Exception:
+                    traceback.print_exc()
+                    _close_optional(roam)
+                    view.roam = roam = None
+                timings['roam_ms'] += (time.perf_counter()-start)*1000
+            if lod:
+                start = time.perf_counter()
+                try:
+                    lod.update(viewport, layer, (roam.focus if roam else '') or view.focus, clock)
+                except Exception:
+                    traceback.print_exc()
+                    _close_optional(lod)
+                    lod = None
+                timings['lod_ms'] += (time.perf_counter()-start)*1000
             timings['peak_update_ms'] = max(timings['peak_update_ms'], (time.perf_counter()-clock)*1000)
             if now-last >= 1:
                 dlss = None
+                if intervals:
+                    timings['frames'] = len(intervals)
+                    timings['frame_ms'] = sum(intervals)/len(intervals)
+                    timings['p95_frame_ms'] = sorted(intervals)[math.ceil(.95*len(intervals))-1]
+                    intervals.clear()
                 if view:
                     view.fps = round(float(getattr(viewport, 'fps', 0) or 0), 1)
+                    view.p95_ms = round(timings['p95_frame_ms'], 1)
                     path = viewport.render_product_path
                     product = stage.GetPrimAtPath(path) if path else None
                     if product:
@@ -799,9 +985,10 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
                               carries=Counter(r['motion']['load'] for r in rows if r.get('motion',{}).get('load')),
                               truck_loads={r['name']:r['deck_load'] for r in rows if r.get('deck_load')},
                               qc_spreaders={r['name']:{k:r['motion'].get(k) for k in (
-                                  'state','size_ft','display_size_ft','locked','landed','load','load_count',
+                                  'state','hold_reason','size_ft','display_size_ft','locked','landed','load','load_count',
                                   'load_ship','load_slots','display_z','constrained','deck_contact','hatch_ship','last_release',
-                                  'contact_x','contact_y','alignment','deck_vehicle','deck_shift','deck_slot','deck_slot_source','bridge_guard')}
+                                  'contact_x','contact_y','alignment','deck_vehicle','deck_shift','deck_lane','deck_basis',
+                                  'deck_residual_m','deck_height_offset_m','deck_slot','deck_slot_source','bridge_guard','bay_guide')}
                                   for r in rows if r['model']=='QC' and r.get('motion')},
                               rtg_spreaders={r['name']:{k:r['motion'].get(k) for k in (
                                   'state','display_size_ft','locked','landed','load','load_origin','display_z',
@@ -824,6 +1011,7 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
                               plc=Counter(r['model'] for r in rows if r.get('plc')),
                               motion=Counter(r['model']+'_'+r['motion']['state'] for r in rows if r.get('motion')),
                               axis_changes=layer.axis_changes, rig_errors=len(layer.failed_rigs),
+                              last_qc_edges=last_qc_edges,
                               stage=Path(stage.GetRootLayer().realPath).name,
                               models=Counter(r['model'] for r in rows), focus=view.focus if view else None,
                               cad_instances=sum(bool(cad.IsInstance() or (cad.GetChild('Gantry') and
@@ -835,6 +1023,14 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
                               prim_count=len(stage.GetPrimAtPath(ROOT).GetChildren()))
                 if workers.summary is not None:
                     report['workers'] = workers.summary
+                report['qc_suspension_mm'] = {name:rig.suspension_error_mm()
+                    for (kind,name),rig in layer.rigs.items()
+                    if kind=='qc' and (kind,name) not in layer.hidden and rig.axes is not None}
+                if roam:
+                    report['roam'] = dict(mode=roam.mode or 'off', speed_mps=round(roam.speed,2),
+                                          blocked=roam.blocked, focus=roam.focus)
+                if lod:
+                    report['lod'] = lod.summary()
                 (folder/'kit.json').write_text(json.dumps(report), encoding='utf8')
                 timings.clear()
                 last = now
@@ -851,6 +1047,8 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
             app.post_uncancellable_quit(0)
             return
         server.state.port_monitor = None
+        _close_optional(roam)
+        _close_optional(lod)
         if view:
             view.close()
         if layer:

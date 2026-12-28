@@ -128,10 +128,11 @@ def verify():
     assert len(UsdGeom.BasisCurves.Get(stage,marker).GetPointsAttr().Get())==4
     row,_ = frame(2,top+4)
     assert not row['motion']['hatch_ship'] and row['motion']['last_release']==event
-    assert not stage.GetPrimAtPath(marker) and covers.GetInvisibleIdsAttr().Get()
-    remembered = set(covers.GetInvisibleIdsAttr().Get())
+    assert not stage.GetPrimAtPath(marker) and not covers.GetInvisibleIdsAttr().Get()
+    remembered = set(covers.GetInvisibleIdsAttr().Get() or ())
     state = deck.row['info']['hatches']
     assert len(state)==1 and state[0]['bay']==22 and state[0]['open'] and state[0]['reason']=='hold',state
+    assert state[0]['supportRetained'] and deck.counts['protectedPanels']==2
     view = MonitorView(stage,type('Viewport',(),dict(camera_path=''))())
     view.update([row,deck.row],'subscribed')
     assert view.detail('qc/H105')['hatches']==[dict(state[0],ship='TEST')]
@@ -145,7 +146,7 @@ def verify():
     now += 1.75
     row,_ = frame(2,top+4)
     assert not row['motion']['last_release']
-    assert set(covers.GetInvisibleIdsAttr().Get())==remembered
+    assert set(covers.GetInvisibleIdsAttr().Get() or ())==remembered
     assert not deck.hidden and not deck.placed and not deck.openings
 
     # A LOAD is a destination, never a pickup from the vessel. A real
@@ -388,7 +389,96 @@ def verify_h105():
     print('H105: adjacent bay clearance, two supported landings, confirmation and unresolved marker passed')
 
 
+def mixed_bays(base=None, direction='L'):
+    """H103 transverse survey sample and a reconstructed single-box lock cycle."""
+    root = Sdf.Layer.FindOrOpen((ROOT/'omniverse/scenes/waisi.usda').as_posix())
+    stage = Usd.Stage.Open(root,vessel_session())
+    layer = Layer(stage,smooth=True,high_rate=True)
+    synthetic = base is None
+    if synthetic:
+        base = ship('TEST',-372.,771.,124.5,20.8,direction)
+        base['info'].update(scheduleId='1',cranes=['H103'],vslDeckmaxrows=8,vslHatchmaxtiers=5)
+        base['structure'] = [dict(bayNo=i,vesselRowDTOs=[
+            dict(rowNo=n,tierNum=9,vesselHNum=4 if i<25 else 0)
+            for n in (range(7) if i<5 else range(1,9))]) for i in range(1,28,2)]
+        base['slots'] = [slot(2,0,82),slot(2,1,82),slot(14,1,84),slot(14,1,86),
+                         slot(14,2,86),slot(14,7,82),slot(14,8,82),slot(14,1,6)]
+        base['plannedSlots'] = [slot(14,8,84)]
+    stamp = 1000000
+    layer.apply([base],stamp/1000)
+    deck = layer.vessels.cache[device_path(base)]
+    if synthetic:
+        assert deck.boxes[20082][0]==0. and deck.boxes[20182][0]==-2.53
+        assert abs(deck.boxes[140782][0]+8.855)<.001 and abs(deck.boxes[140882][0]-8.855)<.001
+        assert deck.plans[0][0]==deck.boxes[140882][0]
+    assert deck.boxes[140186][0]==deck.below[140106][0]==-1.265
+    path = deck.path+'/Containers'
+    inst = UsdGeom.PointInstancer.Get(stage,path)
+    index = list(inst.GetIdsAttr().Get()).index(140186)
+    transform = UsdGeom.XformCache().GetLocalToWorldTransform(inst.GetPrim())
+    top = transform.Transform(Gf.Vec3d(inst.GetPositionsAttr().Get()[index]))+Gf.Vec3d(0,0,2.591)
+    # Offset from the raw trolley station in the actual case. No task ID
+    # was available, so use this geometry only to exercise the matching.
+    def frame(lock, hint=None, across=-1.19, along=3.61, height=6.287, landed=1):
+        nonlocal stamp
+        stamp += 500
+        u = deck.origin-deck.boxes[140186][1]-along
+        wx = base['x']+deck.c*u-deck.s*across
+        wy = base['y']+deck.s*u+deck.c*across
+        station = C*wx+S*wy+.1228
+        encoder = C*wy-S*wx-754.175+31.7
+        qc = dict(kind='qc',model='QC',name='H103',yaw=0.,good=True,
+                  x=C*station-S*754.175,y=S*station+C*754.175,info=dict(positionReceived=stamp),
+                  plc=dict(received=stamp,values=dict(SOP_MTROLLEYPOS=encoder,SOP_MHOISTPOS=height*1000,
+                  SOP_MHSPREADERLOCKSEA=lock,SOP_MHSPREADERLANDEDSEA=landed,SOP_MHSPREADERSIZESEA=40)))
+        row = layer.survey.register(qc)
+        vessel = dict(base,info=dict(base['info'],tasksUpdated=stamp,liftHints={'H103':hint} if hint else {}))
+        layer.animate(stamp/1000)
+        layer.apply([vessel,row],stamp/1000)
+        assert not layer.failed_rigs and abs(row['motion']['encoder_m']-encoder)<.001
+        return row['motion']
+
+    def check(m):
+        assert m['alignment']['slot']=='140186' and m['deck_contact']=='140186',m
+        rig = layer.rigs['qc','H103']
+        cache = UsdGeom.XformCache()
+        contact = cache.GetLocalToWorldTransform(rig.hoist).Transform(Gf.Vec3d(0,0,-.05))
+        assert Gf.IsClose(top,contact,.001),(top,contact)
+        cables = cache.GetLocalToWorldTransform(rig.points.GetPrim())
+        top_pins = [cables.Transform(Gf.Vec3d(p)) for p in rig.points.Get()[1::2]]
+        suspension = sum(top_pins,Gf.Vec3d())/4
+        assert abs((suspension[1]-top[1])*C-(suspension[0]-top[0])*S)<.001
+        assert (suspension[0]-top[0])**2+(suspension[1]-top[1])**2 < 1.e-6
+        if m['locked']:
+            assert m['load_slots']==['140186'] and 140186 in deck.hidden
+            box = next(iter(layer.stacks.held.values()))[0].GetAttr().GetPrim()
+            bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render']).ComputeWorldBound(box).ComputeAlignedRange()
+            assert Gf.IsClose(bounds.GetMidpoint()+Gf.Vec3d(0,0,1.2955),top,.001)
+
+    dsch = dict(type='DSCH',size=40,count=1,slot='140186')
+    assert not frame(2,dict(dsch,slot='140184'))['alignment']
+    assert not frame(2,dict(dsch,type='LOAD'))['alignment']
+    assert not frame(2,across=0.)['alignment']
+    assert not frame(2,height=top[2]+6.,landed=0)['alignment']
+    for hint in (None,dsch):
+        approaching = frame(2,hint)
+        check(approaching)
+        assert approaching['alignment']['pick_basis']==('instruction' if hint else 'geometry')
+        assert approaching['alignment']['residual_m']<.001
+        assert not deck.hidden
+        check(frame(1,hint,landed=0))
+        assert frame(2,hint)['last_release']['kind']=='returned'
+        assert not deck.hidden
+        # Clear the previous release's departure pose before a new lift.
+        frame(2,height=top[2]+7.,landed=0)
+    layer.close()
+    assert not root.dirty
+    print('Mixed bays: row 00, outer rows, pre-lock, lock, top pins, load and return passed')
+
+
 if __name__=='__main__':
+    mixed_bays()
+    mixed_bays(direction='R')
     verify()
     verify_h103()
     verify_h105()

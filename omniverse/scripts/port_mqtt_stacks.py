@@ -66,6 +66,22 @@ def _scale(box):
     return (1., box.length/(SHORT if box.proto < 6 else LONG), box.height/HEIGHT)
 
 
+@dataclass
+class _QuayLoad:
+    pose: tuple
+    scale: UsdGeom.XformOp
+    owner: Usd.Attribute
+    visibility: Usd.Attribute
+
+
+def _load_mesh(stage, path, model):
+    # Native instancing at the mesh root can leave Fabric with just the
+    # material subsets. Keep the composed geometry and its weather maps.
+    mesh = UsdGeom.Mesh.Define(stage, path+'/CAD').GetPrim()
+    mesh.GetReferences().AddInternalReference(MODELS+model)
+    mesh.SetInstanceable(False)
+
+
 class _Yard:
     """One existing PointInstancer. Its local Y axis is the measured bay axis."""
     def __init__(self, inst, record, cache):
@@ -76,6 +92,9 @@ class _Yard:
         self.ground = self.matrix[3][2]
         self.yaw = math.degrees(math.atan2(self.matrix[1][1], self.matrix[1][0]))
         self.names = [p.name for p in inst.GetPrototypesRel().GetTargets()]
+        # PortLod appends a display-only copy of the palette at runtime.
+        # Box.proto stays canonical, including when a lift references a box.
+        self.lod_offset = 0
         # Measured trolley stops run from R6 (near truck lane) to R1 (far).
         self.lanes = {6-i: self.inverse.Transform(p)[0] for i, p in enumerate(
             record.GetAttribute('iecs:stackRowCenters').Get())}
@@ -137,7 +156,7 @@ class _Yard:
                 reversed_slots.append(len(points))
             points.append(Gf.Vec3f(self.inverse.Transform(Gf.Vec3d(box.x, box.y, box.bottom))))
             scales.append(Gf.Vec3f(*_scale(box)))
-            indices.append(box.proto)
+            indices.append(box.proto + self.lod_offset)
         # The original mock stacks are shorter and their extent omits end bays.
         # Keep culling correct even when the block has just become empty.
         extent = [Gf.Vec3f(min(self.lanes.values())-1.25, min(self.bays.values())-7, 0),
@@ -167,7 +186,7 @@ class _Yard:
 
 class YardStacks:
     """Reversible point-instancer overrides and movable loads. Angles in degrees."""
-    def __init__(self, stage):
+    def __init__(self, stage, *, high_rate=False):
         self.stage = stage
         self.layer = Sdf.Layer.CreateAnonymous('waisi-live-stocks.usda')
         if stage.GetPrimAtPath('/World/ContainerMarkings'):
@@ -179,6 +198,8 @@ class YardStacks:
         self.poses = {}
         self.cells = defaultdict(set)
         self.serial = 0
+        self._quay_free = {}
+        self._quay_active = {}
         root = stage.GetPrimAtPath(YARD_POPULATION)
         cache = UsdGeom.XformCache()
         for prim in root.GetChildren() if root else ():
@@ -192,6 +213,35 @@ class YardStacks:
             for box in yard.boxes.values():
                 if box.slot not in yard.hidden:
                     self._cell(box).add(box)
+
+        if high_rate and self.yards:
+            # Compose once, outside the lock edge. One pool per CAD colour
+            # and length; the 45 ft model uses the same scaled 40 ft mesh.
+            with Usd.EditContext(stage, self.layer):
+                for proto, model in enumerate(next(iter(self.yards.values())).names):
+                    if not stage.GetPrimAtPath(MODELS+model):
+                        continue
+                    # A twin 20 ft lift can use two boxes with the same paint.
+                    count = 2 if proto < 6 else 1
+                    if proto in (0, 6):  # also used for unconfirmed loads
+                        count *= 2
+                    self._quay_free[proto] = [self._new_quay_load(model) for _ in range(count)]
+
+    def _new_quay_load(self, model):
+        self.serial += 1
+        path = f'{LOADS}/Quay_{self.serial}'
+        root = UsdGeom.Xform.Define(self.stage, path)
+        visibility = root.CreateVisibilityAttr(UsdGeom.Tokens.invisible)
+        owner = root.GetPrim().CreateAttribute('smartPort:monitorKey', Sdf.ValueTypeNames.String)
+        pose = root.AddTranslateOp(), root.AddRotateZOp()
+        scale = root.AddScaleOp()
+        # A parked transform may be evaluated by Fabric before the first lift.
+        with Sdf.ChangeBlock():
+            pose[0].Set(Gf.Vec3d(0.))
+            pose[1].Set(0.)
+            scale.Set(Gf.Vec3f(1.))
+        _load_mesh(self.stage, path, model)
+        return _QuayLoad(pose, scale, owner, visibility)
 
     def _cell(self, box):
         return self.cells[math.floor(box.x/16), math.floor(box.y/16)]
@@ -326,11 +376,20 @@ class YardStacks:
             # from either a stack or a truck.
             yaw = box.yaw
         pose = x, y, yaw, bottom
-        if self.poses.get(box) == pose:
+        previous = self.poses.get(box)
+        if previous == pose:
             return
         with Usd.EditContext(self.stage, self.layer):
             ops = self.held[box]
-            if not ops:
+            acquired = None
+            if (not ops and not yard and owner and owner.startswith('qc/')
+                    and box.proto in self._quay_free):
+                spare = self._quay_free[box.proto]
+                acquired = spare.pop() if spare else self._new_quay_load(
+                    next(iter(self.yards.values())).names[box.proto])
+                self._quay_active[box] = acquired
+                self.held[box] = ops = acquired.pose
+            elif not ops:
                 self.serial += 1
                 path = f'{LOADS}/Load_{self.serial}'
                 root = (UsdGeom.PointInstancer if yard else UsdGeom.Xform).Define(self.stage, path)
@@ -352,13 +411,7 @@ class YardStacks:
                 elif self.yards:
                     root.AddScaleOp().Set(Gf.Vec3f(*_scale(box)))
                     proto = next(iter(self.yards.values())).names[box.proto]
-                    # The library target is the renderable Mesh itself. A
-                    # native instance at that root has only the GeomSubset
-                    # and material below it. Fabric can then show no body at
-                    # all even though a USD bounding box still exists.
-                    cargo = UsdGeom.Mesh.Define(self.stage, path+'/CAD').GetPrim()
-                    cargo.GetReferences().AddInternalReference(MODELS+proto)
-                    cargo.SetInstanceable(False)
+                    _load_mesh(self.stage, path, proto)
                 else:
                     cargo = UsdGeom.Cube.Define(self.stage, path+'/CAD')
                     cargo.CreateSizeAttr(1.)
@@ -366,8 +419,14 @@ class YardStacks:
                     cargo.AddScaleOp().Set(Gf.Vec3f(WIDTH, box.length, box.height))
                 self.held[box] = ops
             with Sdf.ChangeBlock():
-                ops[0].Set(Gf.Vec3d(x, y, bottom))
-                ops[1].Set(yaw-90.)
+                if not previous or (x, y, bottom) != (previous[0], previous[1], previous[3]):
+                    ops[0].Set(Gf.Vec3d(x, y, bottom))
+                if not previous or yaw != previous[2]:
+                    ops[1].Set(yaw-90.)
+                if acquired:
+                    acquired.scale.Set(Gf.Vec3f(*_scale(box)))
+                    acquired.owner.Set(owner)
+                    acquired.visibility.Set(UsdGeom.Tokens.inherited)
             self.poses[box] = pose
 
     def discard(self, box):
@@ -375,7 +434,15 @@ class YardStacks:
         ops = self.held.pop(box, None)
         if ops:
             with Usd.EditContext(self.stage, self.layer):
-                self.stage.RemovePrim(ops[0].GetAttr().GetPrim().GetPath())
+                load = self._quay_active.pop(box, None)
+                # Keep a bounded reserve after a burst of concurrent lifts.
+                if load and len(self._quay_free[box.proto]) < 4:
+                    with Sdf.ChangeBlock():
+                        load.visibility.Set(UsdGeom.Tokens.invisible)
+                        load.owner.Clear()
+                    self._quay_free[box.proto].append(load)
+                else:
+                    self.stage.RemovePrim(ops[0].GetAttr().GetPrim().GetPath())
 
     def restore(self, box):
         if box not in self.held:
@@ -430,6 +497,8 @@ class YardStacks:
         if self.layer.identifier in paths:
             paths.remove(self.layer.identifier)
         self.held.clear()
+        self._quay_free.clear()
+        self._quay_active.clear()
         self.transferred.clear()
         self.poses.clear()
         self.cells.clear()

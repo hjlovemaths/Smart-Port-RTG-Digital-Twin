@@ -3,8 +3,9 @@ from functools import lru_cache
 import math
 from pathlib import Path
 
-from pxr import Gf, Usd, UsdGeom, UsdShade, Vt
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade, Vt
 from port_mqtt_steering import HITCH, FRONT, REAR
+from truck_deck_layout import RAISED, ROWS
 
 
 # Metres in the normalized +X forward, +Z up vehicle frame. Model the
@@ -168,10 +169,45 @@ def _otk(body, part):
             owner = 'Cab'
         if owner != part:
             prim.SetActive(False)
+        elif prim.IsInstance():
+            # The axle itself will be shared. Do not nest MAN wheel
+            # instancers under the live instance undergoing rotation.
+            prim.SetInstanceable(False)
+
+
+_LOCK_INDICES = {mode: Vt.IntArray([int(index in raised) for index in range(len(ROWS))])
+                 for mode, raised in RAISED.items()}
+
+
+def _live_locks(stage, library, model):
+    """Switch the six lock rows without ever replacing a moving deck's prototype."""
+    source = stage.GetPrimAtPath('/Deck/Body/DeckLocks' if model == 'ITK' else '/Deck/DeckLocks')
+    datum = UsdGeom.XformCache().GetLocalToWorldTransform(source)
+    source.SetActive(False)
+    locks = UsdGeom.PointInstancer.Define(stage, '/LiveDeckLocks')
+    locks.AddTransformOp().Set(datum)
+    asset = Path(library).with_name('waisi_vehicle_fittings.usdc').as_posix()
+    targets = []
+    for name in ('StowedPair', 'Pair'):
+        pair = UsdGeom.Xform.Define(stage, locks.GetPath().AppendChild(name))
+        pair.GetPrim().GetReferences().AddReference(asset, '/DeckLockAssets/'+name)
+        targets.append(pair.GetPath())
+    locks.CreatePrototypesRel().SetTargets(targets)
+    locks.CreateProtoIndicesAttr(_LOCK_INDICES['ISO40'])
+    locks.CreatePositionsAttr([Gf.Vec3f(0., y, 0.) for y in ROWS])
+    locks.CreateExtentAttr([(-1.23, min(ROWS)-.11, -.3), (1.23, max(ROWS)+.11, .1)])
+
+
+def select_deck_locks(root, mode):
+    instancer = root.GetChild('LiveDeckLocks')
+    if instancer:
+        return instancer.GetAttribute('protoIndices').Set(_LOCK_INDICES[mode])
+    variants = root.GetChild('CAD').GetVariantSet('deckLocks')
+    return variants.GetVariantSelection() == mode or variants.SetVariantSelection(mode)
 
 
 @lru_cache(maxsize=4)
-def _templates(library, model):
+def _templates(library, model, live_locks=False):
     # Author masks and vertex edits once. Every vehicle references the same
     # prototypes, with one rolling pivot per front wheel or rear axle.
     stage = Usd.Stage.CreateInMemory()
@@ -191,6 +227,21 @@ def _templates(library, model):
             _otk(root.GetChild('Body'), part)
         if part in stations:
             _witness_marks(stage, root, model, part, stations[part])
+    if live_locks:
+        _live_locks(stage, library, model)
+    # Fabric expands these single-colour fallback primvars as uniform on
+    # native instances. Match the *partitioned* topology once per prototype.
+    # Preserve indexed CAD colours, UVs, normals and all bound materials.
+    for prim in stage.Traverse():
+        if not prim.IsA(UsdGeom.Mesh):
+            continue
+        mesh = UsdGeom.Mesh(prim)
+        color = mesh.GetDisplayColorPrimvar()
+        if color.GetInterpolation() == UsdGeom.Tokens.constant and not color.IsIndexed():
+            value = color.Get()
+            if value and len(value) == 1:
+                color.SetInterpolation(UsdGeom.Tokens.uniform)
+                color.Set(Vt.Vec3fArray(len(mesh.GetFaceVertexCountsAttr().Get()), value[0]))
     return stage
 
 
@@ -209,6 +260,7 @@ class _Rig:
         self.ops = ops
         self.rolls = rolls
         self.phase = [0.]*len(rolls)
+        self.pending_roll = False
         self.angles = (0.,0.,0.)
 
     def set_angles(self, cab, left, right):
@@ -218,9 +270,13 @@ class _Rig:
                 op.Set(value)
         self.angles = angles
 
-    def roll(self, tractor_metres, trailer_metres):
+    def roll(self, tractor_metres, trailer_metres, *, publish=True):
         """Signed travel at the drive axle and trailer bogie, in the current USD batch."""
         if not tractor_metres and not trailer_metres:
+            if publish and self.pending_roll:
+                for op, angle in zip(self.rolls, self.phase):
+                    op.Set(angle)
+                self.pending_roll = False
             return
         # In the +X-forward frame a positive Y rotation moves the bottom
         # tread in -X. Convert drive-centre travel to each steered wheel's
@@ -231,20 +287,16 @@ class _Rig:
         trailer = math.degrees(trailer_metres/radius)
         for i, op in enumerate(self.rolls):
             delta = tractor if i < 3 else trailer
-            if not delta:
-                continue
-            if i < 2 and self.angles[i+1]:
+            if delta and i < 2 and self.angles[i+1]:
                 steer = math.radians(self.angles[i+1])
                 delta /= math.cos(steer) + _LATERAL[self.model][i]*math.sin(steer)/wheelbase
             self.phase[i] = (self.phase[i]+delta) % 360.
-            op.Set(self.phase[i])
+            if publish and (delta or self.pending_roll):
+                op.Set(self.phase[i])
+        self.pending_roll = not publish
 
 
-def mount(stage, root_path, library_path, model):
-    """Attach under the vehicle root in the caller's current edit target."""
-    if model not in HITCH:
-        raise ValueError('Unsupported articulated truck '+model)
-    templates = _templates(Path(library_path).resolve().as_posix(), model)
+def _assemble(stage, root_path, templates, model, live_locks):
     tractor = str(root_path)+'/Tractor'
     paths = (str(root_path), tractor, tractor+'/LeftWheel', tractor+'/RightWheel',
              tractor+'/DriveAxle', str(root_path)+'/TrailerFrontAxle', str(root_path)+'/TrailerRearAxle')
@@ -269,4 +321,41 @@ def mount(stage, root_path, library_path, model):
             rolls.append(op)
             xf.AddTranslateOp(opSuffix='axle', isInverseOp=True)
         cad.SetInstanceable(True)
+    if live_locks:
+        instancer = UsdGeom.PointInstancer.Define(stage, str(root_path)+'/LiveDeckLocks')
+        instancer.GetPrim().GetReferences().AddReference(templates.GetRootLayer().identifier, '/LiveDeckLocks')
     return _Rig(model, ops, rolls)
+
+
+@lru_cache(maxsize=2)
+def _chassis(library, model):
+    """Compose every articulation before a new truck enters the rendered stage."""
+    templates = _templates(library, model, True)
+    stage = Usd.Stage.CreateInMemory()
+    root = UsdGeom.Xform.Define(stage, '/Truck').GetPath()
+    rig = _assemble(stage, str(root), templates, model, True)
+    def relative(ops):
+        return tuple(op.GetAttr().GetPath().MakeRelativePath(root) for op in ops)
+    return stage, relative(rig.ops), relative(rig.rolls)
+
+
+def mount(stage, root_path, library_path, model, *, live_locks=False):
+    """Attach under the vehicle root in the caller's current edit target."""
+    if model not in HITCH:
+        raise ValueError('Unsupported articulated truck '+model)
+    library = Path(library_path).resolve().as_posix()
+    if not live_locks:
+        return _assemble(stage, root_path, _templates(library, model), model, False)
+    chassis, pivots, rolls = _chassis(library, model)
+    root = stage.GetPrimAtPath(root_path)
+    # Author the writable ops locally before the first draw. Overriding
+    # them on first motion would resync each shared wheel prototype.
+    source = chassis.GetRootLayer()
+    target = stage.GetEditTarget()
+    dest = target.MapToSpecPath(root.GetPath())
+    with Sdf.ChangeBlock():
+        for part in source.GetPrimAtPath('/Truck').nameChildren:
+            Sdf.CopySpec(source, part.path, target.GetLayer(), dest.AppendChild(part.name))
+    def bind(paths):
+        return [UsdGeom.XformOp(stage.GetAttributeAtPath(root.GetPath().AppendPath(p))) for p in paths]
+    return _Rig(model, bind(pivots), bind(rolls))

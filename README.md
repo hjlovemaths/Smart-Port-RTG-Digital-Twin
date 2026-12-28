@@ -8,6 +8,7 @@
 |---|---|---|
 | 中文 Agent | 启动显示面板，DeepSeek／兼容 API，38 个受限运行接口 | [接口清单与口令](omniverse/docs/AGENT_INTERFACES.md)、[API 配置](omniverse/extensions/smartport.agent_panel/docs/README.md) |
 | 视角控制 | 港区、RTG、岸桥、贝位与跟随视角，小车平台下方正下视广角预设 | [相机参数](omniverse/docs/AGENT_INTERFACES.md) |
+| 外四全港漫游 | 8011 生产监视支持自由飞行、步行巡检、地图飞越和自动巡航 | [漫游操作和限制](omniverse/docs/MQTT_READONLY.md#全港漫游) |
 | 设备与作业 | RTG 三轴、20／40 英尺吊具、岸桥轴运动与联锁、任务查询、作业演示和 IECS 流程 | [岸桥控制](omniverse/docs/sts_control.md)、[IECS 运行](omniverse/docs/IECS_RUN.md) |
 | AIV 路径规划 | 双击 `open_aiv_planning.cmd`，在外四路网上选车、点选目的地、封路和运行十车演示 | [操作与验证](omniverse/docs/AIV_PLANNING.md) |
 | AIV 船岸联运 | 双击 `open_aiv_transfer.cmd`，演示 STS_01 卸船、AIV001 运输、RTG_1D 落箱和空车返场 | [单车卸船联运](omniverse/docs/AIV_PLANNING.md#单车卸船联运) |

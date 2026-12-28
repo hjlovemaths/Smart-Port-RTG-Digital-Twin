@@ -115,6 +115,10 @@ test('quay truck details distinguish inferred lanes from raw measurements', () =
   assert.equal(detail['车架对位'],'H105 · 吊具与锁孔原始偏差 0.50 m');
   assert.equal(detail['显示横移'],'5.21 m');
   assert.equal(detail['两路位置差'],'7.43 m');
+  data.deck_load={crane:'H104',size:40,source:'handoff',confirmed:false,height_offset_m:2.3205};
+  const handoff=Object.fromEntries(vehicleFields(data));
+  assert.match(handoff['车架箱'],/推定，待车辆确认/);
+  assert.match(handoff['交接依据'],/连续着箱与开锁.*2.32 m/);
 });
 
 test('H321 yard registration shows the source, lateral shift and unresolved footprint separately',()=>{
@@ -383,7 +387,15 @@ test('QC distinguishes measured Z, aligned deck or truck and an unresolved unloc
   assert.equal(rows['PLC 起升高度'],'8.65 m');
   assert.equal(rows['模型接触面高度'],'9.93 m · 贴合推定箱位 100986');
   assert.equal(rows['对位箱位'],'100986');
+  motion.bay_guide={bay:10,along:-4.73,residual_m:0};
+  assert.equal(Object.fromEntries(fields(data))['对位贝号'],'10 贝 · 模型沿轨偏差 0.00 m');
   assert.equal(rows['吊具模型修正'],'沿轨 -4.73 m · 向海 0.36 m');
+  motion.alignment.pick_basis='geometry';
+  motion.alignment.residual_m=.075;
+  assert.equal(Object.fromEntries(fields(data))['取箱依据'],'按位置推定，未确认箱号');
+  assert.equal(Object.fromEntries(fields(data))['模型水平偏差'],'0.075 m');
+  motion.alignment.pick_basis='instruction';
+  assert.equal(Object.fromEntries(fields(data))['取箱依据'],'卸船指令与船图匹配');
   motion.deck_contact=null;
   motion.alignment={truck:'H459',along:-.35,across:.1};
   assert.equal(Object.fromEntries(fields(data))['对位集卡'],'H459 · 车板锁孔');
@@ -391,6 +403,8 @@ test('QC distinguishes measured Z, aligned deck or truck and an unresolved unloc
   assert.match(Object.fromEntries(fields(data))['最近放箱'],/青色十字.*箱位未确认/);
   delete motion.last_release.marker;
   assert.match(Object.fromEntries(fields(data))['最近放箱'],/已开锁，落点未确认/);
+  motion.last_release={kind:'land',truck:'H451',height_offset_m:2.3205};
+  assert.match(Object.fromEntries(fields(data))['最近放箱'],/H451.*推定.*2.32 m/);
 });
 
 test('QC hold release is labelled as estimated and limited to the same vessel call', () => {
@@ -473,6 +487,11 @@ test('H240 retains its displayed height during a PLC gap without replaying old s
   const qc=Object.fromEntries(fields({...d,model:'QC',name:'H103',
     motion:{state:'held',received,display_z:10.8,load:'held'}}));
   assert.equal(qc['模型联动'],'短时保持上次姿态');
+  const bad=Object.fromEntries(fields({...d,model:'QC',name:'H101',plc:{received:d.now,values:{},invalid:[]},
+    motion:{state:'held',received,display_z:3.33,load:'held',hold_reason:'limits'}}));
+  assert.equal(bad['PLC'],'轴读数超出模型行程');
+  assert.equal(bad['模型接触面高度'],'3.33 m（保持）');
+  assert.match(bad['随吊箱'],/等待旋锁更新/);
   assert.match(qc['随吊箱'],/等待旋锁更新/);
   assert.equal(qc['海侧旋锁'],undefined);
 });
@@ -559,6 +578,8 @@ test('H103 and ship cards separate inferred panel states from an unknown state',
   const fields=vm.runInNewContext(monitor+';liveFields');
   const h={bay:6,open:true,reason:'hold',received:1797990339343,crane:'H103'};
   const ship=Object.fromEntries(fields({model:'SHIP',info:{hatches:[h]}}));
+  const supported=Object.fromEntries(fields({model:'SHIP',info:{hatches:[{...h,supportRetained:true}]}}));
+  assert.match(supported['06 贝舱盖板'],/箱下盖板保留支撑/);
   assert.match(ship['06 贝舱盖板'],/局部开启（推定） · H103 · 舱内放箱 · \d\d:\d\d:\d\d/);
   const hold=Object.fromEntries(fields({model:'SHIP',info:{holdCount:91,holdRendered:91,holdEstimated:1,holdFloorZ:-13.556}}));
   assert.match(hold['舱内实箱显示'],/91 箱/);
@@ -638,7 +659,7 @@ async function exercise() {
       {key,model:key===ship[0]?'SHIP':'QC',name:key.split('/')[1],info:key===ship[0]?info:{longitude:121,latitude:31},
        now:time,timestamp:time,link:'subscribed',tasks:{state:'active',updated:time,
        items:[{id:'<em>JOB-1</em>',type:'装船',stage:'执行中',size:'40',ship:'VERY-LONG-SHIP-NAME-'.repeat(4)}]}} :
-      {devices:[ship,['qc/H101','QC','H101',true]],fps:59.98,planMode:'all',focus:'rtg/H240',link:'subscribed',
+      {devices:[ship,['qc/H101','QC','H101',true]],fps:59.98,frameP95Ms:27.1,planMode:'all',focus:'rtg/H240',link:'subscribed',
        workers:{state:'live',count:3,total:5}}};
   };
   try {
@@ -697,6 +718,7 @@ async function exercise() {
     result.truckHeld=pane.innerText;
     const header=get('#port-monitor > header');
     result.frameRates=header.innerText;
+    result.frameTime=header.querySelector('output').title;
     result.ratesFit=header.scrollWidth<=header.clientWidth;
     result.paused=pane.querySelector('time').hasAttribute('data-stale') && pane.scrollWidth<=pane.clientWidth;
     await poll();
@@ -783,6 +805,11 @@ async function exercise() {
     filter('');
     await update({'monitor_realMsg/rtg/#':{granted:true,count:12,last:null}});
     result.feedLegacy=feeds.innerText;
+    window.fetch=async()=>({ok:false,status:401});
+    get('#port-monitor .yard select').dispatchEvent(new Event('change'));
+    await tick();
+    result.expiredLogin=!get('.monitor-login').hidden && get('.monitor-login').getAttribute('href')==='/login'
+      && get('output').textContent==='会话已失效' && feeds.hidden && get('datalist').options.length===0;
   } catch(error) { result.error=error.stack; }
   get('#checks').textContent=encodeURIComponent(JSON.stringify(result));
 }
@@ -818,6 +845,8 @@ for(const viewport of ['520,540','360,640']) test('administrator inspects ship a
     assert.match(checks.truckLive,/直报收包间隔\s+520 ms/);
     assert.match(checks.truckHeld,/定位暂缺.*上次报文/);
     assert.match(checks.frameRates,/Kit 60 FPS/);
+    assert.match(checks.frameTime,/95%.*28 毫秒/);
+    assert.ok(checks.expiredLogin);
     assert.match(checks.frameRates,/播放 32 FPS/);
     assert.ok(checks.ratesFit);
     assert.match(checks.truckHeld,/短时保持上次位置/);

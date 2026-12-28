@@ -118,10 +118,12 @@ def verify():
     assert event['kind']=='deck' and event['slots']==['060082'],event
     frame()
     assert panels()==side and vessel['info']['hatches'][0]['open']
-    # Existing inbound stock and queued deck jobs cannot close a panel.
+    # Existing inbound stock is not a closure event. It does require
+    # visible support while there is no active cutaway into that hold.
     vessel['slots'] = vessel['slots']+[slot(6,5,82)]
     frame()
-    assert panels()==side
+    state = vessel['info']['hatches'][0]
+    assert state['open'] and state['supportRetained'] and not panels()
     vessel['slots'] = [vessel['slots'][0],dict(slot(6,5,82),loaded=True)]
     frame()
     state = vessel['info']['hatches'][0]
@@ -131,7 +133,9 @@ def verify():
     frame(2,-2.6,1,-7.5)
     vessel['layoutVersion']='refresh'
     frame()
-    assert panels()==side and vessel['info']['hatches'][0]['reason']=='entry'
+    state = vessel['info']['hatches'][0]
+    assert state['open'] and state['reason']=='entry' and state['supportRetained']
+    assert not panels()
     vessel['info']['scheduleId']='2'
     vessel['slots']=[slot(6,0,2)]
     frame()

@@ -67,7 +67,8 @@ def _prototype(stage, path):
     ring.CreateFaceVertexCountsAttr([4]*32)
     ring.CreateFaceVertexIndicesAttr(indices)
     ring.CreateSubdivisionSchemeAttr('none')
-    ring.CreateDisplayColorAttr([lime])
+    # RTX reads the instanced fix ring as uniform, with one colour per quad.
+    ring.CreateDisplayColorPrimvar(UsdGeom.Tokens.uniform).Set([lime]*(len(indices)//4))
     root.GetPrim().SetSpecifier(Sdf.SpecifierClass)
     return root.GetPath()
 

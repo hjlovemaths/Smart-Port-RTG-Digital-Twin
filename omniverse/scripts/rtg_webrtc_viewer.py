@@ -84,8 +84,8 @@ VIEWER_HEAD = """
     }
   }
 </script>
-<link rel="stylesheet" href="/static/smartport-agent.css?v=39">
-<script type="module" src="/static/smartport-session.js?v=27"></script>
+<link rel="stylesheet" href="/static/smartport-agent.css?v=41">
+<script type="module" src="/static/smartport-session.js?v=33"></script>
 <link rel="stylesheet" href="/static/smartport-iecs.css?v=11">
 <link rel="stylesheet" href="/static/smartport-aiv.css?v=1">
 <script type="module" src="/static/smartport-aiv-scale-map.js?v=1"></script>
@@ -97,7 +97,7 @@ VIEWER_HEAD = """
 <link rel="stylesheet" href="/static/smartport-sim.css?v=4">
 <script type="module" src="/static/smartport-sim.js?v=19"></script>
 <script type="module" src="/static/smartport-agent.js?v=32"></script>
-<script type="module" src="/static/smartport-navigation.js?v=32"></script>
+<script type="module" src="/static/smartport-navigation.js?v=34"></script>
 <script type="module" src="/static/smartport-cinema.js?v=2"></script>
 <script type="module" src="/static/smartport-driver.js?v=7"></script>
 <script type="module" src="/static/smartport-rtg-driver.js?v=11"></script>
@@ -220,7 +220,7 @@ def install_viewer_page(web_root: Path) -> Path:
         temporary.write_text(result, encoding="utf-8")
         temporary.replace(index)
     assets = Path(__file__).resolve().parents[1] / "web"
-    for name in ("smartport-agent.js", "smartport-agent.css", "smartport-panel-drag.js", "smartport-sts-statistics.js", "smartport-navigation.js", "smartport-device-map.js", "smartport-map-controls.js", "smartport-port-basemap.json", "smartport-session.js", "smartport-speech.js", "smartport-recorder.js", "smartport-cinema.js"):
+    for name in ("smartport-agent.js", "smartport-agent.css", "smartport-panel-drag.js", "smartport-sts-statistics.js", "smartport-navigation.js", "smartport-roam.js", "smartport-device-map.js", "smartport-map-controls.js", "smartport-port-basemap.json", "smartport-session.js", "smartport-speech.js", "smartport-recorder.js", "smartport-cinema.js"):
         (web_root / name).write_bytes((assets / name).read_bytes())
     return index
 

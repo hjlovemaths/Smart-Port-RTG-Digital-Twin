@@ -10,6 +10,7 @@ CONTACT_HEIGHT_M = 1.25
 RECENT_CONTACT_S = 1.
 RTG_HOLD_MS = 6000
 QC_LOAD_HOLD_MS = 4000
+QC_BAD_SAMPLE_MS = 1000
 
 
 def _feet(box):
@@ -61,15 +62,20 @@ class SpreaderDrive:
         self.load = self.target = self.row = None
         self.display = None
         self.pending_draw = None
+        self.drawn_contact = None
         self.started = self.last_tick = self.last_sample = 0.
         self.moving = False
         self.origin = None
         self.last_pose = None
         self.last_release = self.trend = None
         self.candidate = self.size_ft = self.waiting_since = None
+        self.velocity = self.start_velocity = (0.,0.)
+        self.axis_stamp = self.axis_target = None
+        self.deck_offset = 0.
 
     def reset(self):
         self.pending_draw = None
+        self.drawn_contact = None
         self.dock = None
         self.pending_truck = None
         if self.quay:
@@ -82,34 +88,44 @@ class SpreaderDrive:
         self.moving = False
         self.last_tick = 0.
         self.candidate = self.size_ft = self.waiting_since = None
+        self.velocity = self.start_velocity = (0.,0.)
+        self.axis_stamp = self.axis_target = None
+        self.deck_offset = 0.
 
-    def _can_hold(self, row, now):
+    def _can_hold(self, row, now, bad_sample=False):
         if not self.last_pose or row.get('pin') or not row.get('site'):
             return False
-        # H103 can be landed in the transitional lock state when the feed
-        # crosses the 3 s freshness boundary. Keep that lift until unlock.
-        if self.quay and not self.quay.loads:
+        # Both loaded and empty tools can lose one snapshot around the
+        # 3 s freshness boundary. Never extend the original PLC deadline.
+        if (self.quay and not self.quay.loads and not bad_sample and
+                (not self.row or (self.row.get('motion') or {}).get('locked') is not False)):
             return False
         name, site, received, _, _ = self.last_pose
         limit = QC_LOAD_HOLD_MS if self.quay else RTG_HOLD_MS
+        if bad_sample:
+            limit = QC_BAD_SAMPLE_MS
         return (row['model'] == ('QC' if self.quay else 'RTG')
                 and row['name'] == name and row['site'] == site
                 and 0 <= int(now*1000)-received < limit)
 
-    def hold(self, row, now):
+    def hold(self, row, now, reason=None):
         """Keep the last drawn axes during a short gap, without replaying PLC edges."""
-        if not self._can_hold(row, now):
+        if not self._can_hold(row, now, bad_sample=bool(reason)):
             return False
         name, site, received, local_x, local_y = self.last_pose
         if self.pending_draw is not None:
             self.rig.update(self.pending_draw)
             self.pending_draw = None
+            self.drawn_contact = None
         # Stop any unfinished interpolation. The next sample starts at the
         # visible pose. Neither polling nor drawing extends the PLC deadline.
         self.moving = False
+        self.velocity = self.start_velocity = (0.,0.)
         self.target = self.origin = self.display
         self.last_tick = now
         row['motion'] = dict(state='held', site=site, received=received, display_z=round(self.last_z, 3))
+        if reason:
+            row['motion']['hold_reason'] = reason
         if self.load or self.quay:
             # The CAD follows its parent gantry, but cargo lives in world space.
             angle = math.radians(row['yaw'])
@@ -123,7 +139,7 @@ class SpreaderDrive:
                 if floor is not None and floor>self.last_z:
                     # During short PLC gaps the held tool still moves with its
                     # gantry. Raise both mesh and box without replaying a lock.
-                    draw = dict(self.row['motion'],size_ft=self.quay.size,locked=True,
+                    draw = dict(self.row['motion'],size_ft=self.quay.size,locked=bool(self.quay.loads),
                                 trolley_m=local_y,hoist_m=floor,contact_shift=(local_x-self.rig.contact_x,0.))
                     self.rig.update(draw)
                     self.last_z = floor
@@ -131,7 +147,8 @@ class SpreaderDrive:
                 if floor is not None:
                     row['motion']['constrained'] = True
                 self.quay.carry(row,x,y,c,s,self.last_z)
-                row['motion'].update(contact_x=x,contact_y=y,load='held',load_count=len(self.quay.loads))
+                row['motion'].update(contact_x=x,contact_y=y,load='held' if self.quay.loads else None,
+                                     load_count=len(self.quay.loads))
             else:
                 self.stacks.carry(self.load, x, y, row['yaw'], self.last_z-self.load.height, owner='rtg/'+name)
                 row['motion']['load'] = 'yard' if self.load.real else 'estimated'
@@ -165,6 +182,13 @@ class SpreaderDrive:
             drive = dict(drive, hatch_travel=True)
         raw = self.rig.contact(drive) if drive else None
         if raw is None:
+            # A single corrupt PID 12 word must not unload the crane and
+            # snap the tool to its parked CAD transform. Do not consume its
+            # lock edge. Only a valid reading can extend the deadline.
+            if self.quay:
+                reason = 'limits' if drive else (row.get('motion') or {}).get('state')
+                if reason in ('invalid','disagree','limits') and self.hold(row,now,reason):
+                    return False
             self.reset()
             return self.rig.update(None)
         if self.row and (self.row['motion']['site'] != drive['site'] or
@@ -192,9 +216,26 @@ class SpreaderDrive:
             self.origin = self.display or axes
             self.target = axes
             self.started = now
-            self.duration = min(.35, max(.20, (now-self.last_sample)*1.15))
-            if max(abs(a-b) for a,b in zip(axes, self.origin)) > 6.:
-                self.origin = axes
+            if self.quay:
+                # The collector can publish the same PLC sample several
+                # times. Only a new PLC timestamp advances the source clock.
+                stamp = row['plc']['received']
+                interval = (stamp-self.axis_stamp)/1000 if self.axis_stamp is not None else 0.
+                dy,dz = (abs(a-b) for a,b in zip(axes,self.origin))
+                self.duration = max(.45, min(.8,interval), min(1.5,max(dy/8.,dz/4.)))
+                # Compare two raw positions, not an eased pose to a new
+                # packet. A burst after a gap must not snap the trolley.
+                limit = 6. if drive.get('landed') else max(6.,min(12.,interval*7.))
+                if self.axis_target and max(abs(a-b) for a,b in zip(axes,self.axis_target))>limit:
+                    self.origin = axes
+                self.axis_target = axes
+                self.start_velocity = self.velocity
+            else:
+                self.duration = min(.35, max(.20, (now-self.last_sample)*1.15))
+                if max(abs(a-b) for a,b in zip(axes, self.origin)) > 6.:
+                    self.origin = axes
+        if self.quay:
+            self.axis_stamp = row['plc']['received']
         # A lock/landing can arrive with the final encoder sample. Do not pick
         # the previous row while the viewer is still interpolating toward it.
         if (not self.quay and (drive.get('aligned_row') or self.dock) and
@@ -204,12 +245,26 @@ class SpreaderDrive:
         self.row = row
         return self.step(now, batch)
 
-    def step(self, now, batch=None, *, defer_geometry=False):
+    def step(self, now, batch=None, *, defer_geometry=False, pixel_scale=None):
         row = self.row
         motion = row['motion']
         t = min(1., max(0., (now-self.started)/self.duration))
         self.moving = t < 1. and self.origin != self.target
-        self.display = tuple(a+(b-a)*t for a,b in zip(self.origin, self.target)) if self.moving else self.target
+        if self.quay and self.moving:
+            # Monotone cubic interpolation. Match the incoming speed on a
+            # continuous run, brake at a reversal and never pass a measured
+            # endpoint. This is display-only: contact() still gets raw axes.
+            position,velocity = [],[]
+            for a,b,speed in zip(self.origin,self.target,self.start_velocity):
+                span = b-a
+                slope = max(0.,min(2.5,speed*self.duration/span)) if span else 0.
+                position.append(a+span*t*(1.+(slope-1.)*(1.-t)**2))
+                velocity.append(span/self.duration*(1.+(slope-1.)*(1.-t)*(1.-3.*t)))
+            self.display,self.velocity = tuple(position),tuple(velocity)
+        elif self.moving:
+            self.display = tuple(a+(b-a)*t for a,b in zip(self.origin, self.target))
+        else:
+            self.display,self.velocity = self.target,(0.,0.)
         draw = dict(motion, trolley_m=self.display[0], hoist_m=self.display[1])
         if self.quay:
             draw.update(hatch_travel=True)
@@ -231,6 +286,13 @@ class SpreaderDrive:
         else:
             minimum = self._yard_contact(motion, draw, x, y, yaw, rail+motion['hoist_m'], now)
         # Raise immediately on a new obstruction; ease the descent past an edge.
+        # A repeated, elevated landed stop is local to this interchange.
+        # Ease onto the verified chassis, then ease the offset out during
+        # lift-off. All contact tests still use the measured axes.
+        if self.quay and (self.deck_offset or draw.get('deck_offset')):
+            elapsed = max(0.,now-self.last_tick)
+            self.deck_offset = max(draw.get('deck_offset',0.),self.deck_offset-3.*elapsed)
+            height -= self.deck_offset
         z = max(height, minimum)
         seated = (not self.quay and motion['landed'] and (self.candidate or self.load or self.dock)
                   and minimum > rail
@@ -239,13 +301,19 @@ class SpreaderDrive:
             # Start the next lift at the final raw reading, not an earlier
             # intermediate sample still in flight when contact was reported.
             self.origin = self.display = self.target
+            self.velocity = (0.,0.)
             self.moving = False
             seated = True
         if seated:
             z = minimum
+            if draw.get('deck_offset') and self.quay.loads and self.last_tick:
+                z = max(z,self.last_z-4.*max(0.,now-self.last_tick))
+                self.moving = z>minimum+.0001
         elif self.last_tick and self.last_tick <= now and self.last_z > z:
             z = max(z, self.last_z - 4.*(now-self.last_tick))
             self.moving |= z > max(height, minimum)+.0001
+        if self.deck_offset and not draw.get('deck_offset'):
+            self.moving = True
         if minimum > rail+ceiling:
             # Never ask a rig to extend beyond the suspension geometry.
             self.reset()
@@ -256,12 +324,22 @@ class SpreaderDrive:
         # Only skip intermediate USD geometry. Still resolve contacts, locks,
         # collision floors and loads every tick. A snapshot, final pose, hold
         # or return to view always publishes the latest tool and rope mesh.
+        contact = local_x, local_y, z
+        if pixel_scale and self.drawn_contact and not self.quay and not self.dock:
+            # In an aerial shot, merge subpixel travel of an empty tool.
+            # Recheck the floor and the displacement from the actual mesh,
+            # not the last intermediate sample. Publish every contact.
+            mpp = pixel_scale[0]*x + pixel_scale[1]*y + pixel_scale[2]
+            if (mpp > .4 and not motion['landed'] and min(z, self.drawn_contact[2]) > minimum+.05
+                    and math.dist(contact, self.drawn_contact) < .30*mpp):
+                defer_geometry = True
         if defer_geometry and self.moving and not seated and not self.load and not (self.quay and self.quay.loads):
             self.pending_draw = draw
             active = True
         else:
             self.pending_draw = None
             active = self.rig.update(draw, batch)
+            self.drawn_contact = contact if active else None
         self.last_pose = (row['name'], motion['site'], row['plc']['received'],
                           local_x, local_y) if active else None
         if self.quay:

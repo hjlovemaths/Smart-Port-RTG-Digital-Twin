@@ -37,6 +37,50 @@ async def test_monitor_startup_precedes_viewport_registration(server, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_roam_requires_admin_same_origin_and_active_kit(server, monkeypatch):
+    from starlette.applications import Starlette
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    initialize(server)
+    host = Starlette()
+    host.middleware_stack = server
+    monkeypatch.setenv('SMARTPORT_MONITOR_DIR', 'test-session')
+    monkeypatch.setenv('SMARTPORT_MONITOR_ROAM', '1')
+    url = '/api/port-roam'
+    data = dict(action='roam', op='enter', mode='walk')
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url='http://test',
+                                 headers={'origin':'http://test'}) as client:
+        assert (await client.post(url, json=data)).status_code == 401
+        await client.post('/auth/login', data={'username':'viewer','password':'ViewerTestPassword!'})
+        assert 'port_roam' not in (await client.get('/auth/me')).json()
+        assert (await client.post(url, json=data)).status_code == 403
+        await client.post('/auth/logout')
+        await client.post('/auth/login', data={'username':'admin','password':'AdminTestPassword!'})
+        assert (await client.get('/auth/me')).json()['port_roam']
+        assert (await client.post(url, json=data)).status_code == 503
+        host.state.port_monitor = SimpleNamespace()
+        assert 'port_roam' not in (await client.get('/auth/me')).json()
+        assert (await client.post(url, json=data)).status_code == 404
+        submit = AsyncMock(return_value={'active':True,'mode':'walk'})
+        host.state.port_monitor.roam = SimpleNamespace(submit=submit)
+        assert (await client.get('/auth/me')).json()['port_roam']
+        assert (await client.get(url)).status_code == 405
+        assert (await client.post(url, json=data, headers={'origin':'http://other'})).status_code == 403
+        assert (await client.post(url, data=data)).status_code == 415
+        assert (await client.post(url, json={'bad':'x'*2048})).status_code == 413
+        assert (await client.post(url, content=b'{',headers={'content-type':'application/json'})).status_code == 400
+        submit.assert_not_awaited()
+        response = await client.post(url, json=data)
+        assert response.json() == submit.return_value and response.headers['cache-control']=='no-store'
+        submit.assert_awaited_once_with(data, server.accounts.session(client.cookies[COOKIE]))
+        for error, status in [(ValueError('bad'),400), (RuntimeError('busy'),503)]:
+            submit.side_effect = error
+            response = await client.post(url, json=data)
+            assert response.status_code == status and response.json() == {'detail':str(error)}
+
+
+@pytest.mark.asyncio
 async def test_production_monitor_is_admin_only(server):
     from starlette.applications import Starlette
     from unittest.mock import Mock

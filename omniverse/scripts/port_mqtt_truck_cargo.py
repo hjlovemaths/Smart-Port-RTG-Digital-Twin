@@ -10,6 +10,63 @@ from port_mqtt_otk import ExternalStops
 from port_mqtt_truck_slots import SEATS, SMALL, crane_task, position_hint, short_seat, single
 
 
+# Normal capture requires a lock within 3.25 m longitudinally and 1.3 m laterally.
+# Include either short seat and the ITK's 45 ft rearward allowance.
+_DOCK_REACH = math.hypot(max(abs(x) for x, _ in SEATS.values()) +
+                          max(max(map(abs, SMALL.values())), (13.716-12.192)/2) + 3.25, 1.3) + .001
+
+
+def _quay_lane_match(row, truck, job, x, y, cross, longitudinal, previous):
+    """Corroborate a painted-lane offset independently of the rendered pose."""
+    from port_mqtt_quay import CENTERS, local
+    lane = truck.get('number')
+    if (row.get('site') != 'quay' or lane not in ('1','2','3','4','5','6')
+            or truck['model'] not in ('ITK','AIV') or truck.get('offSurface')
+            or (job.get('truckModel') and job['truckModel'] != truck['model'])
+            or row['info'].get('positionConflict') or str(row['info'].get('moveBayStatus'))=='1'):
+        return False
+    index = int(lane)-1
+    v = local(x,y)[1]
+    if abs(local(truck['x'],truck['y'])[1]-CENTERS[index]) > .25:
+        return False
+    nearest = min(range(len(CENTERS)), key=lambda i: abs(CENTERS[i]-v))
+    if abs(cross)>4.25 or abs(nearest-index)>1 or nearest//3 != index//3:
+        return False
+    info = truck['info']
+    # The vehicle can report its next destination on the unlock sample.
+    # Retain only a previously verified seat at the same stopped position.
+    if (previous and previous.name==truck['name'] and previous.locks
+            and row['motion']['hoist_m'] <= 6. and previous.approach
+            and math.dist(previous.approach[:2],(truck['x'],truck['y'])) < .25
+            and math.dist(previous.approach[2:],(x,y)) < .45):
+        return 'held_stop'
+    if info.get('targetAreaCode') != 'ANQU':
+        return False
+    if nearest == index and abs(cross) < 1.75:
+        return 'lane'
+    if job.get('truck') == truck['name']:
+        return 'instruction'
+    # H103: a GPS fix between two lanes can be close to the PLC while the
+    # rendered truck is on the next painted centre. Check BOTH observations.
+    # No inference from an adjacent truck's displayed proximity alone.
+    fix = truck.get('_roadFix') or truck.get('_quayFix')
+    operation = info.get('taskType')
+    if (not fix or operation not in ('LOAD','DSCH') or abs(longitudinal)>1.5
+            or (row.get('lift') or {}).get('type') not in (None,'',operation)):
+        return False
+    u,raw_v = local(*fix[:2])
+    # The central divider makes the gap between lanes 3 and 4 wider.
+    # The independently measured positions must agree on the same side.
+    mid = .5*(CENTERS[2]+CENTERS[3])
+    median = (index in (2,3) and nearest==index and abs(v-mid)>.25
+              and (min(range(len(CENTERS)),key=lambda i:abs(CENTERS[i]-raw_v))==index
+                   or (abs(raw_v-mid)<.35 and abs(longitudinal)<.85)))
+    if (abs(raw_v-v)<1.75 and (abs(raw_v-CENTERS[index])<1.75 or median)
+            and abs(u-local(truck['x'],truck['y'])[0])<2.):
+        return 'measured_stop'
+    return False
+
+
 @dataclass
 class Dock:
     name: str
@@ -24,6 +81,10 @@ class Dock:
     slot_source: str = ''
     # Box +Y relative to the cab, in degrees. Only set at an RTG interchange.
     box_yaw_offset: float | None = None
+    approach: tuple = ()
+    basis: str = ''
+    landing: tuple = ()
+    seat_offset: float = 0.
 
 
 @dataclass
@@ -84,6 +145,7 @@ class TruckDecks:
         self.loads = {}
         self.second = {}
         self.trucks = {}
+        self.stopped = []
         self.claims = {}
         self.incoming = set()
         self.candidates = {}
@@ -169,6 +231,14 @@ class TruckDecks:
                         and target != '999999' and 0 < int(target)//10000 < 200):
                     self.quay_targets[name] = int(target), owners.get(int(target),set())
         self.external.begin(rows,now)
+        # A spreader can query the same batch on many render ticks. Only
+        # stopped vehicles can be captured. Keep row references so clearance,
+        # interpolation and previous cranes' claims still take effect.
+        self.stopped = []
+        for name, truck in self.trucks.items():
+            speed = truck.get('info', {}).get('vehicleSpeed')
+            if (truck.get('quay') or truck.get('in_yard')) and type(speed) in (int, float) and abs(speed) <= .2:
+                self.stopped.append((name, truck))
 
     def _otk_task_ok(self,row,truck,feet):
         """Reject a conflicting RTG instruction, including multi-box work."""
@@ -368,7 +438,62 @@ class TruckDecks:
                 self.incoming.add(dock.name)
             return dock
 
-    def quay_dock(self, row, x, y, c, s, feet):
+    def _check_landing(self, row, truck, dock, previous, feet, x, y):
+        """Confirm an elevated discharge stop without changing the PLC datum."""
+        from port_mqtt_quay import CENTERS, LAND_WHEEL, local
+        motion,info = row['motion'],truck['info']
+        lane = truck.get('number')
+        delta = motion['hoist_m']-dock.floor-HEIGHT
+        # H104: repeated landed readings at 6.35 m for an empty single
+        # chassis. Do not reinterpret all heights or admit a fly-over.
+        if (not motion.get('landed') or feet not in (20,40) or truck['model']!='ITK'
+                or (feet==20 and dock.slot_source=='default')
+                or motion.get('size_ft') not in (feet,None) or abs(delta-HEIGHT)>.45
+                or lane not in ('1','2','3','4','5','6') or dock.shift>2.5
+                or info.get('taskType')!='DSCH'
+                or (row.get('lift') or {}).get('type')=='LOAD'
+                or str(row['info'].get('moveBayStatus'))=='1' or row['info'].get('positionConflict')
+                or truck.get('offSurface') or truck.get('pin') or self._occupied(dock)
+                or str(info.get('withContainer')) not in ('0','N')):
+            return
+        v = local(x,y)[1]
+        if (abs(CENTERS[int(lane)-1]-v)>1.6 or
+                abs(CENTERS[int(lane)-1]-local(*dock.locks)[1])>.25):
+            return
+        # monitor_realMsg can report DSCH / ANQU throughout the stop
+        # without an instruction ID. Require the measured station to
+        # corroborate the rendered seat in that case. Never invent an ID.
+        task_id = info.get('taskId')
+        if not task_id:
+            fix = truck.get('_roadFix')
+            if not fix:
+                return
+            raw_u,raw_v = local(*fix[:2])
+            # A stopped ITK at the inland rail can report the wheel-side
+            # antenna. Require the very same outer lane and measured seat.
+            edge = (lane=='6' and LAND_WHEEL<=raw_v<=CENTERS[5]
+                    and abs(v-CENTERS[5])<=1.5 and dock.shift<=1.7)
+            if (info.get('positionSource') not in ('monitor_realMsg','real_data')
+                    or info.get('targetAreaCode')!='ANQU' or info.get('positionConflict')
+                    or abs(raw_u-local(truck['x'],truck['y'])[0])>1.1
+                    or (abs(raw_v-v)>2.5 and not edge)):
+                return
+        stamp = row['plc']['received']
+        if previous and previous.name==dock.name and previous.landing and previous.center==dock.center:
+            started,task,top,origin = previous.landing
+            if (0 <= stamp-started <= 4500 and abs(top-motion['hoist_m'])<=.20
+                    and math.dist(origin,dock.locks)<.35 and task==task_id):
+                dock.landing = previous.landing
+                if previous.seat_offset:
+                    dock.seat_offset = previous.seat_offset
+                elif motion['locked'] is True and stamp-started>=120:
+                    dock.seat_offset = round(delta,4)
+                return
+        if (motion['locked'] is True and motion.get('size_ft')==feet
+                and info.get('targetAreaCode')=='ANQU'):
+            dock.landing = (stamp,task_id,motion['hoist_m'],dock.locks)
+
+    def quay_dock(self, row, x, y, c, s, feet, previous=None):
         # Use the raw contact for eligibility. A rendered correction must
         # never expand the capture radius or pull a queue into another lane.
         motion = row['motion']
@@ -376,7 +501,7 @@ class TruckDecks:
                 or row.get('info',{}).get('gantryState') in (1,'1')
                 or motion['hoist_m'] > 10.):
             return None
-        result = self._unique(row,x,y,c,s,feet,0.,self.now,True)
+        result = self._unique(row,x,y,c,s,feet,0.,self.now,True,previous)
         if not result:
             return None
         dock,truck,_,_,_ = result
@@ -387,34 +512,54 @@ class TruckDecks:
         if ((owners and owners != {row['name']}) or
                 (target and hint.get('slot') and str(target) != str(hint['slot']).lstrip('0'))):
             return None
-        cargo = self.at(dock)
+        cargo = self._occupied(dock)
         if cargo and not cargo.estimated_size and abs(cargo.box.length-feet*.3048) > .15:
             return None
         if cargo and feet == 20 and not cargo.estimated_size and abs(cargo.dock.center-dock.center) > .2:
             return None
         angle = math.radians(truck['yaw'])
         dock.locks = (truck['x']+math.cos(angle)*dock.center, truck['y']+math.sin(angle)*dock.center)
+        self._check_landing(row,truck,dock,previous,feet,x,y)
+        if dock.seat_offset:
+            motion['deck_height_offset_m'] = dock.seat_offset
+        if motion['hoist_m'] <= 6.:
+            dock.approach = previous.approach if dock.basis=='held_stop' else (truck['x'],truck['y'],x,y)
         self.claims[dock.name] = dock
         truck['deck_alignment'] = dict(crane=row['name'],shift=dock.shift,tool=True)
-        motion.update(deck_vehicle=dock.name,deck_shift=dock.shift)
+        motion.update(deck_vehicle=dock.name,deck_shift=dock.shift,
+                      deck_lane=truck.get('number'),deck_basis=dock.basis)
         if dock.slot:
             truck['deck_alignment'].update(slot=dock.slot,slot_source=dock.slot_source)
             motion.update(deck_slot=dock.slot,deck_slot_source=dock.slot_source)
         return dock
 
-    def _unique(self, row, x, y, c, s, feet, reading, now, quay):
+    def _unique(self, row, x, y, c, s, feet, reading, now, quay, previous=None):
         candidates = []
         job = crane_task(row,self.tasks,now)
+        if quay:
+            task = self.tasks.get('qc/'+row['name']) or {}
+            if job.get('platform'):
+                return None
+            if (task.get('state')=='active' and 0<=now-task.get('updated',0)/1000<12.
+                    and (not job or task.get('count',len(task.get('items',())))!=1)):
+                return None
         if job and (not single(job) or job.get('size') not in ('',None,str(feet))):
             return None
-        for name, truck in self.trucks.items():
+        for name, truck in self.stopped:
             if job.get('truck') and job['truck']!=name:
                 continue
             if name in self.second and feet!=20:
                 continue
             external = truck['model']=='OTK'
-            if (name in self.claims or not _fresh(truck,now,8. if external else 3.)
-                    or not truck.get('quay' if quay else 'in_yard')):
+            if name in self.claims or not truck.get('quay' if quay else 'in_yard'):
+                continue
+            if external:
+                # A held correction cannot authorize another shift on the next bay.
+                px,py,angle = self.external.originals[name]
+            else:
+                px,py,angle = truck['x'],truck['y'],truck['yaw']
+            if (abs(x-px) > _DOCK_REACH or abs(y-py) > _DOCK_REACH
+                    or not _fresh(truck,now,8. if external else 3.)):
                 continue
             if external:
                 if (quay or feet not in (20,40) or not truck.get('number')
@@ -423,15 +568,10 @@ class TruckDecks:
                         or row.get('motion',{}).get('size_ft')!=feet
                         or not self._otk_task_ok(row,truck,feet)):
                     continue
-                # Evaluate the original lane pose on every sample. A held
-                # correction cannot authorize another shift on the next bay.
-                px,py,angle = self.external.originals[name]
                 cargo = self.loads.get(name)
                 if cargo and abs(cargo.box.length-BOX_LENGTH[feet])>.15:
                     continue
-            else:
-                px,py,angle = truck['x'],truck['y'],truck['yaw']
-            if quay and (truck.get('changing') or truck.get('spacing') or truck.get('work_lane')):
+            if quay and (truck.get('changing') or truck.get('work_lane')):
                 continue
             # A lateral rescue from a stack does not establish a handoff.
             # Wait for an independently verified arrival at this work lane.
@@ -443,16 +583,26 @@ class TruckDecks:
                 bay = row.get('alignedBay') or row.get('reportedBay')
                 if stop['block']!=row['site'][5:] or (bay and bay!=stop['bay']):
                     continue
-            info = truck.get('info',{})
-            speed = info.get('vehicleSpeed')
-            if type(speed) not in (int,float) or not abs(speed) <= .2:
-                continue
             delta = math.radians(angle-row['yaw'])
             if abs(math.sin(delta)) > .12:
                 continue
             sign = 1 if math.cos(delta)>0 else -1
             dx,dy = x-px, y-py
             parallel, cross = sign*(dx*c+dy*s), dy*c-dx*s
+            seat_axis = parallel
+            queued = quay and bool(truck.get('spacing'))
+            if queued:
+                # Infer a short seat from the measured station, then align
+                # to the visible lock set. Never move the queue to the tool.
+                fix = truck.get('_roadFix')
+                info = truck['info']
+                if (truck['model']!='ITK' or not fix or abs(truck['spacing'])>1.
+                        or info.get('targetAreaCode')!='ANQU' or info.get('taskType') not in ('DSCH','LOAD')
+                        or abs(cross)>1.6 or abs((y-fix[1])*c-(x-fix[0])*s)>2.5):
+                    continue
+                seat_axis = sign*((x-fix[0])*c+(y-fix[1])*s)
+                if abs(seat_axis-parallel)>1.1:
+                    continue
             center, floor = SEATS[truck['model']]
             slot = source = ''
             if feet == 20:
@@ -462,20 +612,37 @@ class TruckDecks:
                     # The sensor may still describe the first box when a
                     # second, individually assigned one is being lowered.
                     hint = job['deckSlot'],'crane'
+                previous_seat = load.dock if load and name not in self.second else None
+                # A second single lift can serve the opposite seat after
+                # the same truck has advanced by one 20 ft lock interval.
+                if (quay and previous_seat and not hint[0] and load.source=='handoff'
+                        and load.box.length<9. and previous_seat.crane==row['name']
+                        and truck['info'].get('taskType')=='DSCH'
+                        and truck['info'].get('targetAreaCode')=='ANQU'
+                        and abs(previous_seat.center-seat_axis)>4.8):
+                    previous_seat = None
                 center,slot,source = short_seat(truck['model'],hint,
-                    job=job, previous=load.dock if load and name not in self.second else None, parallel=parallel)
+                    job=job, previous=previous_seat, parallel=seat_axis)
                 if name in self.second and source=='default':
                     continue
             elif feet == 45 and truck['model']=='ITK':
                 center -= (13.716-12.192)/2
-            if abs(cross)>1.3 or abs(parallel-center)>(3.25 if feet==20 else 3.):
+            if abs(parallel-center)>(3.25 if feet==20 else 3.):
                 continue
+            if queued and (abs(seat_axis-center)>1.35 or abs(parallel-center)>2.25):
+                continue
+            basis = 'queue_stop' if queued else 'direct'
+            if abs(cross)>1.3:
+                basis = quay and _quay_lane_match(row,truck,job,x,y,cross,parallel-center,previous)
+                if not basis:
+                    continue
             yaw = (row['yaw']+(180. if sign < 0 else 0.))%360.
             tx,ty = x-c*sign*center,y-s*sign*center
             if (external or (feet==20 and not quay)) and not self.external.clear(truck,(tx,ty,yaw)):
                 continue
             dock = Dock(name, center, floor+self.ground, reading,
-                        round(math.hypot(parallel-center,cross),3), row['name'],slot=slot,slot_source=source)
+                        round(math.hypot(parallel-center,cross),3), row['name'],slot=slot,slot_source=source,
+                        basis=basis)
             candidates.append((dock,truck,tx,ty,yaw))
         if len(candidates)!=1:
             return None
@@ -513,6 +680,14 @@ class TruckDecks:
         if other and other.dock.slot==dock.slot:
             return other
         return self.loads.get(dock.name)
+
+    def _occupied(self,dock):
+        cargo = self.at(dock)
+        if (cargo and cargo.source=='handoff' and cargo.box.length<9.
+                and {cargo.dock.slot,dock.slot}==set(SMALL)
+                and dock.slot_source!='default'):
+            return None
+        return cargo
 
     def take(self, dock, height, feet):
         cargo = self.at(dock)
@@ -580,7 +755,7 @@ class TruckDecks:
         cargo = self.visible_load(row)
         other = self.second.get(row['name']) if cargo else None
         if row['model'] in ('OTK','ITK') and not row.get('pin'):
-            # Set the variant on this instance, never on the shared tractor.
+            # Select this truck's locks, never those on the shared tractor.
             # A verified landing can select the short lock set before release.
             dock = self.claims.get(row['name'])
             slot = cargo.dock.slot if cargo else dock.slot if dock else ''
@@ -589,8 +764,8 @@ class TruckDecks:
                 mode = 'ISO20Twin'
             name = row['name']
             if self.lock_modes.get(name) != mode:
-                locks = root.GetChild('CAD').GetVariantSet('deckLocks')
-                if locks.GetVariantSelection() == mode or locks.SetVariantSelection(mode):
+                from port_mqtt_steering_cad import select_deck_locks
+                if select_deck_locks(root, mode):
                     self.lock_modes[name] = mode
         self._render_box(root,'DeckLoad',row['name'],cargo,self.drawn)
         self._render_box(root,'SecondDeckLoad',row['name'],other,self.drawn_second)
@@ -600,6 +775,8 @@ class TruckDecks:
         row['deck_load'] = dict(crane=dock.crane, received=cargo.released,
                                 size=round(box.length/.3048), confirmed=cargo.confirmed,
                                 source=cargo.source, estimated_size=cargo.estimated_size, leg=cargo.leg)
+        if dock.seat_offset:
+            row['deck_load']['height_offset_m'] = dock.seat_offset
         if dock.slot:
             row['deck_load'].update(slot=dock.slot,slot_source=dock.slot_source)
         if other:

@@ -22,7 +22,11 @@ else if (response.ok) {
   }
   document.body.append(panel);
   if(session.port_monitor && ['/', '/index.html'].includes(location.pathname)){
-    installPortMonitor(panel);
+    const monitor = installPortMonitor(panel);
+    if(session.role==='admin' && session.port_roam===true) {
+      monitor.dataset.portRoam='ready';
+      window.dispatchEvent(new Event('smartport-roam-ready'));
+    }
   }
 }
 
@@ -114,7 +118,8 @@ function installPortMonitor(panel) {
       #port-monitor [hidden],#port-monitor .live-device [hidden]{display:none}
     </style>
     <header><strong>生产监视</strong><output>连接中</output>
-      <span class="playback-rate" title="浏览器实际播放帧率" hidden></span>
+      <span class="playback-rate" title="浏览器呈现的视频帧率，可能包含重复画面" hidden></span>
+      <a class="monitor-login" href="/login" style="color:#ffd186" hidden>重新登录</a>
       <button type="button" aria-label="展开或收起">−</button></header>
     <div><form>
       <select aria-label="设备类型"><option value="">全部</option></select>
@@ -154,10 +159,12 @@ function installPortMonitor(panel) {
   const observer = new ResizeObserver(place);
   observer.observe(panel);
   observer.observe(card);
+  window.addEventListener('smartport-roam-mode',place);
   place();
   const form = card.querySelector('form'), type = form.querySelector('select');
   const field = form.querySelector('input'), list = form.querySelector('datalist');
   const note = card.querySelector('small'), status = card.querySelector('output');
+  const login = card.querySelector('.monitor-login');
   const workerStatus = card.querySelector('.worker-status');
   installPlaybackRate(document.getElementById('remote-video'), card.querySelector('.playback-rate'));
   const planLabel=card.querySelector('.load-plans'), planMode=planLabel.querySelector('select');
@@ -418,6 +425,10 @@ function installPortMonitor(panel) {
       const {key,revision}=pendingFocus;
       pendingFocus=null;
       try {
+        if(card.roam?.active) {
+          await card.roam.exit();
+          if(revision!==selectionRevision) continue;
+        }
         const r = await fetch(url, {method:'POST',body:new URLSearchParams({key})});
         if(revision!==selectionRevision) continue;
         if(!r.ok) {warn(key.startsWith('worker/')?'人员定位已失效或当前无权限':'设备已离线或当前无权限');continue;}
@@ -440,20 +451,35 @@ function installPortMonitor(panel) {
   for(const button of form.querySelectorAll('[data-key]')) button.onclick = () => focus(button.dataset.key);
   for(const event of ['keydown','keyup','keypress','pointerdown','pointerup','mousedown','mouseup','wheel'])
     card.addEventListener(event,e=>e.stopPropagation());
+  function unavailable(message, signedOut=false) {
+    card.roam?.disconnect();
+    workerStatus.hidden=true;
+    planLabel.hidden=true;
+    showFeeds({});
+    showYard(null);
+    items=[];
+    options();
+    status.title='';
+    status.textContent=message;
+    login.hidden=!signedOut;
+    note.textContent=signedOut ? '请重新登录查看实时画面' : '数据暂停更新，正在重试';
+    if(signedOut) details(null);
+  }
   async function refresh() {
     const current=++seq, revision=planRevision;
     try {
       const r = await fetch(blocks.value?url+'?block='+encodeURIComponent(blocks.value):url,{cache:'no-store'});
       if (current!==seq) return;
-      if(r.status===503) {
-        workerStatus.hidden=true;
-        status.textContent='正在加载设备…';
+      if(r.status===503 || r.status===401) {
+        unavailable(r.status===401?'会话已失效':'正在加载设备…', r.status===401);
         refreshTimer=setTimeout(refresh,overviewInterval);
         return;
       }
       if(!r.ok) throw Error();
       const data = await r.json();
       if (current!==seq) return;
+      card.roam?.connect();
+      login.hidden=true;
       showFeeds(data);
       showYard(data.yard,data.yards);
       workerStatus.hidden=!data.workers;
@@ -467,7 +493,8 @@ function installPortMonitor(panel) {
       options();
       status.textContent=(data.link==='subscribed'?'实时 · ':'等待数据 · ')+items.length+' 个对象'+
         (data.fps>0?' · Kit '+Math.round(data.fps)+' FPS':'');
-      status.title='Kit 视口渲染帧率';
+      status.title='Kit 视口渲染帧率'+(data.frameP95Ms>0?
+        ' · 最近采样中 95% 的主循环间隔不超过 '+Math.ceil(data.frameP95Ms)+' 毫秒':'');
       const active=items.find(item=>item[0]===data.focus);
       if(Date.now()>messageUntil) note.textContent=active?.[1]==='SHIP'
         ? '跟随货船 · '+[active[15],active[2]].filter(Boolean).join(' · ')+(active[3]?'':' · 定位待核实')
@@ -485,10 +512,11 @@ function installPortMonitor(panel) {
         : data.focus?.startsWith('worker/') ? '正在跟随工人 · 点击全景退出跟随'
         : data.focus ? '等待 '+data.focus.slice(data.focus.indexOf('/')+1)+' 定位 · 保持当前视角'
         : '单击设备或货船查看详情 · 未同步箱区保留场景布置';
-    } catch {if(current!==seq) return;workerStatus.hidden=true;showYard(null);status.textContent='监视服务不可用';}
+    } catch {if(current!==seq) return;unavailable('监视服务不可用');}
     refreshTimer=setTimeout(refresh,overviewInterval);
   }
   refresh();
+  return card;
 }
 
 function workerLabel(workers) {
@@ -560,7 +588,8 @@ function releaseLabel(event) {
   if(!kind) return '';
   const stamp=Number.isFinite(event.received)?new Date(event.received).toLocaleTimeString(
     'zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}):'';
-  return [stamp,kind,event.obstruction?'与模型'+event.obstruction+'重叠':'',event.truck?'集卡 '+event.truck+'（推定）':'',event.ship,(event.slots||[]).join(' / '),
+  return [stamp,kind,event.obstruction?'与模型'+event.obstruction+'重叠':'',event.truck?'集卡 '+event.truck+'（推定）':'',
+    event.height_offset_m?'连续着箱推定 · 高度修正 '+event.height_offset_m.toFixed(2)+' m':'',event.ship,(event.slots||[]).join(' / '),
     event.target?'任务目标 '+event.target:'',event.observedHold?'舱内推定箱位 '+event.observedHold:''].filter(Boolean).join(' · ');
 }
 
@@ -572,7 +601,8 @@ function hatchFields(states) {
   return ordered.map(h=>{
     const label=[h.ship,String(h.bay).padStart(2,'0')+' 贝舱盖板'].filter(Boolean).join(' ');
     const stamp=new Date(h.received).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
-    return [label,[h.open?'局部开启（推定）':'对应盖板已合（推定）',h.crane,reasons[h.reason],stamp]
+    return [label,[h.open?'局部开启（推定）':'对应盖板已合（推定）',
+      h.supportRetained?'箱下盖板保留支撑':'',h.crane,reasons[h.reason],stamp]
       .filter(Boolean).join(' · '),h.open?'highlight':''];
   });
 }
@@ -920,6 +950,7 @@ function liveFields(d) {
         box.source==='route'?(box.leg==='outbound'?'装船去岸区':'卸船去堆场')+' · 按运输方向推定':
         box.crane+' 放箱'+(box.confirmed?' · 车辆已报载箱':' · 推定，待车辆确认');
       add('车架箱',size+' · '+source);
+      if(box.height_offset_m) add('交接依据','连续着箱与开锁 · 模型高度修正 '+box.height_offset_m.toFixed(2)+' m');
       if(box.slot && box.size===20) {
         const end=box.slot==='front'?'前位（靠车头）':'后位（靠车尾）';
         const basis={vehicle:'车辆上报',task:'车辆任务',crane:'吊机任务',geometry:'按吊具落点推定'};
@@ -948,7 +979,7 @@ function liveFields(d) {
     if(m?.bridge_guard && (m.state==='held' || age<3000)) rows.push(['模型避让',m.bridge_guard.ship+' · '+m.bridge_guard.part+
       '，接触面最低 '+decimal(m.bridge_guard.minimum)+' m（仅显示修正）','warning']);
     if(m?.state==='held') {
-      add('PLC','近 3 秒无新报文');
+      add('PLC',({limits:'轴读数超出模型行程',invalid:'轴数据无效',disagree:'两路小车读数不一致'})[m.hold_reason] || '近 3 秒无新报文');
       add('模型联动','短时保持上次姿态');
       if(Number.isFinite(m.received)) add('上次有效读数',
         new Date(m.received).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})+' 接收');
@@ -965,6 +996,10 @@ function liveFields(d) {
         if(rtg && m.row_adjustment_m!=null) add('小车横向修正',decimal(m.row_adjustment_m)+' m'+
           (m.aligned_row?' · 对齐 '+m.aligned_row+' 排':''));
         if(!rtg && m.trolley_m!=null) add('相对轨道中心',decimal(m.trolley_m)+' m（向海为正）');
+        if(!rtg && m.bay_guide) {
+          const g=m.bay_guide;
+          add('对位贝号',String(g.bay).padStart(2,'0')+' 贝 · 模型沿轨偏差 '+decimal(g.residual_m)+' m');
+        }
         if(m.hoist_m!=null) add('PLC 起升高度',decimal(m.hoist_m)+' m');
         if(m.display_size_ft) add('吊具长度',m.display_size_ft+' 英尺 · '+meaning(m.size_source,{
           plc:'PLC',task:'作业任务',last:'上次有效值',default:'模型默认值',load:'随吊箱尺寸'
@@ -977,6 +1012,10 @@ function liveFields(d) {
           const a=m.alignment;
           if(a.truck) add('对位集卡',a.truck+' · 车板锁孔');
           if(a.slot) add('对位箱位',a.slot);
+          if(a.pick_basis) {
+            add('取箱依据',a.pick_basis==='instruction'?'卸船指令与船图匹配':'按位置推定，未确认箱号');
+            if(Number.isFinite(a.residual_m)) add('模型水平偏差',a.residual_m.toFixed(3)+' m');
+          }
           add('吊具模型修正','沿轨 '+decimal(a.along)+' m · 向海 '+decimal(a.across)+' m');
         }
         if(!rtg && m.last_release) add('最近放箱',releaseLabel(m.last_release));

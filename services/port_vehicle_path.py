@@ -68,7 +68,8 @@ class VehiclePaths:
                 row.update(positionReset=True,pathFilter='reacquired')
             return
         straight = row.get('yardStraight')
-        if fix.speed<=.2 and math.dist(prior[:2],target[:2])<.25:
+        if (fix.speed<=.2 and math.dist(prior[:2],target[:2])<.25
+                and not row.get('_queueRecovery')):
             # Coming to rest can complete the map filter a little later than
             # the stop. Preserve the parked pose inside the docking tolerance.
             if distance<.85 and abs(turn)<6. and (not straight or abs(turn)<1e-6):

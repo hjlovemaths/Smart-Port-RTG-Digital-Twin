@@ -3,11 +3,42 @@ import json
 import os
 import shutil
 import subprocess
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 
 from services import port_mqtt_readonly as monitor
+
+
+def test_crashed_renderer_reuses_the_same_read_only_session_just_once(tmp_path, monkeypatch):
+    args = SimpleNamespace(ground=False, light=False, fps=None, resume=None)
+    (tmp_path/'kit.json').write_text(json.dumps(dict(stage='waisi.usda', focus='rtg/H220',
+                                                    lod={'distant_yards':32})))
+    secrets = ('SMARTPORT_MQTT_USER', 'SMARTPORT_MQTT_PASSWORD',
+               'SMARTPORT_IECS_CLIENT_ID', 'SMARTPORT_IECS_CLIENT_SECRET')
+    for name in secrets:
+        monkeypatch.setenv(name, 'private')
+    with patch.object(monitor.subprocess, 'Popen') as spawn:
+        child = monitor.recover_monitor_renderer(args, tmp_path, 75, False)
+        assert (tmp_path/'disable-lod').exists()
+        assert child is spawn.return_value
+        command, = spawn.call_args.args
+        env = spawn.call_args.kwargs['env']
+        assert '--wait-monitor' in command and command[command.index('--fps')+1] == '60'
+        assert env['SMARTPORT_MONITOR_DIR'] == str(tmp_path)
+        assert env['SMARTPORT_MONITOR_FOCUS'] == 'rtg/H220'
+        assert not set(secrets).intersection(env)
+        assert monitor.recover_monitor_renderer(args, tmp_path, 75, True) is None
+        for normal in (0, 1, 2, 130):
+            assert monitor.recover_monitor_renderer(args, tmp_path, normal, False) is None
+        for marker in ('stop', 'quit-kit'):
+            (tmp_path/marker).touch()
+            assert monitor.recover_monitor_renderer(args, tmp_path, 75, False) is None
+            (tmp_path/marker).unlink()
+        os.utime(tmp_path/'kit.json', (1, 1))
+        assert monitor.recover_monitor_renderer(args, tmp_path, 75, False) is None
+        spawn.assert_called_once()
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows CMD launcher')

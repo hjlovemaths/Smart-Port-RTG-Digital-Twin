@@ -204,6 +204,9 @@ def check():
     assert not stage.GetPrimAtPath(device_path(barges[0]) + '/Vessel/Containers')
     hull = stage.GetPrimAtPath(cad + '/Hull/ContinuousTopsides')
     assert hull.IsInstanceProxy()
+    shell = UsdGeom.Mesh(hull)
+    assert shell.GetNormalsInterpolation() == UsdGeom.Tokens.faceVarying
+    assert len(shell.GetNormalsAttr().Get()) == len(shell.GetFaceVertexIndicesAttr().Get())
     assert UsdShade.MaterialBindingAPI(hull).ComputeBoundMaterial()[0]
     assert monitor_key(stage, str(hull.GetPath())) == 'ship/A'
     assert monitor_key(stage, base + '/Containers') == 'ship/A'

@@ -4,7 +4,7 @@ import sys
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'omniverse/scripts'))
-from port_mqtt_ship_grid import PITCH, StationFit, anchors, structural_grid
+from port_mqtt_ship_grid import PITCH, StationFit, anchors, structural_grid, paired_bays, short_cells
 
 
 def example():
@@ -37,6 +37,35 @@ def test_grid_requires_a_clear_contiguous_break():
     assert structural_grid(row,()) is None
     row['structure'][-1]['vesselRowDTOs'][0].clear()
     assert structural_grid(row,()) is None
+
+
+def test_single_bow_cell_preserves_long_pairs_and_the_bridge_break():
+    row = example()
+    row['length'] = 169.
+    for bay in row['structure']:
+        if bay['bayNo']==31:
+            bay['vesselRowDTOs'][0]['vesselHNum'] = 0
+    long_bays = set(range(4,29,4))
+    centers,bridge,left,right = structural_grid(row,long_bays)
+    assert (left,right)==(29,31) and 30 not in centers
+    assert long_bays <= paired_bays(centers) and 26 not in paired_bays(centers)
+    assert structural_grid(row,long_bays|{30}) is None
+    spans = {b:(lo,hi) for b,lo,hi in short_cells(centers,bridge,169.)}
+    for bay in long_bays:
+        left,right = spans[bay-1],spans[bay+1]
+        assert left[1]==right[0] and abs(left[1]-centers[bay])<.001
+        assert left[0]<centers[bay]-6.096 and centers[bay]+6.096<right[1]
+    assert spans[29][1]<bridge<spans[31][0]
+
+
+def test_discharge_anchor_requires_exact_known_stock():
+    row = example()
+    row['info']['liftHints'] = {'H105':dict(type='DSCH',size=40,slot='260486')}
+    assert not anchors(row,100.)
+    row['slots'] = [dict(bay=26,row=4,tier=86,size=40)]
+    assert anchors(row,100.)=={'H105':260486}
+    for change in [dict(loaded=True),dict(tier=84),dict(size=45)]:
+        assert not anchors(dict(row,slots=[dict(row['slots'][0],**change)]),100.)
 
 
 def test_queue_requires_independent_stable_cranes_and_freezes_after_fitting():

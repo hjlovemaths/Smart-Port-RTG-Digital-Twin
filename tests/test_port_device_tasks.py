@@ -9,6 +9,16 @@ from services.port_mqtt_readonly import direct_fix
 
 
 RTG = dict(kind='rtg', name='H220', model='RTG', info={'taskId': 'A2'})
+
+
+@pytest.mark.parametrize('field',[dict(soaLocType='PF'),dict(soaLocType='PT'),
+                                   dict(soaIsplatform=1),dict(soaTrolleytype='P')])
+def test_quay_platform_tasks_excluded_from_truck_contact(field):
+    item = tasks._item('QC',dict(soaWorkflow='2',**field),'执行中')
+    assert item['platform'] and item['workflow']=='双箱吊'
+    assert 'platform' not in tasks._item('QC',dict(soaLocType='MT',soaIsplatform=0),'执行中')
+
+
 MOVE = dict(machNo='H220', taskStatus='1', soaTaskType='02', containerSize=40,
             oisOpinstridId='A2', oisToloc='2C1863', truckNo='H807',
             containerNo='PRIVATE', empNo='PRIVATE', roadPlanning='PRIVATE')

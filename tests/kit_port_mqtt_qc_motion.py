@@ -217,16 +217,23 @@ def verify():
             target = shift if i % 2 else shift + lift
             assert Gf.IsClose(p-parked[2][i], target, 2e-5)
         assert pose(other) == other_pose
-    # The axes did not change. Shift the tool along the quay and the
-    # trolley across it, including both ends of all four ropes.
+    # A station correction travels along the rails with the gantry.
+    # The trolley stays on the boom; the suspension retains its CAD splay.
     fixed = dict(trolley_m=0.,hoist_m=23.)
+    root_pose = cad.GetParent().GetAttribute('xformOp:translate').Get()
+    gantry = cad.GetChild('Gantry')
+    initial = UsdGeom.XformCache().GetLocalToWorldTransform(gantry).ExtractTranslation()
     assert live.update(dict(fixed,contact_shift=(-4.73,.48)))
     check_wires(cad)
+    assert live.suspension_error_mm()<.1
     moved = pose(cad)
     for i,p in enumerate(moved[2]):
-        delta = sea*.48 if i%2 else sea*.48-rail*4.73
+        delta = sea*.48-rail*4.73
         assert Gf.IsClose(p-ropes[i],delta,2e-5)
-    assert Gf.IsClose(moved[0]-cart,sea*.48,2e-5)
+    assert Gf.IsClose(moved[0]-cart,sea*.48-rail*4.73,2e-5)
+    current = UsdGeom.XformCache().GetLocalToWorldTransform(gantry).ExtractTranslation()
+    assert Gf.IsClose(current-initial,-rail*4.73,2e-5)
+    assert cad.GetParent().GetAttribute('xformOp:translate').Get()==root_pose
     assert Gf.IsClose(moved[1]-spreader,sea*.48-rail*4.73,2e-5)
     assert live.update(fixed) and pose(cad)==(cart,spreader,ropes)
     assert static.IsInstance()

@@ -1,5 +1,26 @@
 """Port-call-local cover observations. A render cutaway is not a cover event."""
-from port_mqtt_ship_grid import PITCH
+from port_mqtt_ship_grid import PITCH, short_cells
+
+
+def cover_layout(deck, width, length, beam):
+    """Lay out individually maskable steel sections at actual slot boundaries."""
+    sx,sy = width/40.6,length/248.
+    for bay,lo,hi in short_cells(deck.centers,deck.bridge_y,length):
+        centered = deck.centered.get(bay,deck.row_count%2==1)
+        # Split at cell edges, not at the centre of a neighbouring stack.
+        # Retain the corner seats for structurally present rows on the bow.
+        half = min(beam(lo/sy),beam(hi/sy))*sx
+        half = min(width/2,max(half,deck.row_reach.get(bay,0.)))
+        edges = [-half]
+        for i in range(-24,25):
+            x = (i+(.5 if centered else 0.))*deck.spacing
+            if abs(x)<half-.04:
+                edges.append(x)
+        edges.append(half)
+        for left,right in zip(edges,edges[1:]):
+            # Inset the panels slightly so the deck seams remain visible.
+            yield ((left+right)/2/sx, (lo+hi)/2/sy, 9.4), (
+                (right-left-.006)/sx,(hi-lo-.006)/sy,.25),'HatchSteel'
 
 
 class HatchLog:
@@ -23,7 +44,7 @@ class HatchLog:
             return False
         x,y,size = footprint
         if bay is None:
-            candidates = (b for b in deck.centers if bool(b%2)==(size==20))
+            candidates = deck.candidates(size)
             bay = min(candidates,key=lambda b:abs(deck.centers[b]-y),default=None)
         if (bay not in deck.centers or abs(deck.centers[bay]-y)>PITCH/2+.25
                 or (deck.fit and bay>=deck.fit.between[1]) or deck.bridge_at(x,y,size)):
@@ -31,7 +52,10 @@ class HatchLog:
         opened = reason in ('entry','hold')
         event = dict(bay=bay,open=opened,received=stamp,reason=reason,crane=crane)
         changed = False
-        for index in deck.cover_ids(x,y,size):
+        # A raw stop may overlap a second bay by centimetres. Persist only
+        # the cover directly under the selected bay and row.
+        x = deck.row_center(bay,x)
+        for index in deck.cover_ids(x,deck.centers[bay],size):
             if deck.covers[index][3] <= .15:
                 continue  # Fixed coaming, not a movable cover.
             # A stretched CAD panel can straddle two distinct hatches.

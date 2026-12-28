@@ -23,24 +23,40 @@ def _side(stage, path, row, wet):
     reader = UsdShade.Shader.Get(stage, path + "/WearUV")
     if not reader or not RUNOFF.is_file():
         return
+    # A supplied normal map or vector takes precedence over the wet film.
+    normal = surface.GetPrim().GetAttribute("inputs:normal")
+    sources = normal.GetConnections() if normal else []
+    if normal and (normal.HasAuthoredValue() or
+                   (sources and sources != [Sdf.Path(path + "/Runoff.outputs:rgb")])):
+        return
     drops = UsdShade.Shader.Get(stage, path + "/Runoff")
     if not drops:
-        uv = UsdShade.Shader.Define(stage, path + "/RunoffUV")
-        uv.CreateIdAttr("UsdTransform2d")
-        uv.CreateInput("in", T.Float2).ConnectToSource(reader.GetOutput("result"))
-        # The paint atlas has six rows, with one 40' and one 20' box per row.
-        uv.CreateInput("scale", T.Float2).Set(Gf.Vec2f(6.))
-        uv.CreateInput("translation", T.Float2).Set(Gf.Vec2f(row * .373, 0.))
-        drops = UsdShade.Shader.Define(stage, path + "/Runoff")
-        drops.CreateIdAttr("UsdUVTexture")
-        drops.CreateInput("file", T.Asset).Set(Sdf.AssetPath(RUNOFF.as_posix()))
-        drops.CreateInput("sourceColorSpace", T.Token).Set("raw")
-        drops.CreateInput("st", T.Float2).ConnectToSource(uv.CreateOutput("result", T.Float2))
-        for axis in ("S", "T"):
-            drops.CreateInput("wrap" + axis, T.Token).Set("repeat")
-        surface.CreateInput("normal", T.Normal3f).ConnectToSource(drops.CreateOutput("rgb", T.Float3))
+        # Fabric may still be reading a referenced container after clearing
+        # the rain layer. Keep the sampler graph alive for the whole session.
+        with Usd.EditContext(stage, stage.GetSessionLayer()):
+            drops = _runoff(stage, path, row, reader)
+    if not sources:
+        surface.CreateInput("normal", T.Normal3f).ConnectToSource(drops.GetOutput("rgb"))
     drops.CreateInput("scale", T.Float4).Set(Gf.Vec4f(2. * wet, 2. * wet, 2., 1.))
     drops.CreateInput("bias", T.Float4).Set(Gf.Vec4f(-wet, -wet, -1., 0.))
+
+
+def _runoff(stage, path, row, reader):
+    uv = UsdShade.Shader.Define(stage, path + "/RunoffUV")
+    uv.CreateIdAttr("UsdTransform2d")
+    uv.CreateInput("in", T.Float2).ConnectToSource(reader.GetOutput("result"))
+    # The paint atlas has six rows, with one 40' and one 20' box per row.
+    uv.CreateInput("scale", T.Float2).Set(Gf.Vec2f(6.))
+    uv.CreateInput("translation", T.Float2).Set(Gf.Vec2f(row * .373, 0.))
+    drops = UsdShade.Shader.Define(stage, path + "/Runoff")
+    drops.CreateIdAttr("UsdUVTexture")
+    drops.CreateInput("file", T.Asset).Set(Sdf.AssetPath(RUNOFF.as_posix()))
+    drops.CreateInput("sourceColorSpace", T.Token).Set("raw")
+    drops.CreateInput("st", T.Float2).ConnectToSource(uv.CreateOutput("result", T.Float2))
+    for axis in ("S", "T"):
+        drops.CreateInput("wrap" + axis, T.Token).Set("repeat")
+    drops.CreateOutput("rgb", T.Float3)
+    return drops
 
 
 def _roof(stage, path, wet):

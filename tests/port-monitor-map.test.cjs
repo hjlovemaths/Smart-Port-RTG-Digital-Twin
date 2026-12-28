@@ -28,6 +28,7 @@ async function exercise() {
     map_heading_deg:30,map_heading_time:1,map_camera:{center:point(.5,.5),pitch_deg:10,span_m:[20,10]},
     devices};
   const calls = result.calls = [], follows = result.follows = [];
+  let offline = false;
   window.fetch = async (url,options={}) => {
     if(url==='/api/test/inspect-at') return {ok:true,json:async()=>({monitorKey:'worker/one'})};
     if(url.startsWith('/api/smartport-agent/')) {
@@ -51,6 +52,7 @@ async function exercise() {
       return {ok:true,json:async()=>({devices:[],link:'subscribed'})};
     }
     calls.push(url);
+    if(offline) throw new TypeError('Failed to fetch');
     return {ok:true,json:async()=>structuredClone(snapshot)};
   };
   try {
@@ -85,6 +87,15 @@ async function exercise() {
     await wait(1100);
     result.next = [dots().length,get('.map-device[data-kind=rtg]').style.left];
     result.card = get('.live-device strong').textContent;
+    offline=true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await wait(25);
+    result.disconnected = dots().length===0 && select.disabled && getComputedStyle(get('.map-legend')).display==='none' &&
+      get('#web-device-map output').textContent.includes('正在重试');
+    offline=false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await wait(25);
+    result.recovered = dots().length===5 && !select.disabled && !get('.map-legend').hidden;
     window.dispatchEvent(new CustomEvent('smartport-monitor-pick',{detail:'vehicle/H427'}));
     get('#web-device-map-toggle').click();
     get('#web-agent-input').value='工号 W001 在哪里';
@@ -137,7 +148,8 @@ test('production map follows equipment, inspects workers and removes expired mar
     assert.match(r.person,/现场人员 · 测试甲/);
     assert.ok(r.safe && r.cleared);
     assert.deepEqual(r.next,[5,'75%']);
-    assert.deepEqual(r.calls,['/api/test/device-map','/api/test/device-map']);
+    assert.ok(r.disconnected && r.recovered);
+    assert.deepEqual(r.calls,Array(4).fill('/api/test/device-map'));
   } finally {
     fs.rmSync(dir,{recursive:true,force:true,maxRetries:3});
   }

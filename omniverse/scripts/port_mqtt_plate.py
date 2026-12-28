@@ -157,7 +157,7 @@ def add_plate(stage, path, name):
     mesh.CreateFaceVertexIndicesAttr(list(range(len(points))))
     mesh.CreateSubdivisionSchemeAttr('none')
     mesh.CreateDoubleSidedAttr(True)
-    mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.constant).Set([Gf.Vec3f(.025,.028,.033)])
+    mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.uniform).Set([Gf.Vec3f(.025,.028,.033)]*(len(points)//4))
     mat = UsdShade.Material.Define(stage,mesh.GetPath().AppendChild('Ink'))
     shader = UsdShade.Shader.Define(stage,mat.GetPath().AppendChild('Surface'))
     shader.CreateIdAttr('UsdPreviewSurface')

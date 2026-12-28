@@ -3,6 +3,7 @@ from functools import lru_cache
 from hashlib import sha256
 import math
 import re
+import struct
 
 from pxr import Gf, Sdf, Tf, Usd, UsdGeom, Vt
 
@@ -43,9 +44,27 @@ def _endpoints(original, fitted):
     yield 45, extension, fitted + sides * extension
 
 
-def _locks(layer):
+def _antenna_normals(stage):
+    # The native gantry instancer consumes one normal per face, even if
+    # the source declares vertex interpolation on the RTK subassembly.
+    antenna = stage.GetPrimAtPath('/Gantry/Operating/RTK')
+    if not antenna:
+        return
+    for prim in Usd.PrimRange(antenna):
+        if not prim.IsA(UsdGeom.Mesh):
+            continue
+        part = UsdGeom.Mesh(prim)
+        normals = part.GetNormalsAttr().Get()
+        if normals and part.GetNormalsInterpolation() == UsdGeom.Tokens.vertex:
+            indices = iter(part.GetFaceVertexIndicesAttr().Get())
+            faces = [sum((normals[next(indices)] for _ in range(n)), Gf.Vec3f(0.)).GetNormalized()
+                     for n in part.GetFaceVertexCountsAttr().Get()]
+            part.GetNormalsAttr().Set(Vt.Vec3fArray(faces))
+            part.SetNormalsInterpolation(UsdGeom.Tokens.uniform)
+
+
+def _locks(stage):
     """Cut the CAD heads out once. Only four small meshes change between states."""
-    stage = Usd.Stage.Open(layer)
     source = stage.GetPrimAtPath('/Spreader')
     spreader = source.GetChild('Spreader')
     calibration = source.GetChild('LockCalibration')
@@ -115,7 +134,15 @@ def _parts(asset, template):
     # Only the 96-point rope mesh needs an individual vertex buffer.
     for material in unused_materials:
         Sdf.CreatePrimInLayer(layer, '/Ropes/Materials/' + material).active = False
-    _locks(layer)
+    # The complete gantry is already instanced. Nested RTK antenna instances
+    # lose their prototype in Fabric when several cranes leave together.
+    for prim in Usd.PrimRange(model):
+        if prim.IsInstance():
+            path = prim.GetPath().ReplacePrefix(model.GetPath(), Sdf.Path('/Gantry/Operating'))
+            Sdf.CreatePrimInLayer(layer, path).instanceable = False
+    stage = Usd.Stage.Open(layer)
+    _antenna_normals(stage)
+    _locks(stage)
     return layer
 
 
@@ -153,6 +180,39 @@ def _number(value):
     return type(value) in (float, int) and -100 < value < 100 and math.isfinite(value)
 
 
+class _RopeMesh:
+    """Deform both CAD gauges from their parked vertices, never incrementally."""
+    _face = struct.Struct('=12f')
+
+    def __init__(self, mesh, points, split):
+        self.points = mesh.GetPointsAttr()
+        self.normals = mesh.GetNormalsAttr()
+        self.extent = mesh.GetExtentAttr()
+        self.rest = Vt.Vec3fArray(points)
+        self.lift = Vt.Vec3fArray([Gf.Vec3f(0, 0, float(p[2] < split)) for p in points])
+        # The two diagonals of each quad change in Z only. Their cross
+        # product is therefore affine in the lift, even for slanted ropes.
+        indices = iter(mesh.GetFaceVertexIndicesAttr().Get())
+        self.faces = []
+        for a, b, c, d in zip(indices, indices, indices, indices):
+            u, v = points[c]-points[a], points[d]-points[b]
+            base = Gf.Cross(u, v)
+            slope = Gf.Cross(self.lift[c]-self.lift[a], v) + Gf.Cross(u, self.lift[d]-self.lift[b])
+            self.faces.append((*base, slope[0], slope[1]))
+
+    def append(self, writes, dz):
+        vertices = self.rest + self.lift * dz
+        normals = bytearray(len(self.faces)*self._face.size)
+        for i, (x, y, z, dx, dy) in enumerate(self.faces):
+            x, y = x+dx*dz, y+dy*dz
+            scale = 1./max(1.e-10, math.sqrt(x*x+y*y+z*z))
+            unit = (x*scale, y*scale, z*scale)
+            self._face.pack_into(normals, i*self._face.size, *(unit*4))
+        writes.extend(((self.points, vertices),
+                       (self.normals, Vt.Vec3fArray.FromBuffer(memoryview(normals).cast('f'))),
+                       (self.extent, UsdGeom.PointBased.ComputeExtent(vertices))))
+
+
 class RtgMotion:
     """Mount one fixed gantry and one permanent tool in the session layer."""
     def __init__(self, cad_prim, asset, template):
@@ -167,10 +227,9 @@ class RtgMotion:
         spreader = self.body.GetChild('Spreader')
         self.datum = spreader.GetAttribute('smartPort:contactDatum').Get()
         self.points = tuple(self.mesh.GetPointsAttr().Get())
-        indices = self.mesh.GetFaceVertexIndicesAttr().Get()
-        self.quads = tuple(zip(*[iter(indices)] * 4))
         heights = [p[2] for p in self.points]
         self.split = (min(heights) + max(heights)) / 2
+        self.ropes = _RopeMesh(self.mesh, self.points, self.split)
         self.ceiling = (self.datum[2] + min(h for h in heights if h >= self.split)
                         - max(h for h in heights if h < self.split))
         self.last = None
@@ -273,17 +332,7 @@ class RtgMotion:
             if self.last is None or dz != self.last[1]:
                 writes.append((self.lift, Gf.Vec3d(0, 0, dz)))
                 writes.append((self.head_lift, Gf.Vec3d(0, 0, dz)))
-                # Always deform from the parked CAD sample. Upper rings travel
-                # with the carriage, lower rings follow the spreader in Z.
-                delta = Gf.Vec3f(0., 0., dz)
-                vertices = Vt.Vec3fArray([p + delta if p[2] < self.split else p for p in self.points])
-                normals = []
-                for a, b, c, d in self.quads:
-                    normal = Gf.Cross(vertices[c]-vertices[a], vertices[d]-vertices[b]).GetNormalized()
-                    normals.extend((normal,)*4)
-                writes.extend(((self.mesh.GetPointsAttr(), vertices),
-                               (self.mesh.GetNormalsAttr(), Vt.Vec3fArray(normals)),
-                               (self.mesh.GetExtentAttr(), UsdGeom.PointBased.ComputeExtent(vertices))))
+                self.ropes.append(writes, dz)
             if batch is None and writes:
                 with Sdf.ChangeBlock():
                     for attr, value in writes:

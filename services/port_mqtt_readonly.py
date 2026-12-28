@@ -936,6 +936,50 @@ def poll_yard(block, auth, latest, stop, folder=None, source=None):
         stop.wait(1 if auto else 60)
 
 
+def start_monitor_renderer(args, folder, *, focus=''):
+    launch = ROOT / 'omniverse/scripts/launch_kit_webrtc.py'
+    scene = 'waisi_monitor.usda' if args.ground else 'waisi.usda'
+    env = dict(os.environ, SMARTPORT_MONITOR_DIR=str(folder),
+               SMARTPORT_MONITOR_CAD='0' if args.light else '1')
+    for name in ('SMARTPORT_MQTT_USER', 'SMARTPORT_MQTT_PASSWORD',
+                 'SMARTPORT_IECS_CLIENT_ID', 'SMARTPORT_IECS_CLIENT_SECRET'):
+        env.pop(name, None)
+    if focus:
+        env['SMARTPORT_MONITOR_FOCUS'] = focus
+    return subprocess.Popen([
+        sys.executable, str(launch), '--wait-monitor', '--stage', str(ROOT/'omniverse/scenes'/scene),
+        '--http-port', '8012' if args.ground else '8011',
+        *(['--usd-scene-delegate'] if args.ground else []), '--width', '1920', '--height', '1080',
+        '--fps', str(args.fps or (30 if args.ground else 60)), '--render-profile', 'adaptive',
+    ], env=env)
+
+
+def recover_monitor_renderer(args, folder, code, retried):
+    # Exit 75 is reserved by --wait-monitor for a native access violation.
+    # Never take over an unrelated viewer or retry a launch / login error.
+    if (code != 75 or retried or args.ground or args.resume or
+            (folder/'stop').exists() or (folder/'quit-kit').exists()):
+        return None
+    try:
+        heartbeat = folder/'kit.json'
+        if time.time()-heartbeat.stat().st_mtime >= 60:
+            return None
+        report = json.loads(heartbeat.read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(report, dict) or report.get('stage') != 'waisi.usda':
+        return None
+    if report.get('lod'):
+        # An experimental renderer must not re-enable prototype swaps on
+        # the single recovery attempt. This marker applies to this run only.
+        (folder/'disable-lod').touch()
+    focus = report.get('focus')
+    if not isinstance(focus, str) or not re.fullmatch(r'(rtg|qc|vehicle|ship)/[^\x00-\x1f]{1,128}', focus):
+        focus = ''
+    print('Kit 渲染进程异常退出，保留本次只读采集并尝试恢复一次。画面就绪后可刷新原网页。', flush=True)
+    return start_monitor_renderer(args, folder, focus=focus)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stop', action='store_true', help='Stop the local monitor adapter and clear live overlays')
@@ -1055,6 +1099,8 @@ def main():
     start = time.monotonic()
     last = -5
     launched = bool(args.resume)
+    renderer = None
+    retried = False
     try:
         while not (folder / 'stop').exists():
             elapsed = time.monotonic()-start
@@ -1087,15 +1133,7 @@ def main():
             else:
                 if not launched:
                     if snap['devices']:
-                        launch = ROOT / 'omniverse/scripts/launch_kit_webrtc.py'
-                        scene = 'waisi_monitor.usda' if args.ground else 'waisi.usda'
-                        subprocess.run([sys.executable, str(launch), '--stage',
-                                        str(ROOT/'omniverse/scenes'/scene), '--http-port','8012' if args.ground else '8011',
-                                        *(['--usd-scene-delegate'] if args.ground else []), '--width','1920',
-                                        '--height','1080','--fps',str(args.fps or (30 if args.ground else 60)),
-                                        '--render-profile','adaptive'],
-                                       env=dict(os.environ, SMARTPORT_MONITOR_DIR=str(folder),
-                                                SMARTPORT_MONITOR_CAD='0' if args.light else '1'), check=True)
+                        renderer = start_monitor_renderer(args, folder)
                         (folder/'launched').touch()
                         launched = True
                         start = time.monotonic()
@@ -1108,6 +1146,13 @@ def main():
                     tmp.replace(folder/'state.json')
                 except PermissionError:
                     pass
+                if renderer is not None and (code := renderer.poll()) is not None:
+                    renderer = recover_monitor_renderer(args, folder, code, retried)
+                    if renderer is None:
+                        if code and not (folder/'stop').exists():
+                            raise SystemExit('Kit 已退出，请检查本次会话的 kit.log。')
+                        break
+                    retried = True
                 heartbeat = folder / 'kit.json'
                 if heartbeat.exists():
                     if args.open_viewer:

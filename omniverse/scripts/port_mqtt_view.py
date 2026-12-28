@@ -46,6 +46,28 @@ def _cab_side(crane, rows):
     return best[-1] if best else None
 
 
+def _quay_offset(crane, rows):
+    """Frame the working lane from the less obstructed side of a QC."""
+    a = math.radians(crane['yaw'])
+    c, s = math.cos(a), math.sin(a)
+    gaps = {-1: math.inf, 1: math.inf}
+    for other in rows:
+        if (other['model'] != 'QC' or other['name'] == crane['name']
+                or other.get('pin') or other.get('offSurface')):
+            continue
+        dx, dy = other['x']-crane['x'], other['y']-crane['y']
+        if abs(c*dy-s*dx) < 15.:
+            along = c*dx+s*dy
+            side = -1 if along < 0 else 1
+            gaps[side] = min(gaps[side], abs(along))
+    # The original 3/4 view crosses the adjacent boom on tightly packed
+    # berths. Prefer its usual side if clear. Face more directly inshore
+    # when both sides are occupied, keeping the same subject distance.
+    side = 1 if gaps[-1] < 105. and gaps[1] > gaps[-1] else -1
+    along = min(.75, max(.08, (gaps[side]-18.)/105.))
+    return Gf.Vec3d(side*along, math.sqrt(.75**2+.62**2-along**2), .23)
+
+
 def _truck_offset(row, moving, clearance):
     # Leave space below the nearest bumper at 16:9, including the longer OTK.
     setback = 22.5 if row['model']=='OTK' else 21.
@@ -95,7 +117,7 @@ def _worker_offset(row, clearance):
     return Gf.Vec3d(0, 11., 9.)
 
 
-def view_frame(row, tool=False, *, moving=None, rtg_side=-1, clearance=None):
+def view_frame(row, tool=False, *, moving=None, rtg_side=-1, qc_offset=None, clearance=None):
     # Three-quarter views in equipment axes; forward is local +X.
     distance, target_z = {
         'QC': (147, 32), 'RTG': (49, 10.6), 'SHIP': (row.get('length',120.) * 1.35, 5),
@@ -130,7 +152,7 @@ def view_frame(row, tool=False, *, moving=None, rtg_side=-1, clearance=None):
         offset = delta / distance
     elif row['model'] == 'QC':
         # From the water (+Y), the boom reaches left above the ship.
-        offset = Gf.Vec3d(-.75, .62, .23)
+        offset = qc_offset if qc_offset is not None else Gf.Vec3d(-.75, .62, .23)
         target += rotation.TransformDir(Gf.Vec3d(0, 17, 0))
         m = row.get('motion') or {}
         contact = _qc_contact(row) if tool else None
@@ -152,6 +174,7 @@ class MonitorView:
         self.capture_tool = None
         self.previous = None
         self.cab_side = None
+        self.qc_offset = None
         self.last_motion = -math.inf
         self.motion_sample = None
         self.link = ''
@@ -164,6 +187,7 @@ class MonitorView:
         self.worker_layer = None
         self.inspected = {}
         self.fps = 0
+        self.p95_ms = 0
         self.plan_mode = 'all'
         self.transport = ''
         with Usd.EditContext(stage, stage.GetSessionLayer()):
@@ -197,7 +221,7 @@ class MonitorView:
                 yard.update(layout)
         return dict(link=self.link, focus=self.focus, transport=self.transport, streams=self.streams,
                     now=int(time.time()*1000),planMode=self.plan_mode,workers=self.workers,
-                    yard=yard, yards=self.yards, fps=self.fps, devices=[
+                    yard=yard, yards=self.yards, fps=self.fps, frameP95Ms=self.p95_ms, devices=[
             (key, row['model'], row['name'], row['good'], row.get('site'), row.get('offset'),
              row.get('number'), row.get('shift'), row.get('spacing'), row.get('pin'), row.get('source'),
              row.get('slot'), 'off_surface' if row.get('offSurface') else row.get('issue'),
@@ -330,7 +354,7 @@ class MonitorView:
             if selected is None:
                 selected = request[1]
             self.previous = None
-            self.cab_side = self.motion_sample = None
+            self.cab_side = self.qc_offset = self.motion_sample = None
             self.last_motion = -math.inf
             if self.focus == 'overview':
                 self.focus = ''
@@ -349,9 +373,11 @@ class MonitorView:
         # last camera transform, without advertising stale data as a live row.
         row = self.rows.get(self.focus, selected)
         if row is not None and not row.get('offSurface'):
-            # Lock the side once a cab is found so passing trucks cannot flip the shot.
+            # Pick once per selection. Passing trucks cannot flip a moving shot.
             if row['model']=='RTG' and self.cab_side is None and (request or new_snapshot):
-                self.cab_side = _cab_side(row, self.rows.values())
+                self.cab_side = _cab_side(row, self.rows.values()) or -1
+            if row['model']=='QC' and self.qc_offset is None:
+                self.qc_offset = _quay_offset(row, self.rows.values())
             moving = self._moving(row) if row['model'] in ROOF else None
             pose_key = tuple(row.get(k) for k in ('x','y','yaw','length','model')) + (
                 row.get('info', {}).get('deckZ'), moving, self.cab_side)
@@ -360,7 +386,7 @@ class MonitorView:
                 pose_key += tuple(row.get('motion',{}).get(k) for k in ('contact_x','contact_y','display_z','trolley_m'))
             if pose_key != self.previous:
                 matrix, center, distance = view_frame(row, tool, moving=moving, rtg_side=self.cab_side or -1,
-                                                      clearance=self.clearance)
+                                                      qc_offset=self.qc_offset, clearance=self.clearance)
                 with Usd.EditContext(self.stage, self.stage.GetSessionLayer()), Sdf.ChangeBlock():
                     self.center.Set(center)
                     self.look.Set(center)
@@ -445,6 +471,10 @@ async def capture_views(view, folder, rtgs=''):
     from omni.kit.viewport.utility import capture_viewport_to_file
     import omni.kit.app
     app = omni.kit.app.get_app()
+    if rtgs == 'roam':
+        # Run only on an explicitly armed, one-shot local renderer test.
+        from port_roam_check import capture_roaming
+        return await capture_roaming(view,folder,app,capture_viewport_to_file)
     if rtgs == 'current':
         # Opt-in render checks from a manually framed camera. Only consume
         # a request in this session, without changing the follow target.

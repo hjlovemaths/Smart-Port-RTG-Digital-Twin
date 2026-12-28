@@ -21,8 +21,17 @@ def open_hull(template):
             continue
         counts.append(n)
         indices.extend(face)
-    mesh.GetFaceVertexCountsAttr().Set(counts)
-    mesh.GetFaceVertexIndicesAttr().Set(indices)
+    normals = mesh.GetNormalsAttr().Get()
+    per_vertex = (normals and len(normals) == len(vertices)
+                  and mesh.GetNormalsInterpolation() == UsdGeom.Tokens.vertex)
+    with Sdf.ChangeBlock():
+        mesh.GetFaceVertexCountsAttr().Set(counts)
+        mesh.GetFaceVertexIndicesAttr().Set(indices)
+        if per_vertex:
+            # On repopulation Fabric expects a normal at each remaining
+            # face corner. Preserve the smooth hull's original directions.
+            mesh.GetNormalsAttr().Set(Vt.Vec3fArray([normals[i] for i in indices]))
+            mesh.SetNormalsInterpolation(UsdGeom.Tokens.faceVarying)
     # The replacement lower hull can extend to the measured tier capacity.
     template.GetChild('Hull').GetChild('UnderwaterBody').SetActive(False)
 

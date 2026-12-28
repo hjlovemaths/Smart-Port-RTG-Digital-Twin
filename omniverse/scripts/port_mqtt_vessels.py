@@ -5,20 +5,23 @@ rest of the live fleet, is centred and points along +X. Container dimensions
 stay independent of the hull scale.
 """
 from collections import defaultdict
+from bisect import bisect_right
 import math
 import time
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade, Vt
 from waigaoqiao_pavement_font import GLYPHS, lettering, stroke_quads
-from port_mqtt_ship_grid import (BRIDGE_Y, BRIDGE_HALF, PITCH, StationFit, anchors,
-                                 stations, structural_grid)
-from port_mqtt_hatches import HatchLog
+from port_mqtt_ship_grid import (BRIDGE_Y, PITCH, StationFit, anchors,
+                                 stations, structural_grid, paired_bays)
+from port_mqtt_hatches import HatchLog, cover_layout
 from port_mqtt_water import WaterCut, mount_liner, open_hull
 
 
 MODELS = '/World/PortPopulation/Models'
 ASSETS = '/WaisiLiveVesselAssets'
 PAINTS = ('weathered_blue', 'oxide_red', 'warm_gray', 'faded_teal', 'sand_yellow', 'dark_navy')
+BOX_PROTOTYPES = tuple(f'C{feet}_{paint}' for feet in (20,40) for paint in PAINTS)
+BOX_INDEX = {name:i for i,name in enumerate(BOX_PROTOTYPES)}
 WATER = -5.4
 # Measured parallel to /World/WaigaoqiaoProjectRails. The shorter barge
 # berths are on the landward face of the pier, in the sheltered water.
@@ -148,6 +151,18 @@ def _hold_levels(row):
     return levels if 1<=levels<=12 else 5
 
 
+def _row_grid(row,structure):
+    rows = int(_num(row['info'].get('vslDeckmaxrows')))
+    centered = {bay: 0 in group for bay,group in structure.items() if group}
+    for slot in (*(row.get('slots') or ()),*(row.get('plannedSlots') or ())):
+        if _num(slot.get('row'),-1) == 0:
+            bay = int(_num(slot.get('bay')))
+            for cell in ((bay,) if bay%2 else (bay-1,bay+1)):
+                centered.setdefault(cell,True)
+    spacing = max(2.44,min(2.53,row['info']['shipWidthUsed']/max(1,rows)))
+    return rows,centered,spacing
+
+
 def _layout(row, centers=None, *, below=None):
     """Separate hold inventory from deck stock and from loading forecasts."""
     info = row['info']
@@ -163,13 +178,12 @@ def _layout(row, centers=None, *, below=None):
         paired = {int(_num(s.get('bay'))) for s in (*slots,*plans)}
         grid = structural_grid(row, paired)
         centers = grid[0] if grid else _bays(structure, row['length'], paired)
-    rows = int(_num(info.get('vslDeckmaxrows')))
+    rows,centered,spacing = _row_grid(row,structure)
     tiers = int(_num(info.get('vslDeckmaxtiers')))
-    centered = any(0 in group for group in structure.values()) or rows % 2 == 1
-    if not structure:
-        centered = centered or any(_num(s.get('row'), -1) == 0 for s in (*slots, *plans))
+    # A narrow bow can have row 00 while the wider bays of the same
+    # vessel straddle the centreline. Keep both halves of a long box on
+    # one transverse grid. Use the ship-wide count only without bay data.
     width = info['shipWidthUsed']
-    spacing = max(2.44, min(2.53, width / max(1, rows)))
     z0 = info['deckZ'] - WATER
     levels = _hold_levels(row) if below is not None else 0
     containers, outlines, hold = [], [], 0
@@ -207,10 +221,14 @@ def _layout(row, centers=None, *, below=None):
                 if (depth > 0 and level >= depth) or (tiers > 0 and level >= tiers):
                     valid = False
                     break
-            if not valid or (not centered and pos == 0):
+            grids = {centered[cell] for cell in cells if cell in centered}
+            if not valid or len(grids)>1:
+                continue
+            has_zero = next(iter(grids),rows%2 == 1)
+            if not has_zero and pos == 0:
                 continue
             # Looking toward the bow, odd numbers are starboard, even port.
-            offset = (pos + 1) // 2 - (0 if centered else .5)
+            offset = (pos + 1) // 2 - (0 if has_zero else .5)
             x = (-1 if pos % 2 else 1) * offset * spacing
             if abs(x) + 1.219 > width / 2 + .05:
                 continue
@@ -226,26 +244,46 @@ def _paint(location):
 
 
 def _boxes(stage, path, boxes, colors):
-    """Use the Waisi container meshes in a single instancer per vessel."""
-    inst = UsdGeom.PointInstancer.Define(stage, path)
-    targets, indices, points, scales, ids = {}, [], [], [], []
+    """Keep one palette per occupied deck. Publish matching instance arrays together."""
+    inst = UsdGeom.PointInstancer.Get(stage,path)
+    if not inst:
+        inst = UsdGeom.PointInstancer.Define(stage,path)
+        parent = UsdGeom.Scope.Define(stage,path+'/Prototypes').GetPath()
+        targets = [parent.AppendChild(name) for name in BOX_PROTOTYPES]
+        # Compose the shared Waisi meshes in one pass. A new size or colour
+        # must never change the relationship while Fabric is drawing a lift.
+        layer = stage.GetSessionLayer()
+        with Sdf.ChangeBlock():
+            for target in targets:
+                spec = Sdf.CreatePrimInLayer(layer,target)
+                spec.specifier = Sdf.SpecifierDef
+                spec.referenceList.prependedItems = [Sdf.Reference('',MODELS+'/'+target.name)]
+        inst.CreatePrototypesRel().SetTargets(targets)
+    indices,points,scales,ids = [],[],[],[]
+    xmin = ymin = zmin = math.inf
+    xmax = ymax = zmax = -math.inf
     for x, y, z, size, location in boxes:
         colour = colors.get(location) or _paint(location)
-        name = f'C{min(size, 40)}_{colour}'
-        if name not in targets:
-            proto = stage.DefinePrim(path + '/Prototypes/' + name)
-            proto.GetReferences().AddInternalReference(MODELS + '/' + name)
-            targets[name] = (len(targets), proto.GetPath())
-        indices.append(targets[name][0])
+        indices.append(BOX_INDEX[f'C{min(size,40)}_{colour}'])
         points.append((x, y, z))
         ids.append(location)
         scales.append((1., 1.125 if size == 45 else 1., 1.))
-    inst.CreatePrototypesRel().SetTargets([target for _, target in targets.values()])
-    inst.CreatePositionsAttr(points)
-    inst.CreateProtoIndicesAttr(indices)
-    inst.CreateIdsAttr(ids)
-    inst.CreateScalesAttr(scales)
-    inst.CreateExtentAttr(inst.ComputeExtentAtTime(Usd.TimeCode.Default(), Usd.TimeCode.Default()))
+        # The unrotated library meshes are centred on their floor. Avoid
+        # walking all referenced CAD subtrees to rediscover these bounds.
+        half = HALF_LENGTH[size]
+        xmin,xmax = min(xmin,x-1.219),max(xmax,x+1.219)
+        ymin,ymax = min(ymin,y-half),max(ymax,y+half)
+        zmin,zmax = min(zmin,z),max(zmax,z+BOX_HEIGHT)
+    extent = [(xmin,ymin,zmin),(xmax,ymax,zmax)]
+    arrays = ((inst.GetPositionsAttr(),Vt.Vec3fArray(points)),
+              (inst.GetProtoIndicesAttr(),Vt.IntArray(indices)),
+              (inst.GetIdsAttr(),Vt.Int64Array(ids)),
+              (inst.GetScalesAttr(),Vt.Vec3fArray(scales)),
+              (inst.GetExtentAttr(),Vt.Vec3fArray(extent)))
+    writes = [(attr,value) for attr,value in arrays if attr.Get()!=value]
+    with Sdf.ChangeBlock():
+        for attr,value in writes:
+            attr.Set(value)
 
 
 def _outlines(stage, path, slots, color=(1., .5, .015), *, occupied=False, active=False):
@@ -260,6 +298,13 @@ def _outlines(stage, path, slots, color=(1., .5, .015), *, occupied=False, activ
             for bit in (1, 2, 4):
                 if not i & bit:
                     points.extend((vertex, vertices[i + bit]))
+    curves = UsdGeom.BasisCurves.Get(stage,path)
+    if curves:
+        vertices,counts = curves.GetPointsAttr(),curves.GetCurveVertexCountsAttr()
+        with Sdf.ChangeBlock():
+            counts.Set([2]*(len(points)//2))
+            vertices.Set(points)
+        return
     curves = _segments(stage,path,points,color)
     if not occupied:
         curves.GetWidthsAttr().Set([.095 if active else .043])
@@ -303,7 +348,85 @@ def _lettering(stage, path, text):
         mesh.CreatePointsAttr(points)
         mesh.CreateFaceVertexCountsAttr([4] * (len(points) // 4))
         mesh.CreateFaceVertexIndicesAttr(list(range(len(points))))
-        mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.constant).Set([(.96, .97, .99)])
+        mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.uniform).Set([(.96, .97, .99)]*(len(points)//4))
+
+
+def _remove_template_numbers(stage, path):
+    """Remove just the side-number quads baked by build_waisi_vessel_detail."""
+    mesh = UsdGeom.Mesh.Get(stage,path+'/Geometry/Enamel')
+    if not mesh:
+        return
+    points = mesh.GetPointsAttr().Get()
+    labels = {i for i,(x,y,z) in enumerate(points)
+              if 29<y<204 and abs(z-7.49)<.41 and abs(abs(x)-20.277-(z-7.49)*.03037)<.0001}
+    if not labels:
+        return
+    sizes = mesh.GetFaceVertexCountsAttr().Get()
+    indices = mesh.GetFaceVertexIndicesAttr().Get()
+    colors = mesh.GetDisplayColorAttr().Get()
+    if len(colors)!=len(sizes):
+        return
+    counts,ids,paint = [],[],[]
+    offset = 0
+    for n,color in zip(sizes,colors):
+        face = indices[offset:offset+n]
+        offset += n
+        if n==4 and all(i in labels for i in face):
+            continue
+        counts.append(n)
+        ids.extend(face)
+        paint.append(color)
+    with Sdf.ChangeBlock():
+        mesh.GetFaceVertexCountsAttr().Set(counts)
+        mesh.GetFaceVertexIndicesAttr().Set(ids)
+        mesh.GetDisplayColorAttr().Set(paint)
+
+
+def _hull_beam(stage, body):
+    """Interpolate the authored upper rail of the hull, including its taper."""
+    shell = UsdGeom.Mesh.Get(stage,body+'/CAD/Hull/ContinuousTopsides')
+    profile = sorted((y,x) for x,y,z in shell.GetPointsAttr().Get() if x>0 and z>9.35) if shell else []
+    def at(y):
+        if len(profile)<2:
+            return 20.3
+        i = max(1,min(len(profile)-1,bisect_right(profile,(y,math.inf))))
+        a,w = profile[i-1]
+        b,v = profile[i]
+        return w+(v-w)*max(0.,min(1.,(y-a)/(b-a))) if b>a else w
+    return at
+
+
+def _bay_numbers(deck, length, beam):
+    """Label the actual longitudinal stations on both sides of the hull."""
+    path = deck.path+'/Body/LiveBayNumbers'
+    points = []
+    labels = []
+    if deck.row.get('structure'):
+        # Use one long number for an intact pair. Show odd numbers where
+        # the pairing is unknown, rather than guessing a long station.
+        pairs = {b for b in deck.pairs if not ({b-2,b+2} & deck.pairs)
+                 and (not deck.fit or b<deck.fit.between[1])}
+        odd = {b for b in deck.centers if b%2 and b-1 not in pairs and b+1 not in pairs}
+        for bay in sorted(pairs | odd):
+            y = deck.centers[bay]*248/length
+            labels.append(bay)
+            for face in lettering(f'{bay:02}',.79):
+                for side in (-1,1):
+                    for dy,dz in face:
+                        station = y+side*dy
+                        x = beam(station)*(20.277+dz*.03037)/20.3
+                        points.append((side*x,station,7.49+dz))
+    if not points and not deck.stage.GetPrimAtPath(path):
+        return
+    mesh = UsdGeom.Mesh.Define(deck.stage,path)
+    mesh.CreateSubdivisionSchemeAttr('none')
+    mesh.CreateDoubleSidedAttr(True)
+    mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.constant).Set([(.94,.96,.97)])
+    mesh.GetPrim().CreateAttribute('smartPort:bays', Sdf.ValueTypeNames.IntArray).Set(labels)
+    with Sdf.ChangeBlock():
+        mesh.GetPointsAttr().Set(points)
+        mesh.GetFaceVertexCountsAttr().Set([4]*(len(points)//4))
+        mesh.GetFaceVertexIndicesAttr().Set(list(range(len(points))))
 
 
 class _Deck:
@@ -329,31 +452,31 @@ class _Deck:
         self.taken_hold = {}
         self.covers = []
         self.obstacles = ()
+        self.drawn = {}
+        self.invisible = {}
+        self.panels_dirty = True
+        self.support = {}
+        self.footprints = {}
 
     def mount_hatches(self, body, panels, width, length):
         """Keep the hull instanced, but give each ship its own hatch visibility."""
-        self.openings.clear()
+        self.panels_dirty = False
+        self.footprints.clear()
+        beam = _hull_beam(self.stage,body)
+        _bay_numbers(self,length,beam)
         self.covers.clear()
-        self.hatches.mount((width,length,self.bridge_y,len(panels)))
         sx,sy,sz = width/40.6,length/248,(self.row['info']['deckZ']-WATER)/9.525
         self.obstacles = [(x*sx,self.bridge_y+dy*sy,hw*sx,hl*sy,WATER+top*sz,label)
                           for label,x,dy,hw,hl,top in HOUSE]
         if not panels:
             return
+        if self.centers:
+            panels = list(cover_layout(self,width,length,beam))
+        self.hatches.mount((width,length,self.bridge_y,len(panels),self.row_count,tuple(sorted(self.centered.items()))))
         path = self.path + '/Body/Hatches'
         inst = UsdGeom.PointInstancer.Define(self.stage, path)
         targets, points, scales, indices = {}, [], [], []
         for point, scale, finish in panels:
-            if self.fit:
-                # Map the two cover runs around the new house, including the
-                # coamings. Their contact rectangles use the same transform.
-                center = self.bridge_y*248/length
-                fore = point[1]<BRIDGE_Y
-                origin = 12. if fore else 231.
-                edge = -BRIDGE_HALF if fore else BRIDGE_HALF
-                factor = (center+edge-origin)/(BRIDGE_Y+edge-origin)
-                point = Gf.Vec3d(point[0],origin+(point[1]-origin)*factor,point[2])
-                scale = Gf.Vec3f(scale[0],scale[1]*factor,scale[2])
             if finish not in targets:
                 cube = UsdGeom.Cube.Define(self.stage, path + '/' + finish)
                 cube.CreateSizeAttr(1.)
@@ -375,7 +498,43 @@ class _Deck:
 
     def cover_ids(self, x, y, size):
         return (i for i,(cx,cy,hw,hl) in enumerate(self.covers)
-                if abs(cx-x) < hw+1.3 and abs(cy-y) < hl+HALF_LENGTH[size]+.1)
+                if abs(cx-x) < hw+1.219 and abs(cy-y) < hl+HALF_LENGTH[size])
+
+    def candidates(self,size):
+        if size==20:
+            return (b for b in self.centers if b%2)
+        return iter(self.pairs)
+
+    def row_center(self,bay,x):
+        centered = self.centered.get(bay if bay%2 else bay-1,self.row_count%2==1)
+        offset = 0. if centered else .5
+        return (round(x/self.spacing-offset)+offset)*self.spacing
+
+    def station(self, x, y, size, hint):
+        """Only guide the along-quay axis. Never infer an inventory change."""
+        if not self.fit or self.row['info'].get('berthHeld') or hint.get('count',1)!=1:
+            return
+        u,v = self.local(x,y)
+        slot = str(hint.get('slot') or '')
+        if slot:
+            if (not slot.isascii() or not slot.isdigit() or len(slot) not in (6,7)
+                    or hint.get('schedule')!=self.call or hint.get('size',size)!=size):
+                return
+            bay = int(slot)//10000
+            if (bay not in self.centers or bool(bay%2)!=(size==20)
+                    or (hint.get('type')=='DSCH' and int(slot) not in self.boxes and int(slot) not in self.below)):
+                return
+        else:
+            nearby = [b for b in self.candidates(size)
+                      if b in self.stock_bays and abs(self.centers[b]-v)<PITCH/2]
+            if len(nearby)!=1:
+                return
+            bay = nearby[0]
+        shift = v-self.centers[bay]
+        limit = PITCH+.25 if slot and size>=40 else PITCH/2+.05
+        if abs(shift)>limit or self.bridge_at(u,self.centers[bay],size):
+            return
+        return bay,shift
 
     def record_hatch(self, footprint, row, reason, bay=None):
         if self.hatches.observe(self,footprint,row['plc']['received'],reason,row['name'],bay):
@@ -423,8 +582,14 @@ class _Deck:
         self.c, self.s = math.cos(math.radians(row['yaw'])), math.sin(math.radians(row['yaw']))
         self.origin = row['length'] * 120 / 248
         # Freeze the geometry across changing cargo/queues for this call.
-        geometry = (row['length'], row.get('structure'))
+        geometry = (row['length'], row.get('structure'),row['info']['shipWidthUsed'],
+                    row['info'].get('vslDeckmaxrows'))
         if geometry != self.grid:
+            structure = {int(_num(b.get('bayNo'))):{int(_num(j.get('rowNo'),-1))
+                         for j in b.get('vesselRowDTOs') or ()} for b in row.get('structure') or ()}
+            self.row_count,self.centered,self.spacing = _row_grid(row,structure)
+            self.row_reach = {bay:((max(group)+1)//2-(0. if self.centered[bay] else .5))
+                              *self.spacing+1.219 for bay,group in structure.items() if group}
             paired = {int(_num(b.get('bay'))) for key in ('slots','plannedSlots') for b in row.get(key) or ()}
             grid = structural_grid(row, paired)
             self.fit = None
@@ -437,15 +602,19 @@ class _Deck:
                 bays = {bay for b in row.get('structure') or () if 0 < (bay := int(_num(b.get('bayNo')))) < 200}
                 self.centers = _bays(bays, row['length'], paired)
             self.grid = geometry
+            self.pairs = paired_bays(self.centers)
+            self.panels_dirty = True
             self.cargo = None
         targets = anchors(row,now)
         if self.fit and not (self.openings or self.hidden or self.placed or self.observed_hold or self.taken_hold):
             if self.fit.observe(self,observed,targets,now):
                 self.cargo = None
+                self.panels_dirty = True
         info = row['info']
         info['bridgeBetween'] = self.fit.between if self.fit else None
         info['bayAdjustments'] = dict(self.fit.fitted) if self.fit else {}
-        self.focus_slots = frozenset((slot,crane) for crane,slot in targets.items())
+        self.focus_slots = frozenset((slot,crane) for crane,slot in targets.items()
+            if info['liftHints'][crane].get('type')=='LOAD')
 
     def sync(self, row, cargo, mode):
         self.plan_mode = mode
@@ -484,6 +653,36 @@ class _Deck:
         self.publish()
         self.cargo = cargo
 
+    def _publish_boxes(self, child, boxes, colors):
+        # A new inventory timestamp or crane assignment can leave every
+        # physical box in exactly the same place.
+        path = self.path+child
+        if boxes:
+            state = tuple(boxes),dict(colors)
+            if state != self.drawn.get(child):
+                _boxes(self.stage,path,boxes,colors)
+                self.drawn[child] = state
+        elif self.drawn.pop(child,None):
+            self.invisible.pop(child,None)
+            self.stage.RemovePrim(path)
+
+    def _publish_lines(self, child, boxes, color, **style):
+        path = self.path+child
+        if boxes:
+            geometry = tuple(boxes)
+            if geometry != self.drawn.get(child):
+                _outlines(self.stage,path,geometry,color,**style)
+                self.drawn[child] = geometry
+        elif self.drawn.pop(child,None):
+            self.stage.RemovePrim(path)
+
+    def _mask_ids(self, child, ids):
+        if ids == self.invisible.get(child,set()):
+            return
+        inst = UsdGeom.PointInstancer.Get(self.stage,self.path+child)
+        inst.GetInvisibleIdsAttr().Set(Vt.Int64Array(sorted(ids)))
+        self.invisible[child] = frozenset(ids)
+
     def publish_hold(self):
         # No pending LOAD targets in this instancer. Observed transfers use
         # a separate count and a cyan outline until the catalogue catches up.
@@ -491,19 +690,17 @@ class _Deck:
             if code in self.below or any(_same_cell(b,a) for a in self.below.values()):
                 del self.observed_hold[code]
         self.taken_hold = {k:hit for k,hit in self.taken_hold.items() if k in self.below or k in self.observed_hold}
-        available = [b for b in self.below.values() if b[4] not in self.taken_hold]
+        available = len(self.below)-len(self.below.keys() & self.taken_hold.keys())
         pending = [b for b in self.observed_hold.values() if b[4] not in self.taken_hold]
         with Usd.EditContext(self.stage,self.stage.GetSessionLayer()):
-            for child in ('/HoldContainers','/HoldObserved'):
-                if self.stage.GetPrimAtPath(self.path+child):
-                    self.stage.RemovePrim(self.path+child)
-            boxes = available+pending
+            # Preserve slot IDs, positions and prototype indices through a
+            # pickup and its possible cancellation. Only the mask changes.
+            boxes = [*self.below.values(),*self.observed_hold.values()] if available or pending else []
+            self._publish_boxes('/HoldContainers',boxes,{k:'warm_gray' for k in self.observed_hold})
             if boxes:
-                _boxes(self.stage,self.path+'/HoldContainers',boxes,
-                       {k:'warm_gray' for k in self.observed_hold})
-            if pending:
-                _outlines(self.stage,self.path+'/HoldObserved',pending,(.05,.9,1.),occupied=True)
-        self.counts.update(holdRendered=len(available),holdEstimated=len(pending))
+                self._mask_ids('/HoldContainers',self.taken_hold.keys())
+            self._publish_lines('/HoldObserved',pending,(.05,.9,1.),occupied=True)
+        self.counts.update(holdRendered=available,holdEstimated=len(pending))
         self.row['info'].update(self.counts)
 
     def hold_overlaps(self, x, y, size):
@@ -528,7 +725,7 @@ class _Deck:
 
     def land_inside(self, footprint, height):
         u,v,size = footprint
-        bay = min((k for k in self.centers if bool(k%2)==(size==20)),
+        bay = min(self.candidates(size),
                   key=lambda b:abs(self.centers[b]-v),default=None)
         if (bay is None or abs(self.centers[bay]-v)>PITCH/2+.25
                 or (self.fit and bay>=self.fit.between[1])):
@@ -558,13 +755,18 @@ class _Deck:
 
     def publish(self):
         self.cells.clear()
-        for x, y, z, size, code in self.boxes.values():
+        self.support.clear()
+        self.stock_bays = {code//10000 for code in self.boxes.keys() | self.below.keys()}
+        footprints = self.footprints
+        for code,(x,y,_,size,_) in self.boxes.items():
+            key = x,y,size
+            if key not in footprints:
+                footprints[key] = tuple(self.cover_ids(x,y,size))
+            for panel in footprints[key]:
+                self.support.setdefault(panel,set()).add(code)
             self.cells[math.floor(x/3), math.floor(y/8)].append(code)
         with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
-            if self.stage.GetPrimAtPath(self.path + '/Containers'):
-                self.stage.RemovePrim(self.path + '/Containers')
-            if self.boxes:
-                _boxes(self.stage, self.path + '/Containers', self.boxes.values(), self.colors)
+            self._publish_boxes('/Containers',self.boxes.values(),self.colors)
         self.show_plans(force=True)
         self.mask()
 
@@ -583,13 +785,9 @@ class _Deck:
                     normal.append(box)
         with Usd.EditContext(self.stage,self.stage.GetSessionLayer()):
             for child, boxes in (('/PlannedLoads',normal),('/ActiveLoads',active)):
-                path = self.path+child
-                if self.stage.GetPrimAtPath(path):
-                    self.stage.RemovePrim(path)
-                if boxes:
-                    highlight = child=='/ActiveLoads'
-                    _outlines(self.stage,path,boxes,(1.,.78,.04) if highlight else (.85,.49,.065),
-                              active=highlight)
+                highlight = child=='/ActiveLoads'
+                self._publish_lines(child,boxes,(1.,.78,.04) if highlight else (.85,.49,.065),
+                                    active=highlight)
         self.plan_version = version
         self.counts.update(planRendered=len(normal)+len(active),activePlans=len(active),planMode=self.plan_mode)
 
@@ -611,21 +809,27 @@ class _Deck:
                 continue
             cut.update(b[4] for b in self.overlaps(x,y,size))
             panels.update(self.cover_ids(x,y,size))
+        # Keep both ends of each visible stack supported. An inferred open
+        # observation is retained, but cannot delete a panel under cargo.
+        # A temporary cutaway removes only the intersecting stack above.
+        occupied = {i for i in panels if any(code not in hidden and code not in cut
+                    for code in self.support.get(i,()))}
+        panels.difference_update(occupied)
+        if occupied:
+            protected = {bay for (bay,i),event in self.hatches.panels.items()
+                         if i in occupied and event['open']}
+            hatches = [dict(event,supportRetained=True) if event['bay'] in protected else event
+                       for event in hatches]
+        self.counts['protectedPanels'] = len(occupied)
         self.counts.update(deckRendered=len(self.boxes)-len(hidden),
                            cutawayCount=len(cut),hatches=hatches,
                            deckEstimated=sum(k not in self.hidden for k in self.placed))
         self.row['info'].update(self.counts)
         with Usd.EditContext(self.stage, self.stage.GetSessionLayer()):
             if self.boxes:
-                inst = UsdGeom.PointInstancer.Get(self.stage, self.path + '/Containers')
-                ids = inst.GetInvisibleIdsAttr()
-                if set(ids.Get() or ()) != hidden | cut:
-                    ids.Set(Vt.Int64Array(sorted(hidden | cut)))
+                self._mask_ids('/Containers',hidden|cut)
             if self.covers:
-                covers = UsdGeom.PointInstancer.Get(self.stage, self.path + '/Body/Hatches')
-                ids = covers.GetInvisibleIdsAttr()
-                if set(ids.Get() or ()) != panels:
-                    ids.Set(Vt.Int64Array(sorted(panels)))
+                self._mask_ids('/Body/Hatches',panels)
 
     def local(self, x, y):
         # Device root translates and rotates after fleet.sync, so use the
@@ -800,6 +1004,7 @@ class VesselFleet:
         self.stage = stage
         self.layer = None
         self.cache = {}
+        self.dormant = {}
         self.pending = {}
         self.plan_mode = 'all'
         self.observed = {}
@@ -843,6 +1048,7 @@ class VesselFleet:
             if self.stage.GetPrimAtPath('/WaisiShipAssets/Fittings'):
                 detail = self.stage.DefinePrim(path + '/MarineDetails')
                 detail.GetReferences().AddInternalReference('/WaisiShipAssets/Fittings')
+                _remove_template_numbers(self.stage,path+'/MarineDetails')
 
     def _hull(self, deck, length):
         """Instance a variant with the house and its fittings shifted together."""
@@ -888,6 +1094,22 @@ class VesselFleet:
                         self.observed.pop(crane,None)
                     assigned.add(crane)
 
+    def hide_idle(self, path):
+        """Remove an idle hull from all contact and water queries during a gap."""
+        path = str(path)
+        deck = self.cache.get(path)
+        # Only reuse an identified call with no local decisions to reconcile.
+        # Active transfers follow the normal release/forget path.
+        if (not deck or not deck.call or deck.row['info'].get('cranes')
+                or deck.placed or deck.hidden or deck.outlined or deck.openings
+                or deck.hatches.panels or deck.observed_hold or deck.taken_hold):
+            return False
+        hull = self.stage.GetPrimAtPath(deck.path)
+        if not hull or any(child.GetName().startswith('Release_') for child in hull.GetChildren()):
+            return False
+        self.dormant[path] = self.cache.pop(path)
+        return True
+
     def sync(self, path, row):
         if self.layer is None:
             self._prepare()
@@ -897,6 +1119,10 @@ class VesselFleet:
         name = info.get('vesselEnName') or info.get('vslEnname') or row['name']
         call = str(info.get('scheduleId') or info.get('vbtScdId') or '')
         deck = self.cache.get(path)
+        if not deck and path in self.dormant:
+            previous = self.dormant.pop(path)
+            if previous.call == call:
+                deck = self.cache[path] = previous
         if not deck or deck.call != call:
             deck = self.cache[path] = _Deck(self.stage, path, call)
             prior = self.pending.pop(path, None)
@@ -926,12 +1152,18 @@ class VesselFleet:
                 cad = self.stage.DefinePrim(base + '/Body/CAD')
                 cad.GetReferences().AddInternalReference(self._hull(deck,length))
                 cad.SetInstanceable(True)
+                deck.drawn.clear()
+                deck.invisible.clear()
+                deck.openings.clear()
                 deck.mount_hatches(base + '/Body', self.panels, width, length)
                 if self.panels:
                     mount_liner(self.stage,base,width,length,info['deckZ']-WATER,
                                 deck.hold_floor-WATER,MODELS+'/Vessel')
                 _lettering(self.stage, base + '/Body/Name', name)
                 deck.hull = hull
+        elif deck.panels_dirty:
+            with Usd.EditContext(self.stage,self.stage.GetSessionLayer()):
+                deck.mount_hatches(deck.path+'/Body',self.panels,width,length)
         deck.sync(row, cargo, self.plan_mode)
 
     def update_water(self):
@@ -942,7 +1174,7 @@ class VesselFleet:
     def _decks(self, ship):
         return (d for d in self.cache.values() if ship is None or d.row['name'] == ship)
 
-    def work_deck(self, x, y, size, crane, hint):
+    def work_deck(self, x, y, size, crane, hint, *, margin=1.3):
         """Resolve a single current call. An outer row may overhang the hatch."""
         matches = []
         for deck in self._decks(hint.get('ship')):
@@ -952,9 +1184,9 @@ class VesselFleet:
                     or crane not in info.get('cranes', ())):
                 continue
             u,v = deck.local(x,y)
-            if abs(u)>info['shipWidthUsed']/2+1.3 or abs(v-deck.origin)>deck.row['length']/2:
+            if abs(u)>info['shipWidthUsed']/2+margin or abs(v-deck.origin)>deck.row['length']/2:
                 continue
-            inside = not deck.bridge_at(u,v,size) and abs(u)+1.219 <= info['shipWidthUsed']/2 and any(
+            inside = (not deck.fit or v<deck.bridge_y) and not deck.bridge_at(u,v,size) and abs(u)+1.219 <= info['shipWidthUsed']/2 and any(
                 abs(u-cx) <= hw+.15 and abs(v-cy) <= hl+.15 for cx,cy,hw,hl in deck.covers if hl > .15)
             matches.append((deck,(u,v,size) if inside else None))
         return matches[0] if len(matches) == 1 else (None, None)
@@ -1011,6 +1243,7 @@ class VesselFleet:
 
     def forget(self, path):
         path = str(path)
+        self.dormant.pop(path, None)
         deck = self.cache.pop(path, None)
         # Remember placements and cover observations, never USD objects.
         # A short gap in berth telemetry must not undo a PLC release.
@@ -1025,9 +1258,10 @@ class VesselFleet:
         if self.layer:
             session = self.stage.GetSessionLayer()
             with Usd.EditContext(self.stage, session):
-                for path in self.cache:
+                for path in self.cache.keys() | self.dormant.keys():
                     self.stage.RemovePrim(path + '/Vessel')
             session.subLayerPaths.remove(self.layer.identifier)
             self.layer = None
         self.cache.clear()
+        self.dormant.clear()
         self.pending.clear()

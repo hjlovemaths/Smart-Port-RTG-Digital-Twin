@@ -1,7 +1,7 @@
 """Read-only calibration and freshness checks, without USD or a broker."""
 import unittest
 
-from omniverse.scripts.port_mqtt_motion import feedback
+from omniverse.scripts.port_mqtt_motion import GantryRun, feedback
 
 
 class MotionTests(unittest.TestCase):
@@ -46,3 +46,27 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(feedback(row, 1)['state'], 'ready')
         row['plc']['invalid'].append('ADDR_MHOISTPOS')
         self.assertEqual(feedback(row, 1)['state'], 'invalid')
+
+    def test_travel_uses_one_deadline_and_never_predicts_another_fix(self):
+        row = dict(self.row('RTG', ADDR_MTROLLEYPOS=40, ADDR_MHOISTPOS=1400,
+                            ADDR_MH_SPR_LOCK_SEA=1, ADDR_MH_SPR_LANDED_SEA=2),
+                   x=1.2, y=.9, yaw=37., info={'mgRunning': '1'})
+        old = dict(row, x=0., y=0.)
+        run = GantryRun.plan(old, row, 1.)
+        self.assertEqual(run.sample(.9), (0., 0.))
+        self.assertAlmostEqual(run.duration, .6)
+        x, y = run.sample(1.3)
+        self.assertAlmostEqual(x, .6)
+        self.assertAlmostEqual(y, .45)
+        self.assertIs(GantryRun.plan(dict(old, x=x, y=y), row, 1.3, run), run)
+        self.assertEqual(run.sample(2.), (1.2, .9))
+        for changed in (dict(site='Yard_1C'), dict(pin=True), dict(x=10.),
+                        dict(info={'mgRunning': 0}), dict(alignedBay=18), dict(dockingBay=18),
+                        dict(info={'mgRunning': '1', 'trackingState':'stale'})):
+            self.assertIsNone(GantryRun.plan(old, dict(row, **changed), 1.))
+        self.assertIsNone(GantryRun.plan(old, row, 4.))
+        self.assertIsNone(GantryRun.plan(dict(old, motion={'load':'yard'}), row, 1.))
+        for flag in ('ADDR_MH_SPR_LOCK_SEA', 'ADDR_MH_SPR_LANDED_SEA'):
+            changed = dict(row['plc']['values'])
+            changed[flag] = 3 - changed[flag]
+            self.assertIsNone(GantryRun.plan(old, dict(row, plc=dict(row['plc'], values=changed)), 1.))

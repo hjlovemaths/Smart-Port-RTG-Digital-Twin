@@ -128,6 +128,11 @@ def test_ground_markers_follow_fixes_and_expire_in_session_only(scene, monkeypat
         assert markers[key]['position']['longitude'] == pytest.approx(FIX['longitude'], abs=1e-6)
     model = layer.transforms[key].GetPrim()
     assert model.IsInstance()
+    from pxr import UsdGeom
+    ring = UsdGeom.Mesh(model.GetPrototype().GetChild('Fix'))
+    color = ring.GetDisplayColorPrimvar()
+    assert color.GetInterpolation() == UsdGeom.Tokens.uniform
+    assert len(color.Get()) == len(ring.GetFaceVertexCountsAttr().Get()) == 32
     for part in ('', '/Helmet', '/Vest', '/Fix'):
         assert monitor_key(stage, str(model.GetPath())+part) == key
     with patch('port_mqtt_view.time.time', return_value=NOW):

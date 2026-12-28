@@ -187,6 +187,8 @@ class Survey:
                 row = dict(row, **row['display'])
                 if row.get('model') in ('ITK','OTK') and 'yaw' in observed:
                     row['_roadFix'] = observed['x'],observed['y'],observed['yaw']
+                if row.get('model')=='AIV' and row.get('quay'):
+                    row['_quayFix'] = observed['x'],observed['y']
                 if row.get('pin') or not row.get('source'):
                     row['good'] = False
             # Identify yard traffic without snapping trucks to RTG rails.

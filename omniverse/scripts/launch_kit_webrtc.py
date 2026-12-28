@@ -146,6 +146,8 @@ def main() -> int:
     parser.add_argument("--signal-port", type=int, default=49100)
     parser.add_argument("--stream-port", type=int, default=47998)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--wait-monitor", action="store_true",
+                        help="Report the exit of this specific Kit child to its read-only collector")
     args = parser.parse_args()
     if args.sim2real_only:
         if (args.stage or args.live_twin or args.iecs_primary or args.start_edge_fleet
@@ -171,6 +173,8 @@ def main() -> int:
     if any(not 1 <= port <= 65535 for port in (args.http_port, args.signal_port, args.stream_port)):
         parser.error("Ports must be between 1 and 65535")
     monitor = bool(os.environ.get("SMARTPORT_MONITOR_DIR"))
+    if args.wait_monitor and not monitor:
+        parser.error("--wait-monitor requires a monitor session")
     command = build_command(args.kit_root.resolve(), args.width, args.height, args.fps,
                             args.http_port, args.signal_port, args.stream_port,
                             render_profile=args.render_profile, iecs_primary=args.iecs_primary,
@@ -228,6 +232,10 @@ def main() -> int:
               "status_path": str(status_path)}
     environment = dict(os.environ, SMARTPORT_HEADLESS_CONFIG=json.dumps(config),
                        SMARTPORT_IECS_VEHICLE_TYPE=iecs_vehicle_type)
+    # The authenticated viewer can connect before the viewport is registered.
+    environment['SMARTPORT_MONITOR_ROAM'] = '1' if (
+        monitor and stage_name == 'waisi.usda' and environment.get('SMARTPORT_MONITOR_CAD') == '1'
+    ) else '0'
     with (run_dir / "kit.log").open("wb") as log:
         process = subprocess.Popen(command, cwd=Path(command[0]).parents[1], env=environment,
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -236,7 +244,14 @@ def main() -> int:
               "log": str(run_dir / "kit.log"), "status": str(status_path)}
     (PROJECT_ROOT / ".cache/webrtc-headless/latest.json").write_text(
         json.dumps(result, indent=2), encoding="utf-8")
-    print(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2), flush=True)
+    if args.wait_monitor:
+        # Keep the original process handle. A port check or a stale pid
+        # cannot distinguish a native renderer crash from a manual stop.
+        code = process.wait()
+        if code & 0xffffffff == 0xc0000005:  # Windows STATUS_ACCESS_VIOLATION
+            return 75
+        return 1 if code else 0
     return 0
 
 

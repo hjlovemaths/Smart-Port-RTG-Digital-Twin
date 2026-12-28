@@ -1,4 +1,4 @@
-import {createSceneInspector} from './smartport-device-map.js?v=17';
+import {createSceneInspector} from './smartport-device-map.js?v=19';
 
 // Model-view controls run before the SDK's document handlers, including when
 // its transparent cursor layer (rather than the video) receives the event.
@@ -17,6 +17,31 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   const inputInterval = 1000/60;
   const api = iecsView ? '/api/iecs' : '/api/smartport-agent';
   const inspector = createSceneInspector(api, zoomFromWheel);
+  let roam = null;
+  async function attachRoaming() {
+    const card = document.getElementById('port-monitor');
+    // The monitor and the video initialise independently. An older running
+    // server has neither the capability flag nor the new asset.
+    if(iecsView || card?.dataset?.portRoam!=='ready') return;
+    card.dataset.portRoam='loading';
+    try {
+      const {installRoaming} = await import('./smartport-roam.js?v=1');
+      roam = card.roam = installRoaming(card, scheduleFlush, () => {
+        if(drag && video.hasPointerCapture(drag.id)) video.releasePointerCapture(drag.id);
+        drag=null;
+        pending={};
+        resetPending=false;
+        focused=true;
+        video.focus({preventScroll:true});
+      });
+      card.dataset.portRoam='installed';
+    } catch(error) {
+      card.dataset.portRoam='unavailable';
+      console.warn('港区漫游暂不可用', error);
+    }
+  }
+  window.addEventListener('smartport-roam-ready',attachRoaming);
+  attachRoaming();
   function consume(e) {e.preventDefault(); e.stopImmediatePropagation();}
   function editing(e) {
     // These controls float over the video. Never capture their pointer on
@@ -60,10 +85,12 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     scheduleFlush();
   }
   function zoomFromWheel(pixels) {
-    if(pixels && !settingsOpen()) enqueue({zoom:-Math.max(-2,Math.min(2,pixels/100))});
+    if(!pixels || settingsOpen()) return;
+    if(roam?.active) roam.adjustSpeed(-Math.sign(pixels));
+    else enqueue({zoom:-Math.max(-2,Math.min(2,pixels/100))});
   }
   function scheduleFlush() {
-    if(timer!==null || busy || (!resetPending && !Object.keys(pending).length)) return;
+    if(timer!==null || busy || (!roam?.pending && !resetPending && !Object.keys(pending).length)) return;
     // Respond immediately if the Kit round trip already used this input slot.
     const wait=inputInterval-(performance.now()-lastSend);
     if(wait>0) timer=setTimeout(flush,wait);
@@ -71,22 +98,35 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   }
   async function flush() {
     timer=null;
+    const flight = roam?.take();
+    if(!flight && !resetPending && !Object.keys(pending).length) return;
     busy=true;
     lastSend=performance.now();
-    const command=resetPending?{action:'reset'}:pending;
-    if(resetPending) resetPending=false;
-    else pending={};
+    const command=flight || (resetPending?{action:'reset'}:pending);
+    if(!flight) {
+      if(resetPending) resetPending=false;
+      else pending={};
+    }
     // Do not replay a large accumulated wheel burst after a slow response.
     if(command.zoom) command.zoom=Math.max(-3,Math.min(3,command.zoom));
     try {
-      const response=await fetch(`${api}/navigate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command)});
-      const state=await response.json(); if(!response.ok) throw new Error(state.detail || '视角操作暂不可用');
+      const response=await fetch(flight?'/api/port-roam':`${api}/navigate`,{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command),
+        ...(flight ? {signal:AbortSignal.timeout(3000)} : {})
+      });
+      const state=await response.json();
+      if(!response.ok) throw Object.assign(new Error(state.detail || '视角操作暂不可用'),{status:response.status});
+      if(flight && !roam.accept(flight,state)) return;
       inspector?.setCamera(state);
+      if(flight) return;
       const label=`距离 ${Math.round(state.distance_m)} m`;
       if(output.textContent!==label) output.textContent=label;
       output.dataset.distance=state.distance_m; output.dataset.height=state.height_m; output.dataset.pitch=state.pitch_deg;
       output.removeAttribute('data-error');
-    } catch(e) {pending={};output.textContent=e.message;output.dataset.error='true';}
+    } catch(e) {
+      if(flight) roam.failed(flight,e);
+      else {pending={};output.textContent=e.message;output.dataset.error='true';}
+    }
     finally {busy=false;scheduleFlush();}
   }
   bar.querySelector('button').onclick=()=>{focused=true;video.focus({preventScroll:true});enqueue({action:'reset'});};
@@ -101,6 +141,7 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     const point=scenePoint(e);
     if(!point){
       focused=false;
+      roam?.releaseKeys();
       if(inspector && e.button===0 && !editing(e) && !settingsOpen()) inspector.dismiss();
       return;
     }
@@ -117,7 +158,8 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     drag.moved=true;
     const dx=x*drag.scale,dy=y*drag.scale;
     drag.x=e.clientX;drag.y=e.clientY;
-    enqueue(drag.pan?{pan_x:dx,pan_y:dy}:{orbit_x:dx,orbit_y:dy});
+    if(roam?.active) roam.look(dx*.22,-dy*.18);
+    else enqueue(drag.pan?{pan_x:dx,pan_y:dy}:{orbit_x:dx,orbit_y:dy});
   }
   // Don't pass a second stream of cursor motion to the native camera.
   function guardHover(e) {
@@ -145,12 +187,17 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   for(const name of ['mousedown','mouseup','auxclick','dblclick','contextmenu'])
     window.addEventListener(name,e=>{if(drag || scenePoint(e)) consume(e);},true);
   window.addEventListener('mousemove',e=>{if(drag) consume(e); else guardHover(e);},true);
-  window.addEventListener('blur',()=>{drag=null;focused=false;});
+  window.addEventListener('blur',()=>{drag=null;focused=false;roam?.stop();});
   const handledKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','w','a','s','d','W','A','S','D','+','=','-','_','Home']);
   window.addEventListener('keydown',e=>{
     if(!focused || editing(e) || settingsOpen()) return;
     // Preserve browser shortcuts, and isolate all other keys from free flight.
     if((e.ctrlKey || e.metaKey || e.altKey) && !['+','=','-','_'].includes(e.key)) {e.stopImmediatePropagation();return;}
+    if(roam?.active) {
+      if(roam.key(e,true)) consume(e);
+      else e.stopImmediatePropagation();
+      return;
+    }
     if(!handledKeys.has(e.key)){e.stopImmediatePropagation();return;}
     consume(e);const key=e.key.toLowerCase(),step=e.shiftKey?22:10;
     if(e.key==='Home') enqueue({action:'reset'});
@@ -159,5 +206,8 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     else enqueue({pan_x:['a','arrowleft'].includes(key)?step:['d','arrowright'].includes(key)?-step:0,
                   pan_y:['w','arrowup'].includes(key)?step:['s','arrowdown'].includes(key)?-step:0});
   },true);
-  window.addEventListener('keyup',e=>{if(focused && !editing(e)) e.stopImmediatePropagation();},true);
+  window.addEventListener('keyup',e=>{
+    if(roam?.active) roam.key(e,false);
+    if(focused && !editing(e)) e.stopImmediatePropagation();
+  },true);
 }

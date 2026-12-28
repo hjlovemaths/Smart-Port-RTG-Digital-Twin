@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from pxr import Usd, UsdGeom, UsdShade
+    from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdShade
 except ImportError:
     raise unittest.SkipTest("Requires OpenUSD")
 
@@ -175,6 +175,8 @@ def test_rain_on_iso_panels_and_ship_instances_is_reversible():
             runoff = UsdShade.Shader(side).GetInput("normal").GetConnectedSource()[0]
             assert Path(runoff.GetInput("file").Get().resolvedPath).is_file()
             assert runoff.GetInput("sourceColorSpace").Get() == "raw"
+            assert abs(runoff.GetInput("scale").Get()[0] - 2. * strength) < 1e-6
+            assert abs(runoff.GetInput("bias").Get()[0] + strength) < 1e-6
             assert abs(side.GetAttribute("inputs:clearcoat").Get() - .78 * strength) < 1e-6
             original, current, rough = paint(path)
             assert original == connections and rough < influence
@@ -188,3 +190,58 @@ def test_rain_on_iso_panels_and_ship_instances_is_reversible():
     assert stage.GetPrimAtPath(instance).IsInstanceProxy()
     assert not stage.GetCompositionErrors()
     assert not stage.GetRootLayer().dirty
+
+
+def test_runoff_survives_clear_and_reconnects_without_replacing_custom_normals():
+    from waisi_wear import MODELS
+
+    cargo = "/World/WaisiSouth/VisualCargo/C40_dark_navy"
+    mask = Usd.StagePopulationMask([MODELS, cargo, "/World/KitDaylight", weather.WEATHER_ROOT_PATH])
+    stage = Usd.Stage.OpenMasked(str(PORT / "scenes/waisi.usda"), mask)
+    clock.apply_time(stage, 15.)
+    session = stage.GetSessionLayer()
+    coating = cargo + "/AgedSides/Coating"
+    shaders = [Sdf.Path(coating + "/" + name) for name in ("Runoff", "RunoffUV")]
+    with Usd.EditContext(stage, session):
+        custom = MODELS + "/C40_warm_gray/AgedSides/Coating"
+        output = UsdShade.Shader.Define(stage, custom + "/User").CreateOutput("rgb", Sdf.ValueTypeNames.Float3)
+        mapped = UsdShade.Shader.Get(stage, custom + "/Surface").CreateInput("normal", Sdf.ValueTypeNames.Normal3f)
+        mapped.ConnectToSource(output)
+        surface = UsdShade.Shader.Get(stage, MODELS + "/C20_oxide_red/AgedSides/Coating/Surface")
+        fixed = surface.CreateInput("normal", Sdf.ValueTypeNames.Normal3f)
+        fixed.Set(Gf.Vec3f(0., 0., 1.))
+
+    def check_normals():
+        assert mapped.GetAttr().GetConnections() == [output.GetAttr().GetPath()]
+        assert fixed.Get() == Gf.Vec3f(0., 0., 1.) and not fixed.GetAttr().GetConnections()
+
+    def check_rain():
+        source = stage.GetPrimAtPath(coating + "/Surface").GetAttribute("inputs:normal")
+        assert source.GetConnections() == [shaders[0].AppendProperty("outputs:rgb")]
+        assert stage.GetPrimAtPath(shaders[0]).GetAttribute("inputs:scale").Get()[0] > 0.
+        check_normals()
+
+    weather.apply_environment_mode(stage, "rain")
+    check_rain()
+    resynced = []
+
+    def changes(notice, sender):
+        resynced.extend(p for p in notice.GetResyncedPaths() if any(path.HasPrefix(p) for path in shaders))
+
+    listener = Tf.Notice.Register(Usd.Notice.ObjectsChanged, changes, stage)
+    try:
+        for _ in range(2):
+            weather.apply_environment_mode(stage, "day")
+            assert pavement.rain_layer(stage) is None
+            assert all(stage.GetPrimAtPath(path) for path in shaders)
+            for name in ("inputs:scale", "inputs:bias"):
+                assert stage.GetPrimAtPath(shaders[0]).GetAttribute(name).Get() is None
+            assert not stage.GetPrimAtPath(coating + "/Surface").GetAttribute("inputs:normal").GetConnections()
+            check_normals()
+            weather.apply_environment_mode(stage, "rain")
+            check_rain()
+        assert not resynced, resynced[:5]
+    finally:
+        listener.Revoke()
+        weather.apply_environment_mode(stage, "day")
+    assert not stage.GetCompositionErrors() and not stage.GetRootLayer().dirty

@@ -1,6 +1,6 @@
 """Bridge PLC twistlocks and the session-local Waisi vessel instances."""
 from port_mqtt_stacks import SHORT, LONG, HEIGHT
-from port_mqtt_vessels import PITCH
+from port_mqtt_vessels import C, S, FRONT, WATER, HALF_LENGTH, PITCH
 
 
 LENGTHS = {20: SHORT, 40: LONG, 45: 13.716}
@@ -45,8 +45,10 @@ class QuayCargo:
         self.size = None
         self.source = None
         self.hint = {}
+        self.pick_basis = None
         self.hatch = self.release = self.marker = None
         self.sample = self.dock = self.target = self.departure = None
+        self.station = None
 
     def _opening(self, deck=None, footprint=None):
         if self.hatch is not None and self.hatch is not deck:
@@ -77,24 +79,59 @@ class QuayCargo:
         self.size = self.source = None
         self.hint = {}
         self.sample = self.dock = self.target = None
+        self.station = None
 
-    def _discharge(self, deck, hint, x, y, c, s):
-        """Only a named, exposed source can extend the normal pickup radius."""
+    def _source(self, deck, hint, x, y, c, s, height, *, approach=False):
+        """Resolve the same exposed physical box before and at a single lift."""
         code = hint.get('slot')
-        if (not deck or hint.get('type')!='DSCH' or not str(code).isdigit()
-                or hint.get('schedule')!=deck.call or hint.get('ship')!=deck.row['name']
-                or hint.get('size',self.size)!=self.size or int(code) in deck.hidden):
+        if (not deck or hint.get('type')=='LOAD' or hint.get('count',1)!=1
+                or hint.get('size',self.size)!=self.size or self.size not in LENGTHS
+                or deck.row['info'].get('berthHeld')
+                or (hint.get('ship') and hint['ship']!=deck.row['name'])
+                or (hint.get('schedule') and hint['schedule']!=deck.call)):
             return None
-        box = deck.boxes.get(int(code))
-        if box and box[3]==self.size:
+        directed = code is not None
+        if directed and (hint.get('type')!='DSCH' or not str(code).isdigit()
+                         or hint.get('schedule')!=deck.call or hint.get('ship')!=deck.row['name']):
+            return None
+        inside = height < deck.row['info']['deckZ']-.35
+        u,v = deck.local(x,y)
+        if inside:
+            boxes = deck.hold_overlaps(x,y,self.size)
+        elif directed:
+            box = deck.boxes.get(int(code))
+            if not box or int(code) in deck.hidden:
+                return None
+            boxes = (box,)
+        else:
+            boxes = deck.overlaps(u,v,self.size)
+        matches = []
+        for box in boxes:
+            bx,by,z,size,slot = box
+            if size!=self.size or (directed and slot!=int(code)):
+                continue
+            # Without a source ID the encoder must project strictly inside
+            # a unique footprint. A nearby row or a LOAD outline is not stock.
+            if not directed and (abs(bx-u)>=1.219 or abs(by-v)>=HALF_LENGTH[size]):
+                continue
             hit = deck.hit(box)
-            if (_near(hit,x,y,c,s,True)
-                    and not any(b[2]>box[2] for b in deck.overlaps(box[0],box[1],self.size))):
-                return hit
+            gap = height-hit['top']
+            # Do not steer across successive stacks on an unassigned pass.
+            if (not -1.35 <= gap <= (5.35 if approach and directed else 1.35)
+                    or (directed and not _near(hit,x,y,c,s,True))
+                    or deck.bridge_at(bx,by,size)):
+                continue
+            above = (deck.hold_overlaps(hit['x'],hit['y'],size) if inside
+                     else deck.overlaps(bx,by,size))
+            if any(b[2]>z for b in above):
+                continue
+            matches.append(dict(hit,inside=True) if inside else hit)
+        return matches[0] if len(matches)==1 else None
 
     def _pick(self, row, x, y, c, s, height, twin, deck, blocked):
         self._clear_release()
         self.hint = row.get('lift') or {}
+        self.pick_basis = None
         size = 20 if twin else self.size
         offsets = TWIN_OFFSETS if twin else (0.,)
         hits = []
@@ -102,19 +139,18 @@ class QuayCargo:
         # cannot justify taking a nearby box out of the displayed inventory.
         for offset in (() if blocked else offsets):
             tx,ty = x+c*offset,y+s*offset
-            directed = None if twin else self._discharge(deck,self.hint,tx,ty,c,s)
-            hit = directed
-            if (deck and not hit and height<deck.row['info']['deckZ']-.35
+            hit = None if twin else self._source(deck,self.hint,tx,ty,c,s,height)
+            if (twin and deck and height<deck.row['info']['deckZ']-.35
                     and self.hint.get('type')!='LOAD' and row['motion']['landed']):
-                hit = deck.hold_source(tx,ty,size,None if twin else self.hint.get('slot'))
-            if not hit and self.hint.get('type') != 'LOAD':
-                hit = self.vessels.surface(tx,ty,size,ship=self.hint.get('ship'),
-                                           slot=None if twin else self.hint.get('slot'))
+                hit = deck.hold_source(tx,ty,size,None)
+            if twin and not hit and self.hint.get('type') != 'LOAD':
+                hit = self.vessels.surface(tx,ty,size,ship=self.hint.get('ship'))
             # A connection can start mid-air, or above a truck. Only remove
             # the top box at a compatible observed contact, never a plan.
             if (not hit or hit['slot'] is None or hit['size'] != size
                     or (self.hint.get('schedule') and self.hint['schedule'] != hit['schedule'])
-                    or not _near(hit,tx,ty,c,s,bool(directed)) or abs(height-hit['top']) > 1.35
+                    or (twin and not _near(hit,tx,ty,c,s)) or abs(height-hit['top']) > 1.35
+                    or (hit.get('inside') and not row['motion']['landed'])
                     or not self.vessels.take(hit)):
                 for taken in hits:
                     self.vessels.put(taken)
@@ -126,6 +162,8 @@ class QuayCargo:
             if box:
                 self.loads.append((box,0.,None))
                 return
+        if hits and not twin:
+            self.pick_basis = 'instruction' if self.hint.get('slot') else 'geometry'
         for offset,hit in zip(offsets, hits or [None]*len(offsets)):
             box = self.stacks.fallback(LENGTHS[size], hit['color'] if hit else None)
             self.loads.append((box,offset,hit))
@@ -159,15 +197,19 @@ class QuayCargo:
         for box,offset,hit in self.loads:
             tx,ty = x+c*offset,y+s*offset
             if (self.dock and result['kind']=='land' and not deck
-                    and self.trucks.place(self.dock,box,result['received'],height)):
+                    and self.trucks.place(self.dock,box,result['received'],height-self.dock.seat_offset)):
                 result['truck'] = self.dock.name
+                if self.dock.seat_offset:
+                    result['height_offset_m'] = self.dock.seat_offset
                 continue
             self.stacks.discard(box)
             if blocked:
                 # An unlock inside the model cannot confirm stock or a hatch.
                 result.update(kind='unmatched', obstruction=obstruction[1])
                 continue
-            directed = hit and str(self.hint.get('slot'))==str(hit['slot']).zfill(6)
+            # Once an exposed source is reserved its own identity is known,
+            # including on an immediate unlock with no task response.
+            directed = hit and not twin and deck and deck.call==hit['schedule'] and deck.row['name']==hit['ship']
             if hit and _near(hit,tx,ty,c,s,directed) and abs(height-hit['top']) <= 1.35:
                 if self.vessels.put(hit):
                     result.update(kind='returned', ship=hit['ship'], schedule=hit['schedule'])
@@ -256,24 +298,33 @@ class QuayCargo:
             self.departure = None
         if self.dock:
             tx,ty = self.dock.locks
-            return dict(x=tx,y=ty,top=self.dock.floor+HEIGHT,truck=self.dock.name)
+            offset = self.dock.seat_offset
+            if (not offset and self.release and self.release.get('truck')==self.dock.name
+                    and motion['locked'] is False and motion['landed']
+                    and 0 <= row['plc']['received']-self.release['received']<4000):
+                offset = self.release.get('height_offset_m',0.)
+            return dict(x=tx,y=ty,top=self.dock.floor+HEIGHT,truck=self.dock.name,offset=offset)
         if not deck or len(self.loads)>1:
             return None
         if hits:
             hit = hits[0]
-            if hit.get('inside'):
-                return None
             if (deck.call==hit['schedule'] and deck.row['name']==hit['ship']
                     and _near(hit,x,y,c,s,True)):
-                return hit
+                return dict(hit,pick_basis=self.pick_basis)
         elif self.loads:
             seat = self._seat(row,deck,x,y,height,approach=not motion['landed'])
             if seat:
                 return deck.hit(seat)
         else:
-            hit = self._discharge(deck,row.get('lift') or {},x,y,c,s)
-            if hit and height>=hit['top']-1.35:
-                return hit
+            hint = row.get('lift') or {}
+            # A rising empty tool leaving the hold passes close to many
+            # boxes. Do not redirect it to a new source on the way out.
+            if (self.release and self.release.get('kind')=='hold' and not hint.get('slot')
+                    and 0<=row['plc']['received']-self.release['received']<20000):
+                return
+            hit = self._source(deck,hint,x,y,c,s,height,approach=True)
+            if hit:
+                return dict(hit,pick_basis='instruction' if hint.get('slot') else 'geometry')
 
     def _align(self,motion,draw,x,y,c,s,height,delta):
         target = self.target
@@ -284,13 +335,24 @@ class QuayCargo:
         tolerance = .85 if 'truck' in target else 1.35
         # A single PLC packet may contain both the final approach and the
         # lock edge. The load is already at the seat on that very frame.
-        landed = motion['landed'] and abs(motion['hoist_m']-target['top'])<=tolerance
+        offset = target.get('offset',0.)
+        landed = motion['landed'] and abs(motion['hoist_m']-offset-target['top'])<=tolerance
+        if landed and offset:
+            draw['deck_offset'] = offset
+        # The landed bit can clear on the lock edge. Removing the original
+        # instance must not let its replacement drop into the supporting tier.
+        if (target.get('pick_basis') and self.loads and motion['locked'] is True
+                and 0. <= target['top']-motion['hoist_m'] <= tolerance):
+            landed = True
         if not landed and abs(delta)>1.35:
             return x,y
         # Ease off over the first four metres of lift. The raw encoders,
         # vehicle positions and vessel inventory never inherit this offset.
         gap = 0. if landed else abs(height-target['top'])
-        t = min(1.,max(0.,(5.35-gap)/4.))
+        # Centre a truck delivery before the box reaches the neighbouring
+        # cab roofs. Preserve the original approach to vessel slots.
+        clearance = 3.0 if 'truck' in target else 1.35
+        t = min(1.,max(0.,(5.35-gap)/(5.35-clearance)))
         if not t:
             return x,y
         weight = t*t*(3.-2.*t)
@@ -302,11 +364,56 @@ class QuayCargo:
             alignment['truck'] = target['truck']
         else:
             alignment['slot'] = str(target['slot']).zfill(6)
+            if target.get('pick_basis'):
+                alignment['pick_basis'] = target['pick_basis']
+                alignment['residual_m'] = round(((target['x']-x-dx)**2+(target['y']-y-dy)**2)**.5,4)
         motion['alignment'] = alignment
         if landed:
             draw['seated'] = True
             motion['deck_contact'] = alignment.get('slot')
         return x+dx,y+dy
+
+    def _station_guide(self,row,draw,x,y,c,s,raw_x,raw_y,sample,blocked):
+        """Hold the bay station through the whole ship-side lift, including gaps
+        between height-based contacts. Leave PLC, row and tier selection alone."""
+        motion = row['motion']
+        if sample:
+            self.station = None
+            info = row.get('info') or {}
+            if (not blocked and not self.dock and len(self.loads)<=1 and motion['trolley_m']>14.
+                    and not row.get('pin') and not info.get('trackingState')
+                    and not info.get('positionConflict') and str(info.get('gantryState'))!='1'
+                    and str(info.get('moveBayStatus'))!='1'):
+                hint = self.hint or row.get('lift') or {}
+                deck,_ = self.vessels.work_deck(raw_x,raw_y,self.size,row['name'],hint,margin=8.)
+                if deck:
+                    station = deck.station(raw_x,raw_y,self.size,hint)
+                    if station:
+                        bay,shift = station
+                        self.station = deck,bay,shift*(deck.c*c+deck.s*s)
+        motion.pop('bay_guide',None)
+        if not self.station or draw['trolley_m']<=14.:
+            return x,y
+        deck,bay,shift = self.station
+        if self.target and int(self.target.get('slot') or 0)//10000!=bay:
+            return x,y
+        u,_ = deck.local(x,y)
+        t = min(1.,max(0.,1.-(abs(u)-deck.row['info']['shipWidthUsed']/2)/8.))
+        if not t:
+            return x,y
+        along,cross = draw.get('contact_shift',(0.,0.))
+        desired = shift*t*t*(3.-2.*t)
+        if abs(along)>abs(desired):
+            desired = along
+        x,y = x+c*(desired-along), y+s*(desired-along)
+        draw['contact_shift'] = desired,cross
+        if motion.get('alignment'):
+            motion['alignment']['along'] = round(desired,3)
+            if self.target.get('pick_basis'):
+                motion['alignment']['residual_m'] = round(((x-self.target['x'])**2+(y-self.target['y'])**2)**.5,4)
+        motion['bay_guide'] = dict(bay=bay,along=round(desired,3),
+                                   residual_m=round(abs(deck.local(x,y)[1]-deck.centers[bay]),4))
+        return x,y
 
     def contact(self, row, draw, x, y, c, s, height):
         motion = row['motion']
@@ -322,10 +429,11 @@ class QuayCargo:
         sample = motion is not self.sample
         if sample:
             self.sample = motion
+            previous = self.dock
             self.dock = None
             if self.trucks and motion['trolley_m']<=14. and len(self.loads)<2 and hint.get('count')!=2:
                 feet = self.size if self.loads else motion.get('size_ft') or hint.get('size') or self.size
-                self.dock = self.trucks.quay_dock(row,raw_x,raw_y,c,s,feet)
+                self.dock = self.trucks.quay_dock(row,raw_x,raw_y,c,s,feet,previous)
         if locked is False and self.loads:
             # The first unlocked sample may also contain the last trolley
             # and hoist readings. Its interpolated CAD pose is still in flight.
@@ -349,6 +457,7 @@ class QuayCargo:
                 self.size,self.source = 20,'default'
             elif self.source != 'default':
                 self.source = 'last'
+        blocked = False
         if sample:
             deck = None
             obstacle = self.vessels.bridge_at(raw_x,raw_y,self.size)
@@ -370,12 +479,20 @@ class QuayCargo:
         if sample:
             self.target = None if blocked else self._target(row,deck,raw_x,raw_y,c,s,hits)
         x,y = self._align(motion,draw,x,y,c,s,height,delta)
+        x,y = self._station_guide(row,draw,x,y,c,s,raw_x,raw_y,sample,blocked)
+        if self.dock:
+            tx,ty = self.dock.locks
+            motion['deck_residual_m'] = round(((x-tx)**2+(y-ty)**2)**.5,4)
         motion.update(display_size_ft=self.size, size_source=self.source,
                       load_count=len(self.loads), load='ship' if hits else 'estimated' if self.loads else None,
                       load_slots=[str(hit['slot']).zfill(6) for hit in hits],
                       load_ship=hits[0]['ship'] if hits else None)
         surface = self.vessels.surface(x,y,self.size)
-        roof = max(0.,surface['top']) if surface else 0.
+        # Do not lift the tool by a box height on the lock edge just
+        # because a berth has no vessel mesh. Preserve the quay floor
+        # until the entire box is beyond the surveyed edge.
+        over_water = y*C-x*S > FRONT+1.219
+        roof = max(0.,surface['top']) if surface else (WATER if over_water else 0.)
         cargo_height = HEIGHT if self.loads else 0.
         deck, footprint = None, None
         if draw['trolley_m'] > 14. and surface:
@@ -386,7 +503,9 @@ class QuayCargo:
         # Use the rendered XY for the cut, and keep it open through unlock.
         bottom = height-cargo_height
         seat = motion['deck_contact']
-        if seat and deck:
+        if seat and deck and self.target.get('inside'):
+            self._opening(deck,footprint)
+        elif seat and deck:
             support = self.target['top']-cargo_height
             if roof > support+.01:
                 self._opening(deck,(*footprint,support))

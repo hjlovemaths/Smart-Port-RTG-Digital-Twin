@@ -74,6 +74,17 @@ class VehicleTests(unittest.TestCase):
         self.assertEqual(self.step(1.3), 7.)
         self.assertFalse(self.motion)
 
+    def test_outer_truck_reverse_does_not_inherit_preceding_dwell(self):
+        self.monitor(0., 0., 1000, model='OTK')
+        self.monitor(.4, 2., 1400, model='OTK')
+        self.assertEqual(self.step(1.5), 2.)
+        self.assertEqual(self.monitor(1.9, 0., 2900, model='OTK'), 2.)
+        poses = [self.step(1.9+i*.05) for i in range(1, 33)]
+        self.assertEqual(poses, sorted(poses, reverse=True))
+        self.assertTrue(0. < poses[9] < 2.)
+        self.assertEqual(poses[-1], 0.)
+        self.assertFalse(self.motion)
+
     def test_irregular_feeds_and_yaw_wrap(self):
         self.push(0., 0., yaw=359.)
         self.push(.2, 1., yaw=1.)

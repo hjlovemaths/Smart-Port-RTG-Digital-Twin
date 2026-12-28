@@ -76,6 +76,11 @@ def _item(model, row, stage):
         if size in ('20', '40', '45', '20*2'):
             item[key] = size
     workflow = WORKFLOWS.get(_text(row.get('oisWkFlow')))
+    if model=='QC':
+        workflow = workflow or WORKFLOWS.get(_text(row.get('soaWorkflow')))
+        if (_text(row.get('soaIsplatform'))=='1' or _text(row.get('soaLocType')).upper() in ('PF','PT')
+                or _text(row.get('soaTrolleytype')).upper()=='P'):
+            item['platform'] = True
     if model in ('AIV','ITK'):
         workflow = WORKFLOWS.get(_text(row.get('containerWorkType')), workflow)
         # containerSize is the first box. The task configuration describes

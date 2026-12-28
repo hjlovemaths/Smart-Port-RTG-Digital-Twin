@@ -1,6 +1,6 @@
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-export function bindMapControls(map, zoomScene) {
+export function bindMapControls(map, zoomScene, roaming=()=>false) {
   const canvas = map.querySelector('.map-canvas');
   const layer = map.querySelector('.map-layer');
   const compass = map.querySelector('.map-compass');
@@ -116,7 +116,7 @@ export function bindMapControls(map, zoomScene) {
     scheduleDraw();
   }
   function updateZoomHint() {
-    const linked = follow && zoomScene;
+    const linked = follow && zoomScene && !roaming();
     const target = linked ? '主视角' : '地图';
     zoomHint.textContent = linked ? '滚轮同步缩放' : '滚轮缩放地图';
     canvas.title = linked ? '滚轮缩放主视角，Shift＋滚轮只缩放地图' : '滚轮缩放地图';
@@ -125,12 +125,13 @@ export function bindMapControls(map, zoomScene) {
     minusButton.setAttribute('aria-label', `缩小${target}`);
   }
   function zoomWithButton(direction) {
-    if(follow && zoomScene) zoomScene(-60 * direction);
+    if(follow && zoomScene && !roaming()) zoomScene(-60 * direction);
     else zoomAt(1.15 ** direction);
   }
   plusButton.onclick = () => zoomWithButton(1);
   minusButton.onclick = () => zoomWithButton(-1);
   updateZoomHint();
+  window.addEventListener('smartport-roam-mode',updateZoomHint);
   function setFollow(enabled) {
     follow = enabled;
     zoom = 1; panX = 0; panY = 0;
@@ -145,7 +146,7 @@ export function bindMapControls(map, zoomScene) {
     event.preventDefault(); event.stopPropagation();
     const rect = canvas.getBoundingClientRect();
     const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1);
-    if(follow && zoomScene && !event.shiftKey) zoomScene(pixels);
+    if(follow && zoomScene && !roaming() && !event.shiftKey) zoomScene(pixels);
     else zoomAt(Math.exp(-clamp(pixels, -120, 120) * .0012),
       event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2);
   }, {passive:false});

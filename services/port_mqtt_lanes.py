@@ -502,8 +502,27 @@ class FleetTracks:
                 old = ox*a + oy*b
                 travel = (x-px)*a+(y-py)*b
                 budget = min(1., 2.5*(fix.stamp-stamp)*.001, .50*abs(travel))
+                info = view.get('info',{})
+                if (abs(old)>.001 and abs(delta)<.001 and fix.stamp>stamp
+                        and view.get('quay') and view.get('lane') and not view.get('changing')
+                        and info.get('targetAreaCode')=='ANQU' and info.get('taskType') in ('DSCH','LOAD')
+                        and not info.get('trackingState') and fix.speed<=.2
+                        and fix.rest is not None and fix.stamp-fix.rest>=800):
+                    # A stationary truck could retain several metres of
+                    # separation indefinitely after its leader left. Only
+                    # unwind toward the observed station on a clear lane.
+                    clear = all(other is view or
+                                abs(other['station']-view['station']) >
+                                .5*(SIZE[view['model']][0]+SIZE[other['model']][0])+GAP+abs(old)
+                                for other in groups[view['lane']])
+                    if clear:
+                        budget = min(.35, .001*(fix.stamp-stamp))
+                        view['_queueRecovery'] = True
                 delta = max(old-budget, min(old+budget, delta))
                 bounds[name] = max(-6., old-max(0.,travel)), min(6., old-min(0.,travel))
+                if view.get('_queueRecovery') and abs(delta)<abs(old):
+                    low,high = bounds[name]
+                    bounds[name] = min(low,delta),max(high,delta)
             view['x'], view['y'] = x+delta*a, y+delta*b
             current[name] = fix.stamp, x, y, delta*a, delta*b
         # A stopped leader cannot donate its share of queue spacing. Let the

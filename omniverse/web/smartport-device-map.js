@@ -1,4 +1,4 @@
-import {bindMapControls} from './smartport-map-controls.js?v=5';
+import {bindMapControls} from './smartport-map-controls.js?v=6';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const liveKinds = {rtg:'RTG', sts:'STS', itk:'内集卡 ITK', otk:'外集卡 OTK', aiv:'无人车 AIV', worker:'人员'};
@@ -53,7 +53,8 @@ export function createSceneInspector(api, zoomScene) {
   const layer = map.querySelector('.map-layer'), selection = map.querySelector('select'), status = map.querySelector('output');
   const basemap = map.querySelector('.map-basemap');
   const labelLayer = map.querySelector('.map-labels');
-  const controls = bindMapControls(map, zoomScene);
+  const activeRoam = () => document.getElementById('port-monitor')?.roam?.active;
+  const controls = bindMapControls(map, zoomScene, activeRoam);
   const legend = map.querySelector('.map-legend');
   let filter = '', optionsKey = '';
   const dots = new Map();
@@ -66,6 +67,18 @@ export function createSceneInspector(api, zoomScene) {
   function updateStatus() {
     status.textContent = viewError || mapError || basemapError;
   }
+
+  function updateRoamHint(layout) {
+    if(!layout?.production) return;
+    const roaming=activeRoam();
+    map.querySelector('.map-datum').textContent=layout.name+' · '+(roaming?
+      '双击堆场或空地飞往目标 · 点设备跟随' : '点设备跟随 · 点黄色人形跟随人员');
+    for(const {area} of yards.values()) {
+      area.title=(roaming?'双击飞往':'俯视')+area.dataset.place;
+      area.setAttribute('aria-label',(roaming?'飞往':'俯视')+area.dataset.place);
+    }
+  }
+  window.addEventListener('smartport-roam-mode',()=>updateRoamHint(state?.map));
 
   function buildLegend(production) {
     filter = '';
@@ -187,7 +200,8 @@ export function createSceneInspector(api, zoomScene) {
     if(device.monitorKey) {
       markSelection();
       const action = focusCamera ? 'smartport-monitor-follow' : 'smartport-monitor-pick';
-      if(device.kind==='worker' && map.getBoundingClientRect().left < innerWidth*.58) setMapOpen(false);
+      if((device.kind==='worker' && map.getBoundingClientRect().left < innerWidth*.58) ||
+         (document.getElementById('port-roaming') && innerWidth<=900)) setMapOpen(false);
       window.dispatchEvent(new CustomEvent(action,{detail:device.monitorKey}));
       return;
     }
@@ -235,8 +249,7 @@ export function createSceneInspector(api, zoomScene) {
       const labels = [];
       const locations = layout.regions.some(region => region.kind === 'parking' && region.yard_id)
         ? '点击堆场或停车场定位' : '点击堆场定位';
-      map.querySelector('.map-datum').textContent = layout.name+' · '+(
-        layout.production ? '点设备跟随 · 点黄色人形跟随人员' : locations);
+      if(!layout.production) map.querySelector('.map-datum').textContent = layout.name+' · '+locations;
       selection.setAttribute('aria-label',layout.production ? '选择地图设备或人员' : '选择地图设备');
       for(const region of layout.regions) {
         const {x:left,y:bottom} = plot(region.sw,layout.bounds);
@@ -262,10 +275,16 @@ export function createSceneInspector(api, zoomScene) {
         if(region.yard_id) {
           area.type = 'button';
           area.dataset.yardId = region.yard_id;
-          area.title = region.kind === 'parking' ? '俯视停车场'
-            : `俯视${region.yard_id.startsWith('extension/')?'扩建':''}${region.name}堆场`;
+          area.dataset.place = region.kind === 'parking' ? '停车场'
+            : `${region.yard_id.startsWith('extension/')?'扩建':''}${region.name}堆场`;
+          area.title='俯视'+area.dataset.place;
           area.setAttribute('aria-label',area.title);
-          area.onclick = () => {
+          area.onclick = event => {
+            if(layout.production && activeRoam()) {
+              // Wait for a double click, except for keyboard activation.
+              if(event.detail===0) flyTo({yard_id:region.yard_id});
+              return;
+            }
             dismiss();
             activeYard = region.yard_id;
             markSelection();
@@ -294,6 +313,7 @@ export function createSceneInspector(api, zoomScene) {
         labels.push({element:label, x:center.x/100, y:center.y/100, offsetX:-23});
         layer.append(landmark);
       }
+      updateRoamHint(layout);
       controls.setLayout(layout,labels);
     }
     const visible = filter ? devices.filter(d=>d.kind===filter) : devices;
@@ -359,16 +379,27 @@ export function createSceneInspector(api, zoomScene) {
       const response = await fetch(`${api}/device-map${query}`,{cache:'no-store'});
       if(!response.ok) throw new Error('设备位置暂不可用');
       const snapshot = await response.json();
-      if(!deviceId) render(snapshot);
+      if(!deviceId) {
+        render(snapshot);
+        selection.disabled=false;
+        legend.hidden=false;
+      }
       else if(activeId === deviceId) {
         if(snapshot.device) showDevice(snapshot.device);
         else dismiss();
       }
       mapError = '';
     } catch(error) {
-      mapError = error.message;
-      if(state?.devices.some(d=>d.kind==='worker')) {
-        render({...state,devices:state.devices.filter(d=>d.kind!=='worker')});
+      if(state?.map.production) {
+        // Keep the surveyed basemap and zoom. Stale pins must not remain
+        // selectable, or imply a live location after the stream has died.
+        viewError = '';
+        mapError = '设备位置暂不可用，正在重试';
+        render({...state, devices:[]});
+        selection.disabled=true;
+        legend.hidden=true;
+      } else {
+        mapError = error.message;
       }
     } finally {
       updateStatus();
@@ -401,6 +432,27 @@ export function createSceneInspector(api, zoomScene) {
     }
   }
 
+  function flyTo(target) {
+    const roam=document.getElementById('port-monitor')?.roam;
+    if(!roam?.active || !state?.map.production) return;
+    dismiss();
+    activeYard=target.yard_id || null;
+    markSelection();
+    roam.goto(target);
+  }
+  map.querySelector('.map-canvas').addEventListener('dblclick',event=>{
+    if(!activeRoam() || !state?.map.production || event.target.closest('.map-device,.map-north')) return;
+    const yard=event.target.closest('button[data-yard-id]');
+    if(yard) return flyTo({yard_id:yard.dataset.yardId});
+    // Invert the exact on-screen SVG matrix, including the rotated,
+    // panned, tilted and inset map. Never fly from an outside border.
+    const transform=basemap.getScreenCTM();
+    if(!transform) return;
+    const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(transform.inverse());
+    const bounds=basemap.viewBox.baseVal;
+    const x=(point.x-bounds.x)/bounds.width, y=(point.y-bounds.y)/bounds.height;
+    if(x>=0 && x<=1 && y>=0 && y<=1) flyTo({x,y});
+  });
   toggle.onclick = () => setMapOpen(map.hidden);
   selection.onchange = () => {
     const device = state?.devices.find(d=>d.id===selection.value);

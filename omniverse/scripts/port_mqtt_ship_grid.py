@@ -13,6 +13,23 @@ BRIDGE_Y = 162.8
 BRIDGE_HALF = 9.85
 
 
+def short_cells(centers, bridge, length):
+    """Short bay, start and end, in the same unscaled metres as the stock."""
+    sy = length/248.
+    for start,end in ((12.*sy,bridge-BRIDGE_HALF*sy),(bridge+BRIDGE_HALF*sy,231.*sy)):
+        run = sorted((y,b) for b,y in centers.items() if b%2 and start<y<end)
+        for index,(y,bay) in enumerate(run):
+            edge = .5*(y+run[index+1][0]) if index+1<len(run) else end
+            yield bay,start,edge
+            start = edge
+
+
+def paired_bays(centers):
+    """Only full adjacent halves can be treated as a long physical bay."""
+    return {n for n in centers if not n%2 and n-1 in centers and n+1 in centers
+            and abs(centers[n+1]-centers[n-1]-PITCH)<.001}
+
+
 def structural_grid(row, paired):
     """Use a contiguous deck-only stern block as evidence for the house gap.
 
@@ -36,7 +53,7 @@ def structural_grid(row, paired):
     if len(odd) < 6 or odd != list(range(1, len(odd)*2, 2)):
         return
     split = next((j for j,b in enumerate(odd) if not depths[b]), len(odd))
-    if (split < 4 or split > len(odd)-2 or split % 2 or any(depths[b] for b in odd[split:])
+    if (split < 4 or split > len(odd)-2 or any(depths[b] for b in odd[split:])
             or odd[split]-1 in paired):
         return
     sy = row['length']/248
@@ -46,8 +63,13 @@ def structural_grid(row, paired):
         return
     # Adjacent cells used together by an actual long box cannot straddle
     # a hatch seam. This also covers ships with nonstandard even bay IDs.
-    seams = [i for i in range(2,len(odd),2) if odd[i]-1 not in paired]
-    gap = free/(len(seams)+2)
+    # An odd fore run starts with an isolated bow cell, e.g. 01, then
+    # long bays 04=(03,05), 08=(07,09), ... 28=(27,29). Never move a
+    # half of the last pair across the accommodation block.
+    seams = [i for i in range(1,len(odd)) if i!=split and (i-split)%2==0
+             and odd[i]-1 not in paired]
+    # Leave room aft of an unpaired stern cell as well.
+    gap = free/(len(seams)+3+(len(odd)-split)%2)
     centers = {}
     start = lo+gap
     for i,b in enumerate(odd):
@@ -96,16 +118,24 @@ def _current(info, now):
 
 
 def anchors(row, now):
-    """Fresh, unique LOAD targets; a queue alone cannot name an active box."""
+    """Use fresh assigned slots, including a verified inbound DSCH box."""
     info = row['info']
     if not _current(info,now):
         return {}
     targets = {}
     for crane,hint in info.get('liftHints',{}).items():
         slot = str(hint.get('slot',''))
-        if (crane in info.get('cranes',()) and hint.get('type') == 'LOAD'
-                and hint.get('count',1)==1 and len(slot) in (6,7) and slot.isdecimal()):
-            targets[crane] = int(slot)
+        if (crane not in info.get('cranes',()) or hint.get('count',1)!=1
+                or len(slot) not in (6,7) or not slot.isdecimal()):
+            continue
+        code = int(slot)
+        if hint.get('type')=='LOAD':
+            targets[crane] = code
+        elif hint.get('type')=='DSCH' and any(
+                not box.get('loaded') and box.get('size')==hint.get('size')
+                and (box.get('bay'),box.get('row'),box.get('tier'))==(code//10000,code//100%100,code%100)
+                for box in row.get('slots') or ()):
+            targets[crane] = code
     return targets
 
 
@@ -165,8 +195,14 @@ class StationFit:
         for bay,(delta,direct) in ready.items():
             if not direct and len(ready)<2:
                 continue
-            pair = bay if not bay%2 else (bay+1 if bay%4==1 else bay-1)
-            if pair in self.fitted or pair not in self.base or pair%4!=2:
+            # Select the intact physical pair, independent of bow parity.
+            pairs = [p for p in ((bay-1,bay+1) if bay%2 else (bay,))
+                     if p in self.base and p-1 in self.base and p+1 in self.base
+                     and abs(self.base[p+1]-self.base[p-1]-PITCH)<.001]
+            if len(pairs)!=1:
+                continue
+            pair = pairs[0]
+            if pair in self.fitted:
                 continue
             left, right = pair-1,pair+1
             if left not in self.base or right not in self.base:

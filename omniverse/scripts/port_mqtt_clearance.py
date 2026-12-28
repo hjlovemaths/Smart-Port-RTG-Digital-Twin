@@ -250,9 +250,28 @@ class PortClearance:
             else:
                 trim = .34 if row.get('template')=='RTG1C' else 0.
                 feet = ((-12.17+trim,12.4,2.80),(12.305-trim,12.4,1.96))
+            x, y = row['x'], row['y']
+            along = across = 0.
+            if '_gantry_from' in row:
+                # Reserve both feet over the entire displayed stroke, so
+                # interpolation never opens a gap ahead of the moving CAD.
+                ox, oy = row['_gantry_from']
+                dx, dy = x-ox, y-oy
+                along, across = abs(a*dx+b*dy), abs(a*dy-b*dx)
+                x, y = .5*(x+ox), .5*(y+oy)
             for lateral,length,width in feet:
-                _rect(self.cranes,row['x']-b*lateral,row['y']+a*lateral,yaw,
-                      length,width,row['model'].lower())
+                _rect(self.cranes,x-b*lateral,y+a*lateral,yaw,
+                      length+along,width+across,row['model'].lower())
+
+    def reserve_quay_alignment(self,row,offset):
+        """Cover the swept feet for a temporary along-rail display shift."""
+        if not offset:
+            return
+        a,b = math.cos(math.radians(row['yaw'])),math.sin(math.radians(row['yaw']))
+        x,y = row['x']+.5*a*offset,row['y']+.5*b*offset
+        self._reasons.clear()
+        for side in (-14.18,14.18):
+            _rect(self.cranes,x-b*side,y+a*side,row['yaw'],21.8+abs(offset),1.62,'qc')
 
     def reason(self,x,y,yaw,length,width):
         # Protection, interpolation and steering recheck the same footprints.

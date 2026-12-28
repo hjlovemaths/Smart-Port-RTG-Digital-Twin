@@ -4,8 +4,9 @@ These prims are never telemetry rows, docking candidates, or stock owners.
 """
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
-from pxr import Gf, Sdf, UsdGeom, UsdShade
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade, Vt
 from port_mqtt_truck_slots import SEATS, crane_task, short_seat, single
 from port_mqtt_vehicle_frame import _body, _touch
 
@@ -72,13 +73,53 @@ def _contact(row,rig,now):
     return x,y,rail+motion['hoist_m'],stamp
 
 
+@lru_cache(maxsize=3)
+def _illustration(library, model):
+    """Bake one stationary, single-material shell from the same CAD faces."""
+    import numpy as np
+    source = Usd.Stage.OpenMasked(library, Usd.StagePopulationMask(['/'+model]))
+    cache = UsdGeom.XformCache()
+    vertices, counts, indices = [], [], []
+    offset = 0
+    for prim in Usd.PrimRange(source.GetPrimAtPath('/'+model), Usd.TraverseInstanceProxies()):
+        if not prim.IsA(UsdGeom.Mesh) or UsdGeom.Imageable(prim).ComputeVisibility() == 'invisible':
+            continue
+        mesh = UsdGeom.Mesh(prim)
+        transform = cache.GetLocalToWorldTransform(prim)
+        frame = np.asarray(transform)
+        points = np.asarray(mesh.GetPointsAttr().Get())
+        vertices.append(points @ frame[:3,:3] + frame[3,:3])
+        faces = np.asarray(mesh.GetFaceVertexCountsAttr().Get())
+        ids = np.asarray(mesh.GetFaceVertexIndicesAttr().Get())
+        if (transform.GetDeterminant() < 0.) != (mesh.GetOrientationAttr().Get() == 'leftHanded'):
+            ids = np.concatenate([face[::-1] for face in np.split(ids, np.cumsum(faces)[:-1])])
+        indices.append(ids + offset)
+        counts.append(faces)
+        offset += len(points)
+    # No separate wheel, lock or paint instancers for an ephemeral glass
+    # silhouette. Keep its dimensions, transform and picking key unchanged.
+    layer = Sdf.Layer.CreateAnonymous('inferred-vehicle.usda')
+    target = Usd.Stage.Open(layer)
+    UsdGeom.Xform.Define(target, '/Truck')
+    mesh = UsdGeom.Mesh.Define(target, '/Truck/Body')
+    points = Vt.Vec3fArray.FromNumpy(np.concatenate(vertices).astype(np.float32))
+    mesh.CreatePointsAttr(points)
+    mesh.CreateExtentAttr(UsdGeom.PointBased.ComputeExtent(points))
+    mesh.CreateFaceVertexCountsAttr(Vt.IntArray.FromNumpy(np.concatenate(counts)))
+    mesh.CreateFaceVertexIndicesAttr(Vt.IntArray.FromNumpy(np.concatenate(indices)))
+    mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+    return layer
+
+
 class InferredTrucks:
-    def __init__(self,stage,root,library,clearance,ground):
+    def __init__(self,stage,root,library,clearance,ground,*,reuse_seconds=0.):
         self.stage,self.root,self.library = stage,root,library
         self.clearance,self.ground = clearance,ground
         self.previous = {}
         self.last_seen = {}
         self.shown = {}
+        self.reuse_seconds = reuse_seconds
+        self.hidden = {}
         self.requests = []
         self.material = None
 
@@ -88,17 +129,24 @@ class InferredTrucks:
         key = row['kind']+'/'+row['name']
         raw = (tasks or {}).get(key) or {}
         if motion.get('state')=='live' and motion.get('deck_vehicle'):
-            if motion.get('display_size_ft')==20:
+            if motion.get('display_size_ft')==20 or (row['model']=='QC' and motion.get('deck_shift',0.)>1.3):
                 # An occupied lane still needs the crane instruction to
                 # resolve front versus rear. Never request an OTK endpoint.
                 self.requests.append((raw.get('updated',0),key))
             return
+        # Request the executing truck before the final descent, including
+        # when the encoder lies between painted lanes. Keep the shared quota.
+        approaching = (row['model']=='QC' and motion.get('state')=='live'
+                       and row.get('site')=='quay' and not row.get('pin')
+                       and -14. <= motion['trolley_m'] <= 14. and 2.7 <= motion['hoist_m'] <= 10.)
+        if approaching:
+            self.requests.append((raw.get('updated',0),key))
         contact = _contact(row,rig,now)
         if not contact:
             return
         x,y,z,stamp = contact
         item = crane_task(row,tasks,now)
-        if z<8.5 and (motion['size_ft']==20 or z<5.8):
+        if not approaching and z<8.5 and (motion['size_ft']==20 or z<5.8):
             self.requests.append((raw.get('updated',0),key))
         if (not single(item) or item.get('size') not in (None,'',str(motion['size_ft']))
                 or (not item and raw.get('state')=='active' and 0<=now-raw.get('updated',0)*.001<12.)):
@@ -192,16 +240,26 @@ class InferredTrucks:
             row['motion']['inferred_truck'] = dict(model=model,basis=obs.basis,received=obs.evidence,
                                                   named=bool(obs.truck))
             active[key] = model,obs.pose
-        self.draw(active)
+        self.draw(active, now)
 
-    def draw(self,active):
+    def draw(self,active,now):
         for key in self.shown.keys()-active.keys():
-            self.stage.RemovePrim(self.path(key))
+            path = self.path(key)
+            if self.reuse_seconds:
+                UsdGeom.Imageable(self.stage.GetPrimAtPath(path)).GetVisibilityAttr().Set('invisible')
+                self.hidden[key] = self.shown[key][0], now
+            else:
+                self.stage.RemovePrim(path)
+        for key, (_, since) in list(self.hidden.items()):
+            if now-since >= self.reuse_seconds:
+                self.stage.RemovePrim(self.path(key))
+                del self.hidden[key]
         for key,(model,pose) in active.items():
             if self.shown.get(key)==(model,pose):
                 continue
             path = self.path(key)
-            if key in self.shown and self.shown[key][0]!=model:
+            prior = self.hidden.pop(key, None) or self.shown.get(key)
+            if prior and prior[0] != model:
                 self.stage.RemovePrim(path)
             if not self.stage.GetPrimAtPath(path):
                 root = UsdGeom.Xform.Define(self.stage,path)
@@ -211,17 +269,28 @@ class InferredTrucks:
                 root.GetPrim().CreateAttribute('smartPort:inferred',Sdf.ValueTypeNames.Bool).Set(True)
                 root.GetPrim().SetDisplayName('推定集卡 · '+key.split('/')[1])
                 body = self.stage.DefinePrim(path+'/Illustration')
-                body.GetReferences().AddReference(self.library,'/'+model)
-                body.SetInstanceable(True)
+                try:
+                    shell = _illustration(self.library, model)
+                except ImportError:  # A standalone USD Python may lack Kit's NumPy bundle.
+                    body.GetReferences().AddReference(self.library, '/'+model)
+                    body.SetInstanceable(True)
+                else:
+                    body.GetReferences().AddReference(shell.identifier, '/Truck')
+                    # The cached drawing is one mesh. In a streaming session
+                    # keep the shared reference without creating a short-lived
+                    # native instancer for the last inferred truck to retire.
+                    body.SetInstanceable(not self.reuse_seconds)
                 if not self.material:
                     self.material = self._glass()
                 UsdShade.MaterialBindingAPI.Apply(root.GetPrim()).Bind(
                     self.material,bindingStrength=UsdShade.Tokens.strongerThanDescendants)
             prim = self.stage.GetPrimAtPath(path)
+            if prior:
+                UsdGeom.Imageable(prim).GetVisibilityAttr().Set('inherited')
             prim.GetAttribute('xformOp:translate').Set(Gf.Vec3d(pose[0],pose[1],self.ground))
             prim.GetAttribute('xformOp:rotateZ').Set(pose[2])
         self.shown = active
-        if not active and self.material:
+        if not active and not self.hidden and self.material:
             self.stage.RemovePrim(self.material.GetPath())
             self.material = None
 

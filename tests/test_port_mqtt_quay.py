@@ -110,6 +110,25 @@ class QuayTest(unittest.TestCase):
             self.assertAlmostEqual(cross(r),CENTERS[0])
             self.assertLess(max(local(*p)[1] for p in footprint(r)),SEA_EDGE)
 
+    def test_release_stale_spacing_at_stopped_quay_interchange(self):
+        def stopped(stamp, u=10., name='target'):
+            row = car(u,743.88,331.6,name=name,stamp=stamp)
+            row['info'].update(vehicleSpeed=0.,targetAreaCode='ANQU',taskType='DSCH')
+            return row
+        first,_ = self.render(stopped(1000),stopped(1000,17.,'queue'))
+        assert first['spacing'] < -3.
+        for t in range(1200,2401,200):
+            front,_ = self.render(stopped(t),stopped(t,17.,'queue'))
+            assert front['spacing'] == first['spacing']
+        before=local(front['x'],front['y'])[0]
+        for t in range(2600,10001,200):
+            released, = self.render(stopped(t))
+            current=local(released['x'],released['y'])[0]
+            assert -.001 <= current-before <= .201
+            assert abs(cross(released)-CENTERS[5])<.001
+            before=current
+        assert abs(current-10.)<.001 and not released.get('spacing')
+
     def test_oblique_corner_in_interpolated_frames(self):
         motion = VehicleMotion()
         first, = self.render(car(150,769,QUAY_YAW+40,model='OTK'))

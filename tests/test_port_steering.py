@@ -84,6 +84,38 @@ def test_parked_jitter_cannot_turn_front_wheels(model):
         assert rig.advance(row,i*.05)==NEUTRAL
 
 
+@pytest.mark.parametrize('model',['ITK','OTK'])
+@pytest.mark.parametrize('direction',[1,-1])
+def test_aligned_axles_keep_signed_travel_across_heading_wrap(model,direction):
+    motion = Steering(model)
+    motion.advance(pose(model,yaw=359.99),1.)
+    start = motion.last
+    row = pose(model,x=direction*.5,y=.02,yaw=.01)
+    assert motion.advance(row,1.1)==NEUTRAL
+    motion.integrate_roll(start,0.,row,0.,False)
+    assert motion.tractor_metres == motion.trailer_metres == pytest.approx(direction*.5)
+
+
+def test_duplicate_stop_snapshot_flushes_deferred_axle_travel_once():
+    motion = Steering('ITK')
+    row = pose('ITK',x=.5)
+    key = ('vehicle','truck')
+    writes = []
+    def write(angles):
+        writes.append((angles,motion.tractor_metres,motion.trailer_metres))
+        motion.tractor_metres = motion.trailer_metres = 0.
+    rig = SimpleNamespace(motion=motion,drawn=NEUTRAL,write=write,
+                          cad=SimpleNamespace(pending_roll=False))
+    motion.advance(pose('ITK'),1.)
+    args = {key:rig},{key:(row,)},set()
+    steer_fleet(*args,1.1,None,deferred={key})
+    assert not writes
+    steer_fleet(*args,1.11,None,snapshot=True)
+    steer_fleet(*args,1.12,None,snapshot=True)
+    assert writes == [(NEUTRAL,.5,.5)]
+    assert motion.last == (.5,0.,0.,1.1)
+
+
 def test_adjacent_truck_limits_articulation_before_contact():
     yard = YardClearance()
     row = pose('OTK')

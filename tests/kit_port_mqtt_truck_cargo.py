@@ -127,6 +127,8 @@ def verify():
     yard_entry(layer,now+300.)
     traffic(layer,now+350.)
     quay(layer,now+400.)
+    quay_lane(layer,now+500.)
+    observed_stop(layer,now+600.)
     layer.close()
     assert not stage.GetRootLayer().dirty
     print('H242: truck deck, cab clearance, transition, handoff, travel, pickup and expiry passed')
@@ -373,6 +375,136 @@ def quay(layer,now):
         assert m['alignment']==dict(truck='H459',along=.501,across=.04)
     assert m['last_release']['truck']=='H459' and not layer.stacks.held
     print('QC: land pickup, delayed signals and truck release passed')
+
+
+def quay_lane(layer, now):
+    """Reconstruct one lane of disagreement on H103's surveyed rail."""
+    from port_mqtt_bridges import AXIS,QUAY_YAW
+    from port_mqtt_quay import CENTERS
+    a,b = AXIS
+    def world(u,v):
+        return a*u-b*v,b*u+a*v
+    x,y = world(-372.28,754.175)
+    def tick(lock,truck=None,assigned=None,age=0,ambiguous=False,speed=0.,height=4.03):
+        nonlocal now
+        now += .25
+        stamp = int(now*1000)
+        qc = dict(kind='qc',name='H103',model='QC',site='quay',x=x,y=y,yaw=QUAY_YAW,good=True,
+                  info=dict(positionReceived=stamp),plc=dict(received=stamp,values=dict(
+                  SOP_MHSPREADERLOCKSEA=lock,SOP_MHSPREADERSIZESEA=40,
+                  SOP_MHSPREADERLANDEDSEA=int(height<4.2),SOP_MHOISTPOS=height*1000,
+                  SOP_MTROLLEYPOS=31.7+CENTERS[1]-754.175)))
+        tasks = {}
+        if assigned:
+            tasks['qc/H103'] = dict(model='QC',state='active',updated=stamp-age,
+                count=2 if ambiguous else 1,items=[dict(truck=assigned,truckModel='ITK',size='40')])
+        rows = [qc]
+        if truck:
+            rows.append(dict(truck,info=dict(positionReceived=stamp,vehicleSpeed=speed,
+                        withContainer='0',taskType='DSCH',targetAreaCode='ANQU')))
+        layer.animate(now)
+        layer.apply(rows,now,tasks)
+        assert not layer.failed_rigs
+        return qc['motion']
+    m = tick(2)
+    tx,ty = m['contact_x']-1.43435*a-3.5*b,m['contact_y']-1.43435*b+3.5*a
+    truck = dict(kind='vehicle',model='ITK',name='H363',good=True,x=tx,y=ty,
+                 yaw=QUAY_YAW+180.,quay='sea',number='1')
+    for kwargs in ({},dict(assigned='H436'),dict(assigned='H363',age=13000),
+                   dict(assigned='H363',ambiguous=True),dict(assigned='H363',speed=1.)):
+        assert not tick(2,truck,**kwargs).get('alignment')
+    assert not tick(2,truck,height=9.).get('alignment')
+    assert 'qc/H103' in layer.inferred.requests
+    for lock in (1,1,2):
+        m = tick(lock,truck,'H363')
+        assert m['deck_vehicle']=='H363' and abs(m['alignment']['across']-3.5)<.001
+        cache = UsdGeom.XformCache()
+        tool = cache.GetLocalToWorldTransform(layer.rigs['qc','H103'].hoist).Transform(Gf.Vec3d(0,0,-.05))
+        suffix = '/LiveDeckLocks' if layer.high_rate else '/CAD/Body/DeckLocks'
+        deck = layer.stage.GetPrimAtPath(device_path(truck)+suffix)
+        locks = cache.GetLocalToWorldTransform(deck).ExtractTranslation()
+        assert Gf.IsClose(tool,locks+Gf.Vec3d(0,0,2.591),.001),(tool,locks)
+        assert abs(m['trolley_m']-(CENTERS[1]-754.175))<.001
+    assert m['last_release']['truck']=='H363'
+    print('H103/H363: one-lane offset, instruction guards, physical deck locks and release passed')
+
+
+def observed_stop(layer, now):
+    """H103 2026-12-25, idle task endpoint, observed transverse fix and painted lane."""
+    from port_mqtt_bridges import AXIS,QUAY_YAW,local
+    from port_mqtt_quay import CENTERS
+    a,b = AXIS
+    u = local(34.86585732959906,847.2473141279798)[0]+.1228
+    x,y = u*a-754.175*b,u*b+754.175*a
+    tx,ty = 35.20140064389432,850.0113663570786
+    lane,reading,name = 1,39.399,'H378'
+    def tick(lock, operation, height, *, area='ANQU',shift=1.50,other=False,speed=0.,size=40):
+        nonlocal now
+        now += .25
+        t = int(now*1000)
+        qc = dict(kind='qc',model='QC',name='H103',site='quay',good=True,x=x,y=y,yaw=QUAY_YAW,
+                  info=dict(positionReceived=t),plc=dict(received=t,values=dict(
+                  SOP_MHSPREADERLOCKSEA=lock,SOP_MHSPREADERSIZESEA=size,
+                  SOP_MHSPREADERLANDEDSEA=int(height<4.5),SOP_MHOISTPOS=height*1000,SOP_MTROLLEYPOS=reading)))
+        raw = dict(kind='vehicle',model='ITK',name=name,good=True,x=tx+b*shift,y=ty-a*shift,
+                   yaw=151.6017,info=dict(positionReceived=t,vehicleSpeed=speed,taskType=operation,
+                   targetAreaCode=area,withContainer='0',taskId='T'),
+                   display=dict(x=tx,y=ty,yaw=151.6017,number=str(lane),quay='sea' if lane<=3 else 'land',source='nearest'))
+        truck = layer.survey.register(raw,now)
+        rows = [qc,truck]
+        if other:
+            rows.append(dict(truck,name='H379',number='2',x=tx+3.5*b,y=ty-3.5*a))
+        layer.animate(now)
+        layer.apply(rows,now,{'qc/H103':dict(state='idle',model='QC',updated=t,items=[],count=0)})
+        assert not layer.failed_rigs
+        m = qc['motion']
+        if m.get('alignment'):
+            rig = layer.rigs['qc','H103']
+            cache = UsdGeom.XformCache()
+            mat = cache.GetLocalToWorldTransform(rig.points.GetPrim())
+            rope = [mat.Transform(Gf.Vec3d(p)) for p in rig.points.Get()]
+            top = sum(rope[1::2],Gf.Vec3d())/4
+            bottom = sum(rope[::2],Gf.Vec3d())/4
+            tool = cache.GetLocalToWorldTransform(rig.hoist).Transform(Gf.Vec3d(0,0,-.05))
+            path = device_path(truck)+('/LiveDeckLocks' if layer.high_rate else '/CAD/Body/DeckLocks')
+            locks = cache.GetLocalToWorldTransform(layer.stage.GetPrimAtPath(path)).ExtractTranslation()
+            assert abs(local(*top[:2])[1]-CENTERS[lane-1]) < .001
+            assert math.dist(tool[:2],bottom[:2]) < .001
+            assert math.dist(tool[:2],locks[:2]) < .001 and m['deck_residual_m'] < .001
+            assert abs(m['trolley_m']-(reading-31.7))<.0001
+            for box,_,_ in layer.drives['qc','H103'].quay.loads:
+                assert math.dist(layer.stacks.poses[box][:2],locks[:2]) < .001
+        return m
+    for options in (dict(shift=0.),dict(area='XQS1SA'),dict(speed=1.)):
+        assert not tick(2,'DSCH',6.,**options).get('alignment')
+    assert not tick(1,'DSCH',6.,other=True).get('alignment')
+    assert tick(1,'DSCH',6.)['deck_basis']=='measured_stop'
+    assert tick(1,'DSCH',4.423,size=0)['deck_vehicle']=='H378'
+    assert tick(2,'DSCH',4.423,area='XQS1SA')['last_release']['truck']=='H378'
+    assert 'H378' in layer.trucks.loads
+    tick(2,'LOAD',10.)
+    assert tick(2,'LOAD',4.03)['deck_basis']=='measured_stop'
+    assert tick(1,'LOAD',4.03)['deck_vehicle']=='H378'
+    assert 'H378' not in layer.trucks.loads
+    print('H103/H378: discharge and reload, trolley suspension, ropes, hoist and deck within 1 mm')
+    # Mirror the observed offset on the other painted lanes, always on
+    # the same side of the central reservation. Use separate vehicle IDs.
+    station = local(tx,ty)[0]
+    for lane in range(2,7):
+        name = 'T%02d'%lane
+        center = CENTERS[lane-1]
+        sign = -1 if lane in (3,4,6) else 1
+        tx,ty = station*a-center*b,station*b+center*a
+        reading = 31.7+center-754.175-sign*2.591
+        shift = sign*1.50
+        tick(1,'DSCH',10.,shift=shift)
+        assert tick(1,'DSCH',4.423,shift=shift)['deck_vehicle']==name
+        assert tick(2,'DSCH',4.423,shift=shift)['last_release']['truck']==name
+        tick(2,'LOAD',10.,shift=shift)
+        assert tick(2,'LOAD',4.03,shift=shift)['deck_lane']==str(lane)
+        assert tick(1,'LOAD',4.03,shift=shift)['deck_vehicle']==name
+        assert name not in layer.trucks.loads
+    print('QC lanes 1-6: both handoff directions passed')
 
 
 if __name__=='__main__':

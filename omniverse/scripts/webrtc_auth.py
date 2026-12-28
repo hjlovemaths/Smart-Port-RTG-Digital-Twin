@@ -1,5 +1,5 @@
 """Account login and role enforcement for the HTTP WebRTC viewer service."""
-import hashlib,hmac,html,os,secrets,socket,sqlite3,time,threading
+import hashlib,hmac,html,json,os,secrets,socket,sqlite3,time,threading
 from pathlib import Path
 from urllib.parse import parse_qs,urlencode,urlsplit
 from starlette.requests import Request
@@ -301,6 +301,35 @@ class ViewerAuth:
         # The HTTP service accepts connections before Kit opens the stage.
         # A stopped monitor explicitly sets port_monitor to None.
         starting = bool(os.environ.get('SMARTPORT_MONITOR_DIR')) and not hasattr(state, 'port_monitor')
+        roam = getattr(monitor, 'roam', None)
+        if path == '/api/port-roam':
+            if session['role'] != 'admin':
+                return JSONResponse({'detail':'仅管理员可控制共享相机'}, 403)
+            if r.method != 'POST':
+                return JSONResponse({}, 405, headers={'Allow':'POST'})
+            if roam is None:
+                if starting:
+                    return JSONResponse({'detail':'港区相机正在加载'}, 503, headers={'Retry-After':'2'})
+                return JSONResponse({'detail':'当前场景未启用漫游'}, 404)
+            if r.headers.get('content-type','').partition(';')[0].strip().lower() != 'application/json':
+                return JSONResponse({'detail':'需要 JSON 格式'}, 415)
+            body = bytearray()
+            async for chunk in r.stream():
+                if len(body)+len(chunk) > 2048:
+                    return JSONResponse({'detail':'漫游请求过长'}, 413)
+                body.extend(chunk)
+            try:
+                data = json.loads(body)
+            except (ValueError, RecursionError):
+                return JSONResponse({'detail':'无效的 JSON 请求'}, 400)
+            if self.accounts.session(r.cookies.get(COOKIE)) is not session:
+                return JSONResponse({'detail':'请重新登录'}, 401)
+            try:
+                return JSONResponse(await roam.submit(data, session))
+            except ValueError as error:
+                return JSONResponse({'detail':str(error)}, 400)
+            except RuntimeError as error:
+                return JSONResponse({'detail':str(error)}, 503)
         if path == '/api/port-monitor':
             if session['role'] != 'admin':
                 return JSONResponse({}, 403)
@@ -341,8 +370,10 @@ class ViewerAuth:
             return JSONResponse({}, 405)
         if path=='/auth/me':
             if session.get('spectator_port'):session['lease_until']=time.time()+90
+            can_roam = roam is not None or (starting and os.environ.get('SMARTPORT_MONITOR_ROAM') == '1')
             return JSONResponse({'username':session['username'],'role':session['role'],'device_id':session.get('device_id'),
                                  **({'sim2real_only': True} if sim2real_only else {}),
+                                 **({'port_roam': True} if can_roam and session['role']=='admin' else {}),
                                  **({'port_monitor': True} if (monitor is not None or starting) and session['role']=='admin' else {}),
                                  'initial_view_pending':session.get('initial_view_pending',False)})
         if path == PRODUCT_PATH or path in PRODUCT_ASSETS or path in PRODUCT_METHODS:

@@ -1,6 +1,8 @@
 from pathlib import Path
 import importlib.util
+import sys
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'omniverse/scripts'))
 def load(name):
  spec=importlib.util.spec_from_file_location(name,ROOT/'omniverse/scripts'/f'{name}.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 
@@ -35,6 +37,27 @@ def test_production_monitor_skips_python_debugger_and_keeps_shared_streams():
     monitor = build(*args, render_profile='adaptive', monitor=True)
     monitor.remove('--/exts/omni.kit.debug.python/mode=disabled')
     assert monitor == regular
+
+
+def test_wait_monitor_reports_only_the_owned_child_access_violation(tmp_path, monkeypatch):
+    from unittest.mock import patch
+    launcher = load('launch_kit_webrtc')
+    monkeypatch.setattr(launcher, 'PROJECT_ROOT', tmp_path)
+    release = tmp_path/'_build/windows-x86_64/release'
+    for path in (release/'kit/kit.exe', release/'apps/smartport.rtg_composer.kit', tmp_path/'waisi.usda'):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    monkeypatch.setenv('SMARTPORT_MONITOR_DIR', str(tmp_path))
+    monkeypatch.setattr(sys, 'argv', ['launch', '--kit-root', str(tmp_path), '--stage',
+                                     str(tmp_path/'waisi.usda'), '--wait-monitor'])
+    with patch.object(launcher.socket, 'socket') as probe, patch.object(launcher.subprocess, 'Popen') as spawn:
+        probe.return_value.__enter__.return_value.connect_ex.return_value = 1
+        child = spawn.return_value
+        child.pid = 12345
+        for code, expected in ((3221225477,75), (-1073741819,75), (0,0), (1,1), (75,1)):
+            child.wait.return_value = code
+            assert launcher.main() == expected
+        assert child.wait.call_count == 5
 
 
 def test_high_rate_monitor_keeps_1080p_and_scopes_the_gpu_budget():

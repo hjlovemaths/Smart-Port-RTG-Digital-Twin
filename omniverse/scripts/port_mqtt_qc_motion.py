@@ -34,7 +34,6 @@ def _wire_template(ends):
     source.CreateVisibilityAttr().Set(UsdGeom.Tokens.invisible)
     mesh = UsdGeom.Mesh.Define(stage,'/QC/HoistWires')
     mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
-    mesh.CreateDisplayColorAttr([(.055,.061,.068)])
     faces = []
     for rope in range(len(ends)//2):
         base = rope*2*ROPE_SIDES
@@ -42,6 +41,7 @@ def _wire_template(ends):
             a,b = base+i,base+(i+1)%ROPE_SIDES
             faces.extend((a,b,b+ROPE_SIDES,a+ROPE_SIDES))
     mesh.CreateFaceVertexCountsAttr([4]*(len(faces)//4))
+    mesh.CreateDisplayColorPrimvar(UsdGeom.Tokens.uniform).Set([(.055,.061,.068)]*(len(faces)//4))
     mesh.CreateFaceVertexIndicesAttr(faces)
     vertices = _wire_vertices([Gf.Vec3f(*p) for p in ends])
     mesh.CreatePointsAttr(vertices)
@@ -190,6 +190,32 @@ def _axes(motion):
     return None
 
 
+@lru_cache(maxsize=1)
+def _rail_template(source):
+    layer = Sdf.Layer.CreateAnonymous('qc-live-rails.usda')
+    basis = source.GetAttributeAtPath('/Hoist.iecs:bakedBasis').default
+    _inner_rails(layer, basis, TRAVEL_MM[40])
+    return layer
+
+
+def warm_quay_tools(library):
+    """Prepare the shared tools before the first live lock edge on the Kit thread."""
+    lib = Sdf.Layer.FindOrOpen(library.as_posix())
+    hoist = lib.GetPrimAtPath('/QC/Hoist') if lib else None
+    if not hoist:
+        return
+    for ref in hoist.referenceList.GetAppliedItems():
+        if ref.assetPath and str(ref.primPath)=='/Hoist':
+            source = Sdf.Layer.FindOrOpenRelativeToLayer(lib,ref.assetPath)
+            if source and source.GetAttributeAtPath('/Hoist.iecs:bakedBasis'):
+                _rail_template(source)
+                for size in TRAVEL_MM:
+                    for locked in (False,True):
+                        if size!=20 or locked:
+                            _spreader_pose(source,size,locked)
+            break
+
+
 class QCMotion:
     """Use the primary trolley, four suspension ropes and one spreader.
 
@@ -197,8 +223,9 @@ class QCMotion:
     hoist_m is height above ground at the container contact plane.
     The caller drops stale samples by passing None.
     """
-    def __init__(self, cad_prim):
+    def __init__(self, cad_prim, *, high_rate=False):
         self.cad = cad_prim
+        self.high_rate = high_rate
         frame = UsdGeom.Xformable(cad_prim).GetLocalTransformation()
         self.contact_x = frame.Transform(cad_prim.GetChild('Hoist').GetAttribute('xformOp:translate').Get())[0]
         self.axes = None
@@ -211,17 +238,42 @@ class QCMotion:
         if axes is not None:
             return self.contact_x, axes[0], 0., HOIST_LIMITS[1]
 
+    def suspension_error_mm(self):
+        """Horizontal centre error of the two sets of rendered cable rings."""
+        if not self.mounted or self.axes is None:
+            return None
+        points = self.wire_points.Get()
+        if not points or len(points)!=8*ROPE_SIDES:
+            return None
+        # Four symmetric pairs in the same rigid CAD frame. Rigid yaw
+        # does not change the length of the horizontal difference.
+        dx = dy = 0.
+        for i,p in enumerate(points):
+            sign = 1 if (i//ROPE_SIDES)%2 else -1
+            dx += sign*p[0]
+            dy += sign*p[1]
+        return round(1000*math.hypot(dx,dy)/(4*ROPE_SIDES),4)
+
     def _mount(self):
-        # Only the outer transform needs to be editable. Keep all three
-        # mesh/material assemblies shared across live cranes.
+        # Keep the large gantry and trolley mesh/material assemblies shared.
         cad = self.cad
         cad.SetInstanceable(False)
         gantry, trolley, hoist, rope = (cad.GetChild(p) for p in ('Gantry', 'Trolley', 'Hoist', 'Cables'))
-        for part in (gantry, trolley, hoist):
+        for part in (gantry, trolley):
             part.SetInstanceable(True)
         self.cart = UsdGeom.Xformable(trolley).AddTranslateOp(opSuffix='live')
         self.hoist = hoist
         self.source = hoist.GetChild('CAD').GetAttribute('points').GetPropertyStack()[0].layer
+        if self.high_rate:
+            # Permanently mount the short inner rails. Changing references on
+            # a working native instance can retire the last copy of a shared
+            # prototype while Fabric is still drawing it.
+            self.rails_layer = _rail_template(self.source)
+            hoist.GetReferences().AddReference(self.rails_layer.identifier, '/Hoist')
+            self.rails = UsdGeom.Mesh(hoist.GetChild('ExtensionRails'))
+            self.rails_visible = self.rails.CreateVisibilityAttr('invisible')
+        else:
+            hoist.SetInstanceable(True)
         self.spreader = hoist.GetAttribute('xformOp:translate')
         self.points = UsdGeom.BasisCurves(rope).GetPointsAttr()
         self.origin = self.spreader.Get()
@@ -236,9 +288,43 @@ class QCMotion:
         self.home_z = local[2] + RAIL_Z + CONTACT_OFFSET_Z
         self.seaward = frame.GetInverse().TransformDir(Gf.Vec3d.YAxis())
         self.along = frame.GetInverse().TransformDir(Gf.Vec3d.XAxis())
+        # Rail travel is a separate local op on the displayed crane. Keep
+        # the PLC/ENU root translate untouched, and carry the gantry signs,
+        # trolley, all four upper cable mounts and spreader together.
+        parent = cad.GetParent()
+        self.on_device = (not parent.IsPseudoRoot() and
+                          parent.GetAttribute('smartPort:equipmentType').Get()=='QC')
+        owner = parent if self.on_device else cad
+        self.station = UsdGeom.Xformable(owner).AddTranslateOp(opSuffix='quayStation')
         self.mounted = True
         print(f'[port-mqtt] QC {cad.GetPath()} · Trolley, Hoist, Cables '
               f'· home Y={self.home_y:.3f} Z={self.home_z:.3f} m')
+
+    def _set_shape(self, overlay, size_changed, batch):
+        """Only change geometry values at a lock or size edge, never the topology."""
+        mesh = self.hoist.GetChild('CAD')
+        rails = overlay and overlay.GetPrimAtPath('/Hoist/ExtensionRails')
+        writes = [] if batch is None else batch
+        if size_changed:
+            writes.append((self.rails_visible, 'inherited' if rails else 'invisible'))
+        for name in ('points', 'primvars:normals', 'extent'):
+            if name == 'extent' and not size_changed:
+                continue
+            path = '/Hoist/CAD.' + name
+            spec = overlay and overlay.GetAttributeAtPath(path)
+            value = (spec or self.source.GetAttributeAtPath(path)).default
+            writes.append((mesh.GetAttribute(name), value))
+            if name == 'primvars:normals':
+                # The CAD library uses a vertex primvar. Publish the same
+                # values on the mesh channel for Fabric point updates too.
+                writes.append((UsdGeom.Mesh(mesh).GetNormalsAttr(), value))
+        if rails and size_changed:
+            for name in ('points', 'extent'):
+                writes.append((self.rails.GetPrim().GetAttribute(name), rails.attributes[name].default))
+        if batch is None:
+            with Sdf.ChangeBlock():
+                for attr, value in writes:
+                    attr.Set(value)
 
     def update(self, motion, batch=None):
         axes = _axes(motion)
@@ -261,26 +347,28 @@ class QCMotion:
                 self._mount()
             if changed:
                 overlay = _spreader_pose(self.source, size_ft, locked) if size_ft != 20 or locked else None
-                refs = self.hoist.GetReferences()
-                # Replace the session opinion atomically. Keep the weaker,
-                # authored CAD reference providing the materials and topology.
-                with Sdf.ChangeBlock():
-                    refs.ClearReferences()
-                    if overlay:
-                        refs.AddReference(overlay.identifier, '/Hoist',
-                                          position=Usd.ListPositionFrontOfPrependList)
+                if self.high_rate:
+                    self._set_shape(overlay, size_ft!=self.size_ft, batch)
+                else:
+                    refs = self.hoist.GetReferences()
+                    with Sdf.ChangeBlock():
+                        refs.ClearReferences()
+                        if overlay:
+                            refs.AddReference(overlay.identifier, '/Hoist',
+                                              position=Usd.ListPositionFrontOfPrependList)
                 self.size_ft, self.locked = size_ft, locked
             if axes == self.axes:
                 return axes is not None
             y, z, along, cross = axes or (self.home_y, self.home_z, 0., 0.)
             cart_y = min(TROLLEY_LIMITS[1],max(TROLLEY_LIMITS[0],y+cross))
             shift = self.seaward * (cart_y - self.home_y)
-            bottom = (self.seaward * (y+cross-self.home_y) + self.along*along
-                      + Gf.Vec3d(0, 0, z - self.home_z))
+            bottom = shift + Gf.Vec3d(0, 0, z - self.home_z)
             # In the source BasisCurves each pair is [lower, upper].
             points = Vt.Vec3fArray([p + Gf.Vec3f(shift if i % 2 else bottom)
                                     for i, p in enumerate(self.ends)])
             writes = [] if batch is None else batch
+            if not self.axes or along != self.axes[2]:
+                writes.append((self.station, Gf.Vec3d(along,0.,0.) if self.on_device else self.along*along))
             if not self.axes or y != self.axes[0] or cross != self.axes[3]:
                 writes.append((self.cart, shift))
             writes.extend(((self.spreader, self.origin + bottom), (self.points, points)))

@@ -367,6 +367,14 @@ class VehicleMotion:
                                          math.hypot(target[0]-origin[0], target[1]-origin[1])/16.))
         window = track.window if turn < 10. else 0.
         if slow:
+            # A confirmed reversal after reaching the previous stop starts
+            # a new run. Do not spread it over the preceding dwell time.
+            if window and sparse_truck and not moving and hasattr(track, 'delta'):
+                u, v, _ = track.delta
+                dx, dy = target[0]-origin[0], target[1]-origin[1]
+                prior, span = math.hypot(u,v), math.hypot(dx,dy)
+                if min(prior, span) > .5 and u*dx+v*dy < -.95*prior*span:
+                    window = track.window = 0.
             if (not sparse_truck or not isinstance(speed, (float, int)) or abs(speed) <= .2 or transverse
                     or row.get('work_lane') or row.get('deck_alignment') or row.get('clearance')
                     or info.get('trackingState') in ('held','pending','stale')):
