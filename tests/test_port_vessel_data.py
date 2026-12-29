@@ -11,7 +11,20 @@ from services.port_mqtt_readonly import State
 from services.port_vessel_data import ACTIVE, PICTURE, STRUCTURE, TASKS, VESSEL, VesselFeed, compose, slot
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'omniverse/scripts'))
-from port_vessel_catalog import VesselCatalog
+from port_vessel_catalog import VesselCatalog, ship_card
+
+
+def test_ship_cards_distinguish_reported_and_estimated_moorings():
+    ship=dict(SHIP,vbtAstpst=410,vbtAdptdt='2026-01-01',vbtAinoutfg='O')
+    info=compose(ship,None,None,[dict(LOAD,vslVtpcode='BAR'),
+                                 dict(LOAD,vslVtpcode='FCS',scdVoyage='wrong')])['info']
+    card=ship_card(dict(info=info,mooringRank=1))
+    assert card['line']=='支线' and card['state']=='靠泊' and card['berth']==2 and card['estimatedBerth']
+    assert card['tier']=='内档' and card['estimatedTier']
+    card=ship_card(dict(info=dict(info,actuaInOutFlag='O',berthNo=3,berthStatus='DEPARTED')))
+    assert card['tier']=='外档' and card['berth']==3 and card['state']=='离泊'
+    assert not card['estimatedBerth'] and not card['estimatedTier']
+    assert not ship_card({'info':{}})['line']
 
 
 SHIP = dict(vslEnname='ST FJ', vesselEnName='Star Fj', vslCnname='测试船', scheduleId='33',
@@ -38,6 +51,32 @@ def test_positions_and_plan_are_separate():
     assert 'PRIVATE' not in json.dumps(result)
     assert result['layoutVersion'] == compose(SHIP,None,list(reversed(pic)),[
         LOAD, dict(LOAD,oisToloc='020282',oisOpstatus='C')])['layoutVersion']
+
+
+def test_bay_details_exclude_identities_land_targets_and_unverified_times():
+    discharge = dict(LOAD,soaTaskType='DSCH',containerNo='PRIVATE',scdVoyage='IN',
+                     oisOpstatus='C',oisToloc='280182',oisGentm='2026-12-28T23:59:25',
+                     oisCompletionTime='2026-12-29 00:02:00')
+    info = compose(SHIP,None,[BOX],[discharge,LOAD,dict(LOAD,scdVoyage='OTHER',oisToloc='090182')])
+    assert info['bayMoves']==[[1,0,82,'DSCH',True,155],[2,1,82,'LOAD',False,None]]
+    assert 'PRIVATE' not in json.dumps(info)
+    assert not compose(SHIP,None,[BOX,BOX],[discharge])['bayMoves']
+    assert not compose(SHIP,None,[BOX],[discharge],picture_fresh=False)['bayMoves']
+    assert compose(SHIP,None,None,[dict(LOAD,oisOpstatus='C')])['bayMoves']==[[2,1,82,'LOAD',True,None]]
+
+
+def test_ship_traits_use_explicit_flags_and_do_not_expose_raw_box_fields():
+    from port_vessel_catalog import ship_bays
+    result = compose(SHIP, None, [dict(BOX,vpcType='20GP',efFg='E',dangerFlag='N'),
+        dict(BOX,vpcLocation='030082',isoCd='22R1',dangerFlag='Y'),dict(BOX,vpcLocation='050082')],[])
+    result['slots'][0]['traits']['cntrNo']='PRIVATE'
+    plan = ship_bays('ship/ST FJ',result)
+    assert 'PRIVATE' not in json.dumps(plan)
+    normal,cold,unknown = plan['slots']
+    assert normal[5]['gp'] and normal[5]['empty'] and not normal[5]['danger']
+    assert cold[5]['cold'] and cold[5]['danger'] and 'empty' not in cold[5]
+    assert len(unknown)==5
+    assert compose(SHIP,None,[BOX],[])['layoutVersion']!=compose(SHIP,None,[dict(BOX,vpcType='20GP')],[])['layoutVersion']
 
 
 def test_no_invented_inventory():

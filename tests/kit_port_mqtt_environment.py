@@ -104,6 +104,24 @@ def verify():
     layer.stacks.sync('2G',[])
     env.equipment([])
     assert env.reason(*outside,*size)!='overhang'
+
+    # A reported crane beyond the surveyed pier remains queryable, but must
+    # not render over water, including when it used to have a valid pose.
+    def register_qc(u,v):
+        x,y=world(u,v)
+        return layer.survey.register(dict(kind='qc',model='QC',name='H110',
+            x=x,y=y,yaw=QUAY_YAW,good=False,info={'qcLocationNormal':False}))
+
+    valid=register_qc(20,752)
+    offshore=register_qc(829.5,749.65)
+    rear=register_qc(540,703)
+    assert valid['site']=='quay'
+    assert offshore['offSurface'] and abs(offshore['railOverrun']-132.5)<.1
+    assert rear['pin'] and not rear['offSurface'] and rear['issue']=='quay_side'
+    for pose,visibility in [(valid,'inherited'),(offshore,'invisible'),(valid,'inherited')]:
+        layer.apply([pose])
+        root=stage.GetPrimAtPath(device_path(pose))
+        assert UsdGeom.Imageable(root).ComputeVisibility()==visibility
     layer.close()
     assert not source.dirty
     print('All five bridges, water recovery, RTG/QC moving feet, buildings and 45 ft overhang passed')

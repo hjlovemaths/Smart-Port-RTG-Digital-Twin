@@ -47,6 +47,7 @@ def test_request_payload_retains_system_prompt_and_attaches_only_allowlisted_too
         "move_rtg_to_bay",
         "set_rtg_axis_positions",
         "show_production_report",
+        "query_production_scene",
     } | set(runtime_catalog.SCHEMAS)
 
 

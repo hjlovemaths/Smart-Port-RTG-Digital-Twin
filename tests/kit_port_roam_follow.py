@@ -55,7 +55,8 @@ async def exercise(folder):
     modules = {
         'omni': SimpleNamespace(kit=kit), 'omni.kit': kit, 'omni.kit.app': kit.app,
         'omni.services.core': SimpleNamespace(main=SimpleNamespace(get_app=lambda: server)),
-        'omni.kit.viewport.utility': SimpleNamespace(get_active_viewport=lambda: viewport),
+        'omni.kit.viewport.utility': SimpleNamespace(get_active_viewport=lambda: viewport,
+                                                     get_active_viewport_window=lambda: None),
     }
     env = dict(SMARTPORT_MONITOR_CAD='1', SMARTPORT_MONITOR_LOD='1',
                SMARTPORT_MONITOR_FOCUS='', SMARTPORT_MONITOR_CAPTURE='0')

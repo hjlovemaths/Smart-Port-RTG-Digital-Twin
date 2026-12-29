@@ -114,6 +114,20 @@ class WaisiStreetlightsTests(unittest.TestCase):
         self.assertFalse(tod.follows_clock(stage))
         self.assertEqual(len(stage.GetPrimAtPath(lights.ROOT).GetChildren()), 339)
 
+    def test_afternoon_yard_switch_is_independent_of_road_lights(self):
+        stage = self.stage
+        yard = stage.GetPrimAtPath(lights.FIXTURES + "/Yard").GetChildren()[0]
+        optics = stage.GetPrimAtPath(str(yard.GetPath()) + "/Looks/LEDOptics/Surface")
+        for hour, minute, on in [(15,59,False),(16,0,True),(18,0,True),(0,0,True),(9,0,False)]:
+            with patch.object(tod, "port_now", return_value=datetime(2026,6,21,hour,minute)):
+                profile = tod.follow_clock(stage)
+            self.assertEqual(bool(optics.GetAttribute("inputs:emissiveColor").Get()[0]),on)
+            for prim in stage.GetPrimAtPath(lights.ROOT).GetChildren():
+                level = float(on) if prim.GetName().startswith("Yard_") else profile["lamp_fraction"]
+                self.assertEqual(UsdLux.DiskLight(prim).GetIntensityAttr().Get(),level*lights.NIGHT_POWER)
+                if level:
+                    self.assertEqual(UsdGeom.Imageable(prim).ComputeVisibility(),"inherited")
+
     def test_minute_change_publishes_sky_together_without_rebinding(self):
         from pxr import Tf
 

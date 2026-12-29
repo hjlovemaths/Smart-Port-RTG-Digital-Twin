@@ -93,7 +93,7 @@ model names and API setup.
 
 ## Available tools
 
-The panel exposes 54 runtime interfaces, including viewport presets and camera
+The panel exposes 55 runtime interfaces, including viewport presets and camera
 following, smooth RTG motion, all seven STS cranes, current task queries,
 simulation and IECS workflows, sea motion, camera/info panels, slot picking,
 physics, LiDAR, local streaming and ZMQ PLC simulator lifecycle. Read the

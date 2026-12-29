@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from services import iecs_quay_tasks as iecs
 from services import port_mqtt_readonly as monitor
+from services import port_yard_stats
 
 
 def crane(slot, *, lock=1, status=None, received=100_000, model='RTG'):
@@ -30,6 +31,38 @@ def reply(status=200, **payload):
 
 
 class YardPollingTests(unittest.TestCase):
+    def test_area_status_matches_number_and_slot_before_counting(self):
+        rows = [dict(box(),containerType='FR'),dict(box(),containerNo='TEST0000001',level=4,containerSize='20')]
+        matches = {('3C0713','TEST1234567'):dict(iycStsCstatuscd='OF',iycDtpDnggcd='3'),
+                   ('3C0714','TEST1234567'):dict(iycStsCstatuscd='IF'),
+                   ('3C0714','TEST0000001'):dict(iycStsCstatuscd='T',iycDtpDnggcd='N')}
+        stats = port_yard_stats.summarize('3C',rows,matches)
+        self.assertEqual(stats,dict(matched=2,teu=3,flows={'框超箱':1,'出口箱':1,'中转箱':1,'危险箱':1}))
+        self.assertNotIn('TEST',repr(stats))
+
+    def test_plate_channel_is_ephemeral(self):
+        from multiprocessing.shared_memory import SharedMemory
+        import sys
+        if sys.platform != 'win32':
+            self.skipTest('Windows Kit map lifetime')
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            plates = {}
+            monitor.write_yard(folder,'3C',100,[box()],b'test',plates)
+            data = json.loads((folder/'yard_3C.json').read_bytes())
+            self.assertNotIn('TEST1234567',repr(data))
+            memory = SharedMemory(name=data['plates'])
+            try:
+                mapping = json.loads(bytes(memory.buf[:data['plateBytes']]))
+                self.assertEqual(mapping[data['rows'][0]['id']], 'TEST1234567')
+                self.assertEqual(mapping['owners'][data['rows'][0]['id']], 'PRIVATE')
+                self.assertNotIn('private',repr(data).lower())
+            finally:
+                memory.close()
+            monitor.write_yard(folder,'3C',101,[],b'test',plates)
+            with self.assertRaises(FileNotFoundError):
+                SharedMemory(name=data['plates'])
+
     def test_distinct_working_areas_with_valid_slots(self):
         snapshot = dict(updated=100, devices=[
             crane('3C45'), crane('3C/026', lock=2), crane('2478'), crane('15-02', lock=None, status='1'),

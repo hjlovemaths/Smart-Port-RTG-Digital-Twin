@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'omniverse/scripts'), str(ROOT/'omniverse/extensions/smartport.agent_panel')]
 from port_mqtt_layer import Layer, device_path, monitor_key
 from port_mqtt_view import MonitorView, OVERVIEW, view_frame
+from port_mqtt_hud import placements, ViewportLabels
 from smartport.agent_panel import production_devices
 from smartport.agent_panel.device_locations import device_map_state
 from smartport.agent_panel.equipment_directory import query_monitor
@@ -19,6 +20,17 @@ from smartport.agent_panel.web_bridge import AgentWebBridge
 
 
 def verify():
+    # Two nearly coincident labels across a cell boundary still conflict.
+    rows = {key:dict(name=key.split('/')[1], model='RTG', x=x, y=0., good=True)
+            for key,x in [('rtg/H245',.02),('rtg/H244',.04),('rtg/H243',.72)]}
+    rows['rtg/H243']['offSurface'] = True
+    source = SimpleNamespace(rows=rows, label_kinds={'RTG'}, focus='rtg/H245')
+    matrix = Gf.Matrix4d(1).SetScale(Gf.Vec3d(1.,1.,.01))
+    label, = placements(source,1000,600,matrix,0)
+    assert label[0]=='rtg/H245'
+    assert ViewportLabels.pick(SimpleNamespace(hits=[(.2,.3,.4,.5,label[0])]),.3,.4)==label[0]
+    source.label_kinds=set()
+    assert not list(placements(source,1000,600,matrix,0))
     stage = Usd.Stage.Open(str(ROOT/'omniverse/scenes/waisi.usda'))
     viewport = SimpleNamespace(camera_path=OVERVIEW, time=Usd.TimeCode.Default())
     layer = Layer(stage)

@@ -40,6 +40,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_monitor_lane_and_sample_time_survive_a_newer_direct_pose(self):
         self.state = State(LaneMap([], lambda point: point))
+        self.state.roads = {'R7':('纬一路',True)}
         monitor = dict(self.vehicle, vehicleType='ITK', vehicleRoad=' R7 ', vehicleLane=2, laneNum=4)
         self.batch('1', 900, [monitor])
         self.batch('2', 800, [dict(monitor, vehicleLane=3)])
@@ -49,6 +50,7 @@ class MonitorTests(unittest.TestCase):
                                 vehicleRoad='R8', vehicleLane=9), name='A')
         row, = self.state.snapshot(1.1)['devices']
         self.assertEqual(row['timestamp'], 1000)
+        self.assertEqual((row['roadName'],row['junction']),('纬一路',True))
         self.assertEqual(row['info']['vehicleLane'], 9)
         self.assertEqual((row['info']['reportedRoad'], row['info']['reportedLane'],
                           row['info']['laneTimestamp']), ('R7', '2', 900))

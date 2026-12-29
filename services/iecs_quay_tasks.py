@@ -37,7 +37,7 @@ ROUTES = {
 # monitor gateway. Keep these separate from the OAuth task GET routes.
 DEVICE_PAGES = {
     'vehicle': ('/monitor/iecsYardTrucks/selectIecsYardTrucksPage', 'trkTrkno', 'trkType'),
-    'qc': ('/monitor/iecsYardCranes/selectIecsYardCranesPage', 'gcnGcraneno', None),
+    'qc': ('/monitor/iecsYardCranes/selectIecsYardCranesPage', 'gcnGcraneno', 'gcnCraneType'),
     'rtg': ('/monitor/iecsYardMachines/selectIecsYardMachinesPage', 'ymcMchno', 'ymcMachineType'),
 }
 

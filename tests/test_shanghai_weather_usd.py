@@ -1,4 +1,5 @@
 """Exercise RTG startup, observation changes and late replies against the Waisi stage."""
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,6 +50,28 @@ def submit(stage, owner, report, start):
     live.tick(owner, stage, start)
     live._session(stage).pending.put((report, "" if report else "TimeoutError"))
     live.tick(owner, stage, start + 1)
+
+
+def test_clear_afternoon_does_not_fog_out_the_sky(port):
+    owner = SimpleNamespace()
+    clock.apply_time(port, 15 + 37 / 60)
+    product = port.GetPrimAtPath("/Render/Port")
+    density = product.GetAttribute("omni:rtx:fog:distanceDensity")
+    end = product.GetAttribute("omni:rtx:fog:endDist")
+    tint = product.GetAttribute("omni:rtx:fog:color")
+    for i, distance in enumerate((4000., 10000., 16000.)):
+        submit(port, owner, replace(CLEAR, visibility_m=distance), i * 610)
+        assert end.Get() == distance
+        assert 0 < density.Get() * end.Get() < 220.
+        assert tint.Get()[0] < tint.Get()[1] < tint.Get()[2]
+    clear = density.Get()
+    submit(port, owner, RAIN, 1830)
+    assert clear < density.Get() and density.Get() * end.Get() < 350.
+    submit(port, owner, FOG, 2440)
+    assert density.Get() > .8 and end.Get() == FOG.visibility_m
+    submit(port, owner, CLEAR, 3050)
+    assert density.Get() < .03 and end.Get() == CLEAR.visibility_m
+    assert clock.current_hour(port) == pytest.approx(15 + 37 / 60)
 
 
 def test_startup_and_automatic_rain_fog_and_sun(port, monkeypatch):

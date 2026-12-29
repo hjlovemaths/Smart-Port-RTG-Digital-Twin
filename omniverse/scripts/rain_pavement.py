@@ -163,7 +163,43 @@ def _bridge_normals(stage):
             mesh.SetNormalsInterpolation(UsdGeom.Tokens.uniform)
 
 
+def _live_pavement(stage, layer, strength):
+    """Keep the monitor's mesh bindings and normal buffers stable across showers."""
+    # Releasing the wet deck subsets while RTX still reads a bridge can
+    # cause a GPU page fault. Adjust the existing PreviewSurface inputs
+    # instead. The removable layer holds only values, never mesh edits.
+    types = Sdf.ValueTypeNames
+    with Usd.EditContext(stage, layer):
+        for path in SURVEYED:
+            mat = UsdShade.Material.Get(stage, path)
+            if not mat:
+                continue
+            surface = mat.ComputeSurfaceSource()[0]
+            if not surface or surface.GetIdAttr().Get() != "UsdPreviewSurface":
+                continue
+            for name, scale in (("diffuseColor", 1. - .33 * strength),
+                                ("roughness", 1. - .72 * strength)):
+                field = surface.GetInput(name)
+                source = field.GetConnectedSource() if field else None
+                if source and source[0].GetPrim().GetAttribute("info:id").Get() == "UsdUVTexture":
+                    source[0].CreateInput("scale", types.Float4).Set(Gf.Vec4f(scale, scale, scale, 1.))
+                elif field and not source and name == "roughness":
+                    field.Set(.8 * scale)
+            surface.CreateInput("clearcoat", types.Float).Set(.75 * strength)
+            surface.CreateInput("clearcoatRoughness", types.Float).Set(.18 - .1 * strength)
+
+
 def wet_materials(stage, amount, surveyed):
+    if surveyed:
+        from rain_containers import wet_containers
+        from waisi_performance import FAST_MONITOR
+        render = stage.GetPrimAtPath("/Render")
+        if render and any(p.GetAttribute(FAST_MONITOR).Get() for p in Usd.PrimRange(render)):
+            layer = rain_layer(stage, create=True)
+            strength = GRADES[amount][1]
+            _live_pavement(stage, layer, strength)
+            wet_containers(stage, layer, strength, runoff=False)
+            return
     # Keep *both* compiled graphs alive for the stage lifetime. Replacing
     # the MDL output of a material in use can invalidate in-flight RTX frames.
     bindings = {}
@@ -186,7 +222,6 @@ def wet_materials(stage, amount, surveyed):
         layer = rain_layer(stage, create=True)
         _bind_pavement(stage, layer, surveyed, bindings)
     if surveyed:
-        from rain_containers import wet_containers
         wet_containers(stage, layer, GRADES[amount][1])
 
 

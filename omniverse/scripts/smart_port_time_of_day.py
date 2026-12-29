@@ -280,7 +280,9 @@ def _apply_waisi(stage, profile, live):
         w._set_attribute(sun, "inputs:color", profile["color"], "Color3f")
         w._set_attribute(sun, "inputs:angle", angle, "Float")
         w._set_attribute(sun, "inputs:intensity", 1350 * profile["sun"], "Float")
-        set_streetlights(stage, profile["lamp_fraction"])
+        # Waisi yard masts switch on at 16:00 Shanghai time. At midnight
+        # solar control is already at full power and takes over for dawn.
+        set_streetlights(stage, profile["lamp_fraction"], yard_on=profile["hour"] >= 16.)
         set_crane_lights(stage, profile["lamp_fraction"])
         set_horizon(stage, profile)
         configure_water(stage)

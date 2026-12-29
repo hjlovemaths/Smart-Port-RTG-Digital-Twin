@@ -55,15 +55,17 @@ export material HarborSky(
     float mu=math::clamp(math::dot(p,sun),0.,1.);
     float glow=math::pow(mu,4.);
     float warm=1.-harbor_ease(1.,22.,elevation);
-    color zenith=math::lerp(color(.105,.32,.84),color(.13,.20,.43),warm);
-    color haze=math::lerp(color(1.03,1.27,1.55),color(1.65,.70,.24),warm*(.35+.65*glow));
-    color physical=math::lerp(zenith,haze,math::exp(-math::abs(p.y)*4.5));
+    // Keep the low, pale sea haze in a narrow band. A quay camera often
+    // sees only the first 15 degrees above the horizon.
+    color zenith=math::lerp(color(.044,.205,.61),color(.056,.137,.36),warm);
+    color haze=math::lerp(color(.54,.81,1.12),color(1.32,.56,.21),warm*(.25+.75*glow));
+    color physical=math::lerp(zenith,haze,horizon);
     color night=color(.018,.031,.063)+horizon*color(.034,.035,.045);
     color dusk=night+twilight*(color(.055,.095,.21)+horizon*(color(.31,.13,.095)+glow*color(1.05,.30,.065)));
     // A narrow solar core on the axis of the DistantLight, surrounded by
     // a broader forward-scattering lobe. Direct shadows still use one sun.
     color beam=math::lerp(color(1.,.91,.72),color(1.,.48,.13),warm);
-    float scatter=.93*math::pow(mu,10.)+3.9/math::pow(1.+170.*(1.-mu),1.45);
+    float scatter=.42*math::pow(mu,12.)+3.9/math::pow(1.+170.*(1.-mu),1.45);
     color clear=math::lerp(dusk,physical,daylight)+beam*scatter*harbor_ease(-3.,7.,elevation);
 
     // Integrate four 105 m segments, with a common large-scale weather
@@ -74,8 +76,9 @@ export material HarborSky(
     float ray_km=2.62/(math::max(p.y,0.)+slope);
     float2 xy=float2(p.x/26.,p.z/34.);
     float2 center=xy*ray_km+drift;
-    uniform float cover_shift=cloud_cover<0. ? 0. : .50*(cloud_cover-.44);
-    float density=harbor_density(cloud_map,center)+.15*rain_strength+cover_shift;
+    uniform float cover_shift=cloud_cover<0. ? 0. : .48*(cloud_cover-.50);
+    float field=harbor_density(cloud_map,center);
+    float density=field+.15*rain_strength+cover_shift;
     float2 dx=xy*(.0525/math::max(slope,.34));
     float depth=(.41+.23*rain_strength)/math::max(slope,.27);
     float2 low=harbor_over(harbor_cloud_step(cloud_map,center-3.*dx,density,depth,sun,.125),
@@ -83,10 +86,10 @@ export material HarborSky(
     float2 high=harbor_over(harbor_cloud_step(cloud_map,center+dx,density,depth,sun,.625),
                             harbor_cloud_step(cloud_map,center+3.*dx,density,depth,sun,.875));
     float2 volume=harbor_over(low,high);
-    float air=.95*harbor_ease(.02,.153,p.y);
+    float air=.97*harbor_ease(.012,.119,p.y);
     float cloud=air*(1.-volume.x);
     float phase=.23+.47*glow+1.45/(1.+48.*(1.-mu));
-    color ambient_day=math::lerp(color(.54,.63,.76),color(.33,.25,.27),warm);
+    color ambient_day=math::lerp(color(.38,.48,.62),color(.25,.22,.28),warm);
     color ambient_night=color(.012,.019,.033)+horizon*color(.013,.014,.018);
     color ambient_dusk=ambient_night+twilight*(color(.077,.081,.15)+glow*color(.21,.082,.034));
     color diffuse=math::lerp(ambient_dusk,ambient_day,daylight);
@@ -99,16 +102,19 @@ export material HarborSky(
     // A continuous lower deck obscures both the blue sky and the solar
     // disc. Retain the drift, self-shadowing and sunward glow from the
     // same four samples so the reflected sky matches the visible clouds.
-    float relief=math::clamp(1.08-.40*(density-.5)-.33*(1.-volume.x)+.48*volume.y,.48,1.22);
-    color veil=math::lerp(color(.88,.96,1.03),color(.46,.55,.63),rain_strength);
-    color ceiling=math::lerp(color(.44,.52,.61),color(.19,.24,.31),rain_strength);
-    color scatter_day=beam*(.10+.24*glow)*(1.-.84*rain_strength);
-    color storm_day=math::lerp(veil,1.38*ceiling*relief,air)+scatter_day;
+    // At full cover the grazing optical depth saturates. Shade the
+    // underside from the original field, before the coverage offset,
+    // so that even an unbroken ceiling has ridges and thinner patches.
+    float relief=math::clamp(1.03-1.18*(field-.5)-.29*(1.-volume.x)+.74*volume.y,.34,1.60);
+    color veil=math::lerp(color(.58,.71,.89),color(.34,.42,.53),rain_strength);
+    color ceiling=math::lerp(color(.29,.385,.54),color(.135,.184,.265),rain_strength);
+    color scatter_day=beam*(.03+.21*glow)*(1.-.84*rain_strength);
+    color storm_day=math::lerp(veil,ceiling*relief,.97*harbor_ease(.005,.21,p.y))+scatter_day;
     color storm_night=1.5*ambient_night*relief+horizon*color(.031,.027,.020);
     color storm_dusk=storm_night+twilight*(color(.064,.074,.105)*relief
                      +horizon*color(.26,.14,.105)*(.65+.73*glow));
     // Dry broken cloud retains openings. Full cloud obscures the solar core.
-    float veil_weight=rain_strength>0. ? 1. : harbor_ease(.55,1.,cloud_cover);
+    float veil_weight=rain_strength>0. ? 1. : harbor_ease(.65,1.,cloud_cover);
     // Light backscattered by suspended ice softens the horizon and returns
     // a fraction of the yard lighting to the underside of low cloud.
     color snow_day=color(.76,.84,.93)*(.93-.24*air+.16*relief)+.16*scatter_day;

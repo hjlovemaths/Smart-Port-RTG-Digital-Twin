@@ -123,7 +123,7 @@ test('production map follows equipment, inspects workers and removes expired mar
       asset('agent.js').replace(/^import .*$/gm,'')+'\n}\n'+
       asset('session.js').slice(asset('session.js').indexOf('function installPortMonitor('),
         asset('session.js').indexOf('if(new URLSearchParams(location.search)'))+'\n'+
-      asset('map-controls.js')+'\n'+asset('device-map.js').replace(/^import .*$/m,'')+
+      asset('touch.js')+'\n'+asset('map-controls.js').replace(/^import .*$/gm,'')+'\n'+asset('device-map.js').replace(/^import .*$/m,'')+
       '\n;('+exercise+')()</script>');
     const html=execFileSync(browser,['--headless=new','--disable-gpu','--disable-extensions',
       '--disable-background-networking','--no-first-run','--no-default-browser-check',

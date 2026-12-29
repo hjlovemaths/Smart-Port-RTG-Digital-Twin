@@ -62,10 +62,12 @@ class QuayTaskTests(unittest.TestCase):
             conn.reset_mock()
             conn.getresponse.side_effect = [
                 response(dict(resultCode=200, resultData=dict(total='2',rows=[{
-                    field:n,'private':'hidden','trkType':'AIV','ymcMachineType':0}])))
+                    field:n,'private':'hidden','trkType':'AIV','ymcMachineType':0,'gcnCraneType':2}])))
                 for n in ('A','B')]
             result = api.device_roster(kind)
             self.assertEqual(set(result),{'A','B'})
+            if kind=='qc':
+                self.assertEqual(result['A'],'2')
             self.assertNotIn('hidden',repr(result))
             self.assertEqual(conn.request.call_count,2)
             for page,call in enumerate(conn.request.call_args_list,1):

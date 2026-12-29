@@ -3,12 +3,14 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from pxr import Gf, Tf, Usd, UsdGeom
+from pxr import Gf, Tf, Usd, UsdGeom, UsdShade
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'omniverse/scripts'))
+sys.path[:0] = [str(ROOT / 'omniverse/scripts'), str(ROOT / 'services')]
 from port_mqtt_layer import Layer, ROOT as MONITOR, monitor_key, vehicle_planes
 from port_mqtt_view import MonitorView, OVERVIEW, CAMERA
+from port_walk import WalkSurface
+from port_mqtt_vehicle_frame import _touch
 
 
 def verify():
@@ -17,15 +19,17 @@ def verify():
     kinds = dict(AIV='vehicle', ITK='vehicle', OTK='vehicle', RTG='rtg', QC='qc', ECH='rtg')
     rows = [dict(name='H'+str(i), model=m, kind=kinds[m], x=i*30., y=-100., yaw=0.,
                  length=14, good=True) for i,m in enumerate(['RTG','QC','OTK','ITK','AIV','ECH','OTK'])]
+    rows.append(dict(rows[5],name='H707',x=210.,yaw=90.,good=False))
     layer.apply(rows)
     roots = {p.GetAttribute('smartPort:deviceId').Get():p for p in stage.GetPrimAtPath(MONITOR).GetChildren()}
     assert len(roots) == len(rows)
     models = [roots[r['name']].GetChild('CAD') for r in rows]
-    assert not models[5] and all(p.IsInstance() for p in models if p)
-    assert len({p.GetPrototype().GetPath() for p in models if p}) == 5
+    assert all(p.IsInstance() for p in models)
+    assert len({p.GetPrototype().GetPath() for p in models}) == 6
     assert models[2].GetPrototype() == models[6].GetPrototype()
+    assert models[5].GetPrototype() == models[7].GetPrototype()
     bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render'])
-    for index, roof_x, roof_z in [(2,7.10,3.52),(3,6.43,3.225),(4,5.08,1.6502)]:
+    for index, roof_x, roof_z in [(2,7.10,3.52),(3,6.43,3.225),(4,5.08,1.6502),(5,-.95,4.35)]:
         root = roots[rows[index]['name']]
         assert UsdGeom.Mesh(root.GetChild('Number')).GetDisplayColorPrimvar().GetInterpolation() == 'constant'
         plate = bounds.ComputeWorldBound(root.GetChild('Status')).ComputeAlignedRange()
@@ -35,8 +39,33 @@ def verify():
         assert 0 < number.GetMin()[2]-plate.GetMax()[2] < .005
         for axis in (0,1):
             assert plate.GetMin()[axis] <= number.GetMin()[axis] <= number.GetMax()[axis] <= plate.GetMax()[axis]
-    for p in models[:5]:
+    for p in models[:6]:
         assert any(n.IsA(UsdGeom.Mesh) for n in Usd.PrimRange(p, Usd.TraverseInstanceProxies()))
+    # The CAD prototype is shared. Telemetry plates, stencils and picks stay
+    # on the individual handler, including when its source is the RTG feed.
+    for i in (5,7):
+        handler = roots[rows[i]['name']]
+        assert not handler.GetChild('Part0') and not handler.GetChild('Part1')
+        proxy = next(n for n in Usd.PrimRange(models[i],Usd.TraverseInstanceProxies()) if n.IsA(UsdGeom.Mesh))
+        for part in (proxy,handler.GetChild('Number'),handler.GetChild('Status')):
+            assert monitor_key(stage,str(part.GetPath())) == 'rtg/'+rows[i]['name']
+        assert ('rtg',rows[i]['name']) not in layer.rigs
+    def tint(name):
+        return roots[name].GetChild('Status').GetAttribute('primvars:displayColor').Get()
+    assert tint('H5') != tint('H707')
+    ech = bounds.ComputeWorldBound(models[5]).ComputeAlignedRange()
+    assert abs(ech.GetMin()[2]-.06)<.02 and 9.<ech.GetSize()[2]<11.,ech
+    assert 6.0 < ech.GetSize()[1] < 7.0,ech
+    plate = bounds.ComputeWorldBound(roots['H707'].GetChild('Status')).ComputeAlignedRange()
+    assert abs(plate.GetMidpoint()[1]+100.95)<.001 and plate.GetSize()[0]<=1.35
+    assert plate.GetSize()[1]<=.55
+    # Test the wider spreader separately from the body after a 90° turn.
+    actors = WalkSurface(layer)._actors(210.,-100.,0.)
+    assert len(actors)==2
+    def blocked(x,y):
+        return any(_touch((x,y,1.,0.,.36,.36),body) for body in actors)
+    assert blocked(210.,-102.) and blocked(207.,-96.55)
+    assert not blocked(207.,-102.)
     cache = UsdGeom.XformCache()
     # Check the actual OTK vertices. Its imported USD extents differ from its wheel soles.
     box = Gf.Range3d()
@@ -78,6 +107,7 @@ def verify():
     assert 'vehicle/H3' in view.task_requests(now/1000+1.)
     view.update([dict(truck, info={'trackingState':'held'})], 'subscribed')
     assert view.status()['devices'][0][16]=='held'
+    assert not view.select('vehicle/H3',truck_top=True)
     assert 'directStream' not in view.detail('vehicle/H3')
     assert view.detail('vehicle/H3')['tasks']==dict(state='stale')
     assert 'vehicle/H3' not in view.task_requests(now/1000+1.)
@@ -89,6 +119,14 @@ def verify():
     assert stale['tasks']==dict(state='stale', updated=now-13000)
     assert not view.task_requests(stale['now']/1000+3.1)
     assert not view.select('vehicle/unavailable')
+    assert not view.select('vehicle/H4',truck_top=True)
+    assert view.select('vehicle/H2',truck_top=True)
+    view.update([dict(rows[2],info={},timestamp=1000)],'subscribed')
+    assert view.detail('vehicle/H2')['truckBounds']==view.truck_bounds
+    assert view.transform.Get()[0][0]<-.999 and view.transform.Get()[2][2]>.999
+    above=view.transform.Get().ExtractTranslation()
+    view.update([dict(rows[2],info={},x=66.,timestamp=2000)],'subscribed')
+    assert abs((view.transform.Get().ExtractTranslation()-above)[0]-6.)<.01
     assert view.select('vehicle/H2')
     view.update(rows,'subscribed')
     assert viewport.camera_path == CAMERA
@@ -120,7 +158,7 @@ def verify():
     view.close()
     layer.close()
     assert not stage.GetRootLayer().dirty
-    print('Verified 5 shared CAD templates, OTK placement, live motion, camera and clean removal')
+    print('Verified 6 shared CAD templates, ECH roof numbers and footprint, OTK placement, live motion, camera and clean removal')
 
 
 def verify_vehicle_frames():
@@ -146,7 +184,18 @@ def verify_vehicle_frames():
     assert pos.Get()[0] == 2 and rot.Get() == 1
     frame(1.6, 51., 180.)
     assert pos.Get()[0] == 51
-    layer.apply([], 1.8)
+    assert not view.select('overview',truck_top=True)
+    assert view.select('vehicle/H7',truck_top=True)
+    view.tick()
+    assert view.truck_bounds[0] < .445 < view.truck_bounds[2]
+    transform = view.transform.Get()
+    assert transform[0][0] > .999 and transform[2][2] > .999
+    assert abs(view.center.Get()[0]-51.-.055*78.) < 1e-4
+    assert view.select('vehicle/H7')
+    view.tick()
+    assert view.truck_bounds is None
+    layer.suspend_fleet(1.8)
+    assert not layer.gantry_runs and not layer.travel and not layer.deferred
     assert UsdGeom.Imageable(root).ComputeVisibility() == 'invisible'
     frame(2., 53., 180.)
     assert pos.Get()[0] == 53 and UsdGeom.Imageable(root).ComputeVisibility() == 'inherited'
@@ -341,7 +390,44 @@ def verify_waisi():
     print('Verified full Waisi, reversible fleet mask, 3C registration and live H220 CAD')
 
 
+def verify_ech_assets():
+    """Both viewer modes should have a grounded, pickable handler."""
+    site = Usd.Stage.Open(str(ROOT/'omniverse/scenes/waisi_monitor.usda'))
+    for detailed in (True, False):
+        layer = Layer(site,cad=detailed)
+        sample = dict(name='H99J', model='ECH', kind='rtg', x=0., y=0., yaw=0., good=True)
+        layer.apply([sample])
+        parent, = site.GetPrimAtPath(MONITOR).GetChildren()
+        cad = parent.GetChild('CAD')
+        assert cad.IsInstance() and not parent.GetChild('Part0')
+        assert parent.GetChild('Number') and parent.GetChild('Status')
+        meshes = [UsdGeom.Mesh(p) for p in Usd.PrimRange(cad,Usd.TraverseInstanceProxies())
+                  if p.IsA(UsdGeom.Mesh)]
+        assert meshes and all(UsdShade.MaterialBindingAPI(m.GetPrim()).ComputeBoundMaterial()[0]
+                              for m in meshes)
+        for m in meshes:
+            assert UsdGeom.Mesh.ValidateTopology(m.GetFaceVertexIndicesAttr().Get(),
+                          m.GetFaceVertexCountsAttr().Get(),len(m.GetPointsAttr().Get()))[0]
+        bbox = UsdGeom.BBoxCache(Usd.TimeCode.Default(),['default','render'])
+        extent = bbox.ComputeWorldBound(cad).ComputeAlignedRange()
+        assert abs(extent.GetMin()[2]-.06)<.002 and extent.GetMax()[2]<10.
+        assert 6.3<extent.GetSize()[1]<6.5
+        if detailed:
+            for name in ('Cab','SideLift','RunningGear','Chassis','Mast'):
+                assert cad.GetChild(name)
+            assert bbox.ComputeWorldBound(cad.GetChild('SideLift')).ComputeAlignedRange().GetMin()[0]>2.5
+        else:
+            assert sum(len(m.GetFaceVertexIndicesAttr().Get()) for m in meshes)<3000
+        layer.apply([dict(sample,x=12.,yaw=90.)])
+        assert monitor_key(site,str(meshes[0].GetPath()))=='rtg/H99J'
+        assert parent.GetAttribute('xformOp:rotateZ').Get()==90.
+        layer.close()
+        assert not site.GetPrimAtPath(MONITOR) and not site.GetRootLayer().dirty
+    print('Verified detailed and lightweight ECH meshes, ground contact, materials and live transform')
+
+
 if __name__ == '__main__':
+    verify_ech_assets()
     verify()
     verify_vehicle_frames()
     verify_offscreen_motion()

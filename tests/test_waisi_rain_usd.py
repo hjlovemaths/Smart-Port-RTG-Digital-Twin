@@ -97,6 +97,34 @@ class RainTests(unittest.TestCase):
         self.assertEqual(mesh.GetNormalsInterpolation(), UsdGeom.Tokens.faceVarying)
         np.testing.assert_array_equal(np.asarray(mesh.GetNormalsAttr().Get()), before)
 
+    def test_live_monitor_changes_wetness_without_replacing_bridge_buffers(self):
+        from pxr import UsdRender
+        from waisi_performance import configure_monitor_product
+
+        stage = self.stage
+        with Usd.EditContext(stage, stage.GetSessionLayer()):
+            configure_monitor_product(UsdRender.Product.Define(stage, "/Render/Monitor").GetPrim())
+        clock.apply_time(stage, 13.)
+        bridge = UsdGeom.Mesh.Get(stage, "/World/Bridge_05")
+        normals = bridge.GetNormalsAttr().Get()
+        road = self.asphalt.GetRelationship("material:binding")
+        original = road.GetTargets()
+        surface = UsdShade.Material.Get(stage, original[0]).ComputeSurfaceSource()[0]
+        coat = surface.GetInput("clearcoat")
+        dry = coat.Get()
+        for _ in range(2):
+            weather.apply_environment_mode(stage, "rain")
+            for grade in ("light", "torrential", "light"):
+                weather.apply_weather_controls(stage, rain_amount=grade)
+                self.assertAlmostEqual(coat.Get(), .75 * pavement.GRADES[grade][1])
+                self.assertEqual(road.GetTargets(), original)
+                self.assertEqual(bridge.GetNormalsInterpolation(), UsdGeom.Tokens.faceVarying)
+                self.assertEqual(bridge.GetNormalsAttr().Get(), normals)
+                self.assertFalse(pavement.rain_layer(stage).GetPrimAtPath(bridge.GetPath()))
+            weather.apply_environment_mode(stage, "day")
+            self.assertEqual(coat.Get(), dry)
+            self.assertIsNone(pavement.rain_layer(stage))
+
     @patch.object(weather, "_active_camera_ground_xy", return_value=(950., 338.))
     def test_outside_classic_box_clock_dusk_and_animation(self, _camera):
         stage = self.stage

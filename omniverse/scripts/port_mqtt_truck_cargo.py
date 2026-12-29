@@ -5,6 +5,7 @@ import math
 from pxr import Gf, UsdGeom
 
 from port_mqtt_stacks import HEIGHT, MODELS, _scale
+from port_yard_models import print_load
 from port_mqtt_spreader import BOX_LENGTH
 from port_mqtt_otk import ExternalStops
 from port_mqtt_truck_slots import SEATS, SMALL, crane_task, position_hint, short_seat, single
@@ -811,10 +812,13 @@ class TruckDecks:
         body.AddTranslateOp().Set(Gf.Vec3d(dock.center,0.,dock.floor-self.ground))
         body.AddRotateZOp().Set((dock.box_yaw_offset or 0.)-90.)
         body.AddScaleOp().Set(Gf.Vec3f(*_scale(box)))
-        mesh = UsdGeom.Mesh.Define(stage,path+'/CAD').GetPrim()
         yard = self.stacks.yards.get(box.block)
-        source = (yard.inst.GetPrototypesRel().GetTargets()[box.proto] if yard else
+        schema = UsdGeom.Xform if yard and box.model in yard.models else UsdGeom.Mesh
+        mesh = schema.Define(stage,path+'/CAD').GetPrim()
+        source = (yard.inst.GetPrototypesRel().GetTargets()[yard.display_index(box)] if yard else
                   MODELS+next(iter(self.stacks.yards.values())).names[box.proto])
         mesh.GetReferences().AddInternalReference(source)
         mesh.SetInstanceable(False)
+        if yard:
+            print_load(stage,path,yard,box)
         drawn[name] = (cargo, seat)

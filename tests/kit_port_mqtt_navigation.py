@@ -127,6 +127,50 @@ def verify():
         frame([row])
         frame([other])
         assert not view.focus and viewport.camera_path == str(yard.GetPath())
+        qc = dict(kind='qc',model='QC',name='H102',x=10.,y=12.,yaw=-28.3983,length=12.,good=True,
+                  railStation=107.8,info=dict(qcCommstatus=0))
+        frame([qc])
+        assert view.select('qc/H102',qc_top=True)
+        frame([qc])
+        detail = view.detail('qc/H102')
+        assert detail['quay']['station']==107.8 and detail['quay']['online']
+        left,top,right,bottom = detail['qcBounds']
+        assert 0<left<right<.65 and .06<top<bottom<.65
+        rotation = Gf.Rotation(Gf.Vec3d.ZAxis(),qc['yaw'])
+        for mode in (None,'top','oblique'):
+            if mode:
+                assert view.select('qc/H102',device_view=mode)
+                frame([qc])
+            left,top,right,bottom = view.detail('qc/H102')['qcBounds']
+            cam = UsdGeom.Camera.Get(stage,CAMERA).GetCamera(0)
+            matrix = cam.frustum.ComputeViewMatrix()*cam.frustum.ComputeProjectionMatrix()
+            # Actual points at the ends of the backreach, boom, mast and wheels.
+            projected=[]
+            for width,y,z in [(8.99,-36.53,44.63),(8.99,74.11,44.63),(3.38,13.37,65.36),
+                              (10.75,14.4,1.03),(10.47,14.4,.06),(10.75,-14.4,1.03)]:
+                for x in (-width,width):
+                    corner = Gf.Vec3d(10.,12.,.105) + rotation.TransformDir(Gf.Vec3d(x,y,z))
+                    u,v,w = matrix.Transform(corner)
+                    projected.append((.5+.5*u,.5-.5*v))
+            xs,ys=zip(*projected)
+            margins=(min(xs)-left, right-max(xs), min(ys)-top, bottom-max(ys))
+            assert min(margins)>0 and max(margins)<.015,(mode,margins)
+        assert not view.select('qc/H102',ship_top=True)
+        viewport.camera_path = str(yard.GetPath())
+        frame([qc])
+        assert 'qcBounds' not in view.detail('qc/H102')
+        rtg=dict(row,slot='3406',info=dict(onlineState=1),railStation=32.)
+        frame([rtg])
+        assert view.select(key,rtg_top=True)
+        frame([rtg])
+        detail=view.detail(key)
+        assert detail['rtg']['station']==32 and detail['rtg']['bay']==6
+        x,y,right,bottom=detail['rtgBounds']
+        assert 0<x<right<.65 and .07<y<bottom<.62
+        assert not view.select(key,qc_top=True)
+        nav.execute({'zoom':1})
+        frame([rtg])
+        assert 'rtgBounds' not in view.detail(key)
         view.close()
         layer.close()
     assert stage.GetRootLayer().ExportToString() == original

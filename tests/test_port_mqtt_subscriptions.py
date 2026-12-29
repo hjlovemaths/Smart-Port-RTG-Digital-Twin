@@ -65,9 +65,12 @@ def truck(name, model='ITK'):
 @patch('services.iecs_quay_tasks.device_roster')
 def test_three_directory_queries_before_mqtt_no_repoll_and_no_synthetic_inventory(query):
     query.side_effect = [{'H350':'ITK', 'V1':'AIV','沪GJ7569':'OTK','B1':'BUS_M','+':'ITK'},
-                         {'H103':''}, {'H240':'0', 'E2':'1'}]
+                         {'H103':'1'}, {'H240':'0', 'E2':'1'}]
     b = Broker(seed=True)
     assert b.loaded and query.call_count == 3
+    assert b.state.snapshot(b.now)['vehicleRoster']=={'vehicle/H350':'ITK','vehicle/V1':'AIV'}
+    assert b.state.snapshot(b.now)['qcRoster']=={'qc/H103':'1'}
+    assert b.state.snapshot(b.now)['rtgRoster']==['rtg/H240']
     assert [c.args[0] for c in query.call_args_list]==['vehicle','qc','rtg']
     assert not b.state.snapshot(b.now)['devices']
     assert len(b.requests)==7

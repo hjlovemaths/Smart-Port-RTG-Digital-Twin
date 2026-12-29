@@ -32,6 +32,22 @@ def test_only_latest_snapshot_survives_a_slow_kit_frame(tmp_path):
     assert reader.poll(1.5, 108.5, True) == (snap, True, 0.)
 
 
+def test_replay_stops_decoding_and_resumes_from_newest_snapshot(tmp_path,monkeypatch):
+    reader=SnapshotReader(tmp_path)
+    publish(tmp_path,101.)
+    reader._read()
+    reader.pause()
+    with monkeypatch.context() as patch:
+        patch.setattr(Path,'read_bytes',lambda _:pytest.fail('read device data during replay'))
+        publish(tmp_path,120.)
+        reader._read()
+    assert not reader._pending and reader.poll(2.,120.,True) is None
+    latest=publish(tmp_path,121.)
+    reader.resume()
+    reader._read()
+    assert reader.poll(3.,121.,False)[:2]==(latest,True)
+
+
 def test_expiry_uses_observation_time_even_after_a_delay(tmp_path):
     reader = SnapshotReader(tmp_path)
     first = publish(tmp_path, 100.)

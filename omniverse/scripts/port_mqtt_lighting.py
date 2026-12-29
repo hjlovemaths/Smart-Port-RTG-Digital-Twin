@@ -8,6 +8,9 @@ from waisi_streetlights import NIGHT_POWER, SHARED
 
 ROOT = '/World/KitDaylight/MonitorLights'
 PORTAL_POWER = DECK_POWER * PORTAL_RATIO * 1.55
+# The highest five-high stack is only ~4.4 m below the RTG lamps.
+# Keep their contribution below a portal lamp's on the lower rows.
+YARD_POWER = .55 * PORTAL_POWER
 # Lens face centres in the normalized CAD, in metres. A zero height denotes
 # a round lens. Keep the trailer's reflective tape and reverse lamps unlit.
 FRONT = {
@@ -60,7 +63,7 @@ class FleetLighting:
         self.lenses = []
         self.beams = {}
         self.glow = []
-        self._portal()
+        self._cranes()
         white = self._paint('White', (42., 46., 49.))
         red = self._paint('Red', (21., .35, .09))
         for model, faces in FRONT.items():
@@ -75,8 +78,8 @@ class FleetLighting:
                 # Forward, slightly outboard and dipped toward the road.
                 light = UsdLux.SphereLight.Define(stage, front+'/Beams/'+name)
                 light.CreateTreatAsPointAttr(True)
-                self._spot(light, (x+.08, sign*y, z), (1., sign*.025, -.21),
-                           225000., .05, 26., 5100.)
+                self._aim(light, (x+.08, sign*y, z), (1., sign*.025, -.21))
+                self._spot(light, 225000., .05, 26., 5100.)
         self._sync_power()
 
     def _template(self, path):
@@ -98,10 +101,13 @@ class FleetLighting:
         UsdLux.ShadowAPI.Apply(light.GetPrim()).CreateShadowEnableAttr(False)
         self.outputs.append((light.CreateIntensityAttr(), light.GetVisibilityAttr(), power))
 
-    def _spot(self, light, position, axis, power, radius, angle, kelvin):
-        light.AddTranslateOp().Set(Gf.Vec3d(*position))
+    @staticmethod
+    def _aim(fixture, position, axis):
+        fixture.AddTranslateOp().Set(Gf.Vec3d(*position))
         rotation = Gf.Rotation(-Gf.Vec3d.ZAxis(), Gf.Vec3d(*axis).GetNormalized())
-        light.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(rotation.GetQuat())
+        fixture.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(rotation.GetQuat())
+
+    def _spot(self, light, power, radius, angle, kelvin):
         light.CreateRadiusAttr(radius)
         light.CreateSpecularAttr(.25)
         light.CreateEnableColorTemperatureAttr(True)
@@ -111,7 +117,29 @@ class FleetLighting:
         shape.CreateShapingConeSoftnessAttr(.65)
         self._output(light, power)
 
-    def _portal(self):
+    def _flood(self, path, mount, axis, power, angle, material):
+        # One soft emitter for the two LED panels. Keep the bracket, housing
+        # and unlit lenses on the beam when the dimmer hides the emitter.
+        x, y, underside = mount
+        fixture = UsdGeom.Xform.Define(self.stage, path)
+        self._aim(fixture, (x, y, underside-.315), axis)
+        for part, center, size in (
+                ('Bracket', (0., 0., .26), (.14, .14, .24)),
+                ('Housing', (0., 0., .098), (.53, .86, .15)),
+                ('LensA', (0., -.20, .014), (.46, .36, .026)),
+                ('LensB', (0., .20, .014), (.46, .36, .026))):
+            cube = UsdGeom.Cube.Define(self.stage, path+'/'+part)
+            cube.CreateSizeAttr(1.)
+            cube.AddTranslateOp().Set(Gf.Vec3d(*center))
+            cube.AddScaleOp().Set(Gf.Vec3f(*size))
+            if part.startswith('Lens'):
+                UsdShade.MaterialBindingAPI.Apply(cube.GetPrim()).Bind(material)
+            else:
+                cube.CreateDisplayColorAttr([(.075, .097, .12)])
+        light = UsdLux.DiskLight.Define(self.stage, path+'/Beam')
+        self._spot(light, power, .43, angle, 4300.)
+
+    def _cranes(self):
         path = ROOT+'/Portal'
         self._template(path)
         material = self._paint('WorkLED', (36., 32., 26.))
@@ -119,14 +147,8 @@ class FleetLighting:
         # Each pair aims inward over three lanes, clear of the rail cameras.
         for sx, end in ((1, 'East'), (-1, 'West')):
             for sy, side in ((1, 'Sea'), (-1, 'Land')):
-                light = UsdLux.DiskLight.Define(self.stage, path+'/'+end+side)
-                self._spot(light, (sx*8.43, sy*6.79, 11.35), (-sx*5.93, 0., -11.45),
-                           PORTAL_POWER, .43, 52., 4300.)
-                lens = UsdGeom.Cube.Define(self.stage, light.GetPath().AppendChild('Lens'))
-                lens.CreateSizeAttr(1.)
-                lens.AddTranslateOp().Set(Gf.Vec3d(0., 0., .065))
-                lens.AddScaleOp().Set(Gf.Vec3f(.62, .87, .13))
-                UsdShade.MaterialBindingAPI.Apply(lens.GetPrim()).Bind(material)
+                self._flood(path+'/'+end+side, (sx*8.43, sy*6.79, 11.665),
+                            (-sx*5.93, 0., -11.45), PORTAL_POWER, 52., material)
         # Soft diffuse return to reveal cab fronts under the bridge without
         # adding another specular reflection to the wet pavement.
         bounce = UsdLux.RectLight.Define(self.stage, path+'/GroundReturn')
@@ -137,6 +159,27 @@ class FleetLighting:
         bounce.CreateSpecularAttr(0.)
         bounce.CreateColorAttr(Gf.Vec3f(1., .83, .67))
         self._output(bounce, PORTAL_POWER*.36)
+
+        # Normalized QC CAD: +Y outboard. The two boom girders run from
+        # |X|=2.5 to 3.5 m. Stagger the deck floods along the trolley run
+        # and put the third over the inland transfer road, outside the portal.
+        path = ROOT+'/Boom'
+        self._template(path)
+        self._flood(path+'/InnerDeck', (-3.15, 31., 40.93), (3.15, 1., -22.),
+                    DECK_POWER, 64., material)
+        self._flood(path+'/OuterDeck', (3.15, 57., 40.93), (-3.15, -1., -22.),
+                    DECK_POWER, 64., material)
+        self._flood(path+'/Backreach', (3.15, -21., 40.93), (-3.15, -3., -37.),
+                    DECK_POWER*.65, 44., material)
+
+        # Both RTG gauges have the same 0.6 m girders at |X|=3.2 m.
+        # Opposing beams reach across the six rows and the -Y truck lane.
+        path = ROOT+'/Yard'
+        self._template(path)
+        self._flood(path+'/LaneSide', (-3.2, -4.35, 19.17), (2.5, .5, -9.),
+                    YARD_POWER, 72., material)
+        self._flood(path+'/StackSide', (3.2, 5.95, 19.17), (-2.5, -.5, -9.),
+                    YARD_POWER, 72., material)
 
     def _sync_power(self):
         # The clock may initialize before or after the fleet. Pick up the
@@ -164,6 +207,9 @@ class FleetLighting:
     def attach(self, key, path, model, articulated):
         if model == 'QC':
             self._mount(path+'/WorkLights', 'Portal')
+            self._mount(path+'/BoomLights', 'Boom')
+        elif model == 'RTG':
+            self._mount(path+'/WorkLights', 'Yard')
         elif model in FRONT:
             cab = path+'/Tractor' if articulated else path
             front = self._mount(cab+'/Headlights', model+'Front')
@@ -194,6 +240,7 @@ class FleetLighting:
         active = [r for r in rows if self.level and not r.get('pin') and not r.get('offSurface')]
         vehicles = [(r['kind'], r['name']) for r in active if r['model'] in FRONT]
         return dict(level=round(self.level, 3), quay_cranes=sum(r['model']=='QC' for r in active),
+                    yard_cranes=sum(r['model']=='RTG' for r in active),
                     vehicles=len(vehicles), low_beam_pairs=sum(self.beams[key][1] for key in vehicles))
 
     def close(self):

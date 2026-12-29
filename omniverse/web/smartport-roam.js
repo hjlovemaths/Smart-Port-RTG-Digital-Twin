@@ -31,6 +31,14 @@ export function installRoaming(card, schedule, focusVideo) {
       </div>
       <div class="roam-meter"></div>
       <div class="roam-help"></div>
+      <div class="roam-pad" role="group" aria-label="按住移动，松开停止">
+        <button type="button" data-move="w" aria-label="前进">↑</button>
+        <button type="button" data-move="a" aria-label="左移">←</button>
+        <button type="button" data-move="s" aria-label="后退">↓</button>
+        <button type="button" data-move="d" aria-label="右移">→</button>
+        <button type="button" data-move="e" aria-label="上升">升</button>
+        <button type="button" data-move="q" aria-label="下降">降</button>
+      </div>
     </div>
     <div class="roam-message" role="status" aria-live="polite"></div>`;
   card.querySelector(':scope > div').after(panel);
@@ -38,6 +46,9 @@ export function installRoaming(card, schedule, focusVideo) {
   const meter=panel.querySelector('.roam-meter');
   const message=panel.querySelector('.roam-message');
   const help=panel.querySelector('.roam-help');
+  const pad=panel.querySelector('.roam-pad');
+  const touch=matchMedia('(any-pointer:coarse)').matches;
+  let press=null;
   const select=panel.querySelector('select');
   const modes=panel.querySelectorAll('[data-mode]');
   const held=new Set();
@@ -60,11 +71,16 @@ export function installRoaming(card, schedule, focusVideo) {
     select.parentElement.hidden=mode==='tour';
     const hint=mode==='tour'?'空格停止巡航 · 拖动接管镜头':
       'WASD 移动 · 拖动转向'+(mode==='fly'?' · Q 降 E 升':'')+' · Shift 加速 · 滚轮调速';
-    help.textContent=hint+'\n双击地图飞往目标 · Home 全景 · Esc 退出';
+    pad.hidden=!touch || switching || !!exiting || !['fly','walk'].includes(mode);
+    pad.classList.toggle('roam-walk',mode==='walk');
+    help.textContent=touch?(mode==='tour'?'点「停住」停止巡航，拖动画面接管镜头':'按住方向键移动，松开停止。单指拖动画面转向。'):
+      hint+'\n双击地图飞往目标 · Home 全景 · Esc 退出';
     if(changed) window.dispatchEvent(new Event('smartport-roam-mode'));
   }
 
   function clearMotion() {
+    press?.button.removeAttribute('aria-pressed');
+    press=null;
     held.clear();
     boost=false;
     dirty=false;
@@ -93,7 +109,7 @@ export function installRoaming(card, schedule, focusVideo) {
     }, moving?100:1000);
   }
   function enter(command) {
-    if(exiting || starts(inFlight?.op) || starts(pending?.op)) return;
+    if(card.hdt?.berthLocked || card.hdt?.replaying || exiting || starts(inFlight?.op) || starts(pending?.op)) return;
     clearMotion();
     clearTimeout(heartbeat);
     focusVideo();
@@ -206,6 +222,23 @@ export function installRoaming(card, schedule, focusVideo) {
     return true;
   }
   for(const button of modes) button.onclick=()=>enter({op:'enter',mode:button.dataset.mode});
+  pad.addEventListener('pointerdown',e=>{
+    const button=e.target.closest('[data-move]');
+    if(!button || e.button!==0 || press || pad.hidden || !lease) return;
+    e.preventDefault();
+    button.setPointerCapture(e.pointerId);
+    press={id:e.pointerId,button};
+    button.setAttribute('aria-pressed','true');
+    key({key:button.dataset.move},true);
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture']) pad.addEventListener(type,e=>{
+    if(press?.id!==e.pointerId) return;
+    const {button}=press;
+    press=null;
+    button.removeAttribute('aria-pressed');
+    key({key:button.dataset.move},false);
+  });
+  pad.addEventListener('contextmenu',e=>e.preventDefault());
   for(const button of panel.querySelectorAll('[data-op]')) button.onclick=()=>{
     focusVideo();
     if(button.dataset.op==='stop') stop();
@@ -241,6 +274,11 @@ export function installRoaming(card, schedule, focusVideo) {
     disconnect() { finish(); panel.hidden=true; },
     connect() {panel.hidden=false;},
     goto(target) {enter({op:'goto',...target});},
+    startFlight(event) {
+      enter({op:'enter',mode:'fly'});
+      boost=!!event.shiftKey;
+      if(mode==='fly') key(event,true);
+    },
     releaseKeys() {if(held.size) stop();},
     key(event,down) {
       boost=event.key==='Shift'?down:!!event.shiftKey;

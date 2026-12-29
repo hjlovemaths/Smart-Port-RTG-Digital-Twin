@@ -8,7 +8,7 @@ T = Sdf.ValueTypeNames
 RUNOFF = MAPS / "waisi_runoff.png"
 
 
-def _side(stage, path, row, wet):
+def _side(stage, path, row, wet, runoff):
     surface = UsdShade.Shader.Get(stage, path + "/Surface")
     if not surface:
         return
@@ -21,7 +21,7 @@ def _side(stage, path, row, wet):
     surface.CreateInput("clearcoat", T.Float).Set(.78 * wet)
     surface.CreateInput("clearcoatRoughness", T.Float).Set(.29 - .16 * wet)
     reader = UsdShade.Shader.Get(stage, path + "/WearUV")
-    if not reader or not RUNOFF.is_file():
+    if not runoff or not reader or not RUNOFF.is_file():
         return
     # A supplied normal map or vector takes precedence over the wet film.
     normal = surface.GetPrim().GetAttribute("inputs:normal")
@@ -74,7 +74,7 @@ def _roof(stage, path, wet):
     preview.GetInput("roughness").Set(.38 - .23 * wet)
 
 
-def wet_containers(stage, layer, wet):
+def wet_containers(stage, layer, wet, *, runoff=True):
     if not stage.GetPrimAtPath(MODELS):
         return
     configure_wear(stage)
@@ -82,5 +82,5 @@ def wet_containers(stage, layer, wet):
         for feet in (20, 40):
             for row, colour in enumerate(PALETTE):
                 path = f"{MODELS}/C{feet}_{colour}"
-                _side(stage, path + "/AgedSides/Coating", row, wet)
+                _side(stage, path + "/AgedSides/Coating", row, wet, runoff)
                 _roof(stage, path + "/PaintedRoof/Enamel", wet)

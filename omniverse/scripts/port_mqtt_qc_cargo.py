@@ -8,6 +8,16 @@ TWIN_OFFSETS = (-(LONG-SHORT)/2, (LONG-SHORT)/2)
 BRIDGE_CLEARANCE = .20
 
 
+def _deck_gap(height,hit):
+    """Test two discrete seats, never the region between them. Geometry and
+    task checks still identify the exposed box. Only its drawn top is rendered.
+    """
+    gap = height-hit['top']
+    if 'tier_top' in hit:
+        return min(gap,height-hit['tier_top'],key=abs)
+    return gap
+
+
 def attach_hints(rows, now):
     """A queued loading destination is never evidence of a box to lift."""
     hints, calls = {}, {}
@@ -115,7 +125,7 @@ class QuayCargo:
             if not directed and (abs(bx-u)>=1.219 or abs(by-v)>=HALF_LENGTH[size]):
                 continue
             hit = deck.hit(box)
-            gap = height-hit['top']
+            gap = _deck_gap(height,hit)
             # Do not steer across successive stacks on an unassigned pass.
             if (not -1.35 <= gap <= (5.35 if approach and directed else 1.35)
                     or (directed and not _near(hit,x,y,c,s,True))
@@ -149,7 +159,7 @@ class QuayCargo:
             # the top box at a compatible observed contact, never a plan.
             if (not hit or hit['slot'] is None or hit['size'] != size
                     or (self.hint.get('schedule') and self.hint['schedule'] != hit['schedule'])
-                    or (twin and not _near(hit,tx,ty,c,s)) or abs(height-hit['top']) > 1.35
+                    or (twin and not _near(hit,tx,ty,c,s)) or abs(_deck_gap(height,hit)) > 1.35
                     or (hit.get('inside') and not row['motion']['landed'])
                     or not self.vessels.take(hit)):
                 for taken in hits:
@@ -210,7 +220,7 @@ class QuayCargo:
             # Once an exposed source is reserved its own identity is known,
             # including on an immediate unlock with no task response.
             directed = hit and not twin and deck and deck.call==hit['schedule'] and deck.row['name']==hit['ship']
-            if hit and _near(hit,tx,ty,c,s,directed) and abs(height-hit['top']) <= 1.35:
+            if hit and _near(hit,tx,ty,c,s,directed) and abs(_deck_gap(height,hit)) <= 1.35:
                 if self.vessels.put(hit):
                     result.update(kind='returned', ship=hit['ship'], schedule=hit['schedule'])
                     result['slots'].append(str(hit['slot']).zfill(6))
@@ -336,13 +346,14 @@ class QuayCargo:
         # A single PLC packet may contain both the final approach and the
         # lock edge. The load is already at the seat on that very frame.
         offset = target.get('offset',0.)
-        landed = motion['landed'] and abs(motion['hoist_m']-offset-target['top'])<=tolerance
+        contact_gap = _deck_gap(motion['hoist_m']-offset,target)
+        landed = motion['landed'] and abs(contact_gap)<=tolerance
         if landed and offset:
             draw['deck_offset'] = offset
         # The landed bit can clear on the lock edge. Removing the original
         # instance must not let its replacement drop into the supporting tier.
         if (target.get('pick_basis') and self.loads and motion['locked'] is True
-                and 0. <= target['top']-motion['hoist_m'] <= tolerance):
+                and 0. <= -contact_gap <= tolerance):
             landed = True
         if not landed and abs(delta)>1.35:
             return x,y

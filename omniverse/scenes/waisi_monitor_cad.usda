@@ -23,10 +23,17 @@ def Xform "RTG1C" {
 def Xform "ITK" (
     prepend references = @../assets/waisi_itk.usdc@</Truck>
 ) {}
+def Xform "ECH" (
+    prepend references = @../assets/waisi_ech.usdc@</ECH>
+) {}
 def Xform "AIV" {
     float xformOp:rotateZ = 90
     uniform token[] xformOpOrder = ["xformOp:rotateZ"]
+    # Live vehicles instance the whole CAD. Disable the parking instance
+    # here, before composition, so removing a replay cannot retire the
+    # nested body prototype beneath a still-visible live badge and load.
     def Xform "Body" (
+        instanceable = false
         prepend references = @waisi.usda@</World/SoutheastParking/AGVFleet/AGV001/Body>
     ) {}
 }

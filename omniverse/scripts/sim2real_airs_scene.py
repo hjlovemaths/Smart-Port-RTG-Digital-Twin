@@ -7,7 +7,9 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux
 
 from port_container_markings import demo_number
 import sim2real_truck_locks
-from sim2real_airs_camera import CAMERAS, DECK, LANE, ROOF_PRINT_HEIGHT, ROOF_PRINT_SIZE, ROOF_Z
+from sim2real_airs_camera import (CAMERAS, DECK, LANE, NUMBER_OFFSET, RACK_HEIGHT, ROOF_PRINT_HEIGHT,
+                                ROOF_PRINT_SIZE, ROOF_Z, SIDE_FROM_DOOR, SIDE_HEIGHT, SIDE_INK_X,
+                                SIDE_PRINT_SIZE, roof_mount)
 from sim2real_stage_motion import BASE, ROOT
 from waigaoqiao_pavement_font import CHARACTER_ADVANCE, GRID_HEIGHT, lettering
 
@@ -37,7 +39,7 @@ def _identity_plate(stage, path, number, iso, project, width, height, letter_hei
     _paint(stage, path + 'Plate', [plate], (.92, .91, .84))
     step = letter_height * CHARACTER_ADVANCE / GRID_HEIGHT
     strokes = [[project(offset * step + u, v * ink_scale, .004) for u, v in quad]
-               for text, offset in ((number, -2.5), (iso, 6))
+               for text, offset in ((number, NUMBER_OFFSET), (iso, 6))
                for quad in lettering(text, letter_height)]
     _paint(stage, path + 'Ink', strokes, (.008, .012, .018))
 
@@ -78,11 +80,8 @@ class AirsLane:
         asset = self.catalog[f'{sample}_{size}ft']
         length = asset['dimensions'][1] if feet != 45 else 13.716
         self.half_length = length / 2
-        # Match the top face of the door rail (30–146 mm from the end).
-        # The 45 ft body stretches the rail too. Other mounts are independent.
         stretch = length / asset['dimensions'][1]
-        center, depth = {'flat_rack': (.089, .156), 'tank': (.499, .164),
-                         'open_top': (.127, .164)}.get(sample, (.088 * stretch, .116 * stretch))
+        center, depth = roof_mount(sample, stretch)
         roof_y = -length / 2 + center
         for side, (position, power) in zip((-1, 1), self.end_lights):
             position.Set(Gf.Vec3d(LANE, side * (self.half_length + 1.), ROOF_Z + 2.6))
@@ -121,11 +120,11 @@ class AirsLane:
             else:
                 self.leaf = None
             iso = {20: '22', 40: '42', 45: 'L2'}[feet] + SUFFIX[sample]
-            height = .226 if sample == 'flat_rack' else 2.22
+            height = RACK_HEIGHT if sample == 'flat_rack' else SIDE_HEIGHT
             number = demo_number(870045) if feet == 45 else asset['number']
             _identity_plate(self.stage, path + '/Side', number, iso,
-                            lambda u, v, d: (-1.226 - d, -length / 2 + 1.30 - u, height + v),
-                            2.04, .29, .16)
+                            lambda u, v, d: (-SIDE_INK_X + .004 - d, -length / 2 + SIDE_FROM_DOOR - u, height + v),
+                            2.04, .29, SIDE_PRINT_SIZE)
             # Only compress the ink vertically, leaving the 1.56 m span intact.
             _identity_plate(self.stage, path + '/Roof', number, iso,
                             lambda u, v, d: (u, roof_y + v, ROOF_Z - DECK - .004 + d),
@@ -138,7 +137,7 @@ class AirsLane:
         elif camera == 'C22':
             self.stop = C22_DOOR_STOP_Y + length / 2
         else:
-            self.stop = CAMERAS[camera][0][1] + length / 2 - 1.30
+            self.stop = CAMERAS[camera][0][1] + length / 2 - SIDE_FROM_DOOR
         self.cab_offset = length / 2 - 3.029
         if task == 'door' and direction == 'right':
             # Leave clearance for the leaf to swing towards the tractor.

@@ -147,7 +147,15 @@ def fetch_tasks(device, auth, cache):
     rows = query(METHODS[model])
     info = device.get('info', {})
     reported = info.get('taskId')
-    result = summarize(model, rows, reported)
+    def with_queue(source):
+        result = summarize(model, source, reported)
+        if model in ('RTG','QC'):
+            pending = [r for r in source if _text(r.get('taskStatus')) == '0'
+                       and _text(r.get('oisOpstatus')).upper() not in ('C','D','H','RC','O','R')]
+            result.update(pendingCount=len(pending), pending=[_item(model, r, '待执行') for r in pending[:100]])
+        return result
+
+    result = with_queue(rows)
     missing_status = rows and all(not _text(r.get('taskStatus')) for r in rows)
     working = _text(info.get('sosWorkStatus')) == '1'
     if model == 'RTG' and (missing_status or (working and result['state'] != 'active')):
@@ -159,7 +167,7 @@ def fetch_tasks(device, auth, cache):
             if result['state'] == 'idle' and working:
                 raise
             return result
-        full = summarize(model, detailed, reported)
+        full = with_queue(detailed)
         if (full['state'] == 'active' or result['state'] == 'idle'
                 or (missing_status and any(_text(r.get('taskStatus')) for r in detailed))):
             return full

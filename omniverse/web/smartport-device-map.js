@@ -1,4 +1,4 @@
-import {bindMapControls} from './smartport-map-controls.js?v=6';
+import {bindMapControls} from './smartport-map-controls.js?v=7';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const liveKinds = {rtg:'RTG', sts:'STS', itk:'内集卡 ITK', otk:'外集卡 OTK', aiv:'无人车 AIV', worker:'人员'};
@@ -29,6 +29,7 @@ export function createSceneInspector(api, zoomScene) {
   map.hidden = true;
   map.setAttribute('aria-labelledby','web-device-map-title');
   map.innerHTML = `
+    <button type="button" class="map-close" aria-label="关闭设备地图">×</button>
     <h2 id="web-device-map-title">港区设备地图</h2>
     <p class="map-datum">点击堆场或停车场定位</p>
     <div class="map-tools">
@@ -46,9 +47,11 @@ export function createSceneInspector(api, zoomScene) {
       <span class="map-north" title="地理北向">北 <b class="map-compass">↑</b></span>
     </div>
     <div class="map-legend"></div>
+    <div class="map-empty" role="status" hidden><span></span><button type="button">查看全部</button></div>
     <select aria-label="选择地图设备"><option value="">选择设备</option></select>
     <output aria-live="polite"></output>`;
   document.body.append(panel,toggle,map);
+  window.dispatchEvent(new Event('smartport-map-ready'));
 
   const layer = map.querySelector('.map-layer'), selection = map.querySelector('select'), status = map.querySelector('output');
   const basemap = map.querySelector('.map-basemap');
@@ -56,6 +59,11 @@ export function createSceneInspector(api, zoomScene) {
   const activeRoam = () => document.getElementById('port-monitor')?.roam?.active;
   const controls = bindMapControls(map, zoomScene, activeRoam);
   const legend = map.querySelector('.map-legend');
+  const empty=map.querySelector('.map-empty');
+  empty.querySelector('button').onclick=()=>{
+    filter='';
+    if(state) render(state);
+  };
   let filter = '', optionsKey = '';
   const dots = new Map();
   const yards = new Map();
@@ -81,7 +89,7 @@ export function createSceneInspector(api, zoomScene) {
   window.addEventListener('smartport-roam-mode',()=>updateRoamHint(state?.map));
 
   function buildLegend(production) {
-    filter = '';
+    if(!production) filter = '';
     legend.replaceChildren();
     const types = production ? {'':'全部', ...liveKinds} : {sts:'STS',rtg:'RTG',truck:'集卡'};
     for(const [kind,name] of Object.entries(types)) {
@@ -191,7 +199,11 @@ export function createSceneInspector(api, zoomScene) {
   function setMapOpen(open) {
     map.hidden = !open;
     toggle.setAttribute('aria-expanded',String(open));
-    if(open) {controls.draw();refresh();}
+    if(!open && map.contains(document.activeElement)) toggle.focus({preventScroll:true});
+    if(open) {
+      document.getElementById('port-monitor')?.hdt?.mapOpened?.();
+      controls.draw();refresh();
+    }
   }
 
   function selectDevice(device, focusCamera = false) {
@@ -201,6 +213,7 @@ export function createSceneInspector(api, zoomScene) {
       markSelection();
       const action = focusCamera ? 'smartport-monitor-follow' : 'smartport-monitor-pick';
       if((device.kind==='worker' && map.getBoundingClientRect().left < innerWidth*.58) ||
+         (focusCamera && document.body.classList.contains('hd-active') && matchMedia('(pointer:coarse)').matches) ||
          (document.getElementById('port-roaming') && innerWidth<=900)) setMapOpen(false);
       window.dispatchEvent(new CustomEvent(action,{detail:device.monitorKey}));
       return;
@@ -214,13 +227,13 @@ export function createSceneInspector(api, zoomScene) {
     }
   }
 
-  function dismiss() {
+  function dismiss(keepMonitor=false) {
     picking?.abort();
     picking = null;
     activeId = null;
     activeYard = null;
     panel.hidden = true;
-    if(document.getElementById('port-monitor'))
+    if(keepMonitor!==true && document.getElementById('port-monitor'))
       window.dispatchEvent(new CustomEvent('smartport-monitor-pick',{detail:null}));
     viewError = '';
     updateStatus();
@@ -317,6 +330,8 @@ export function createSceneInspector(api, zoomScene) {
       controls.setLayout(layout,labels);
     }
     const visible = filter ? devices.filter(d=>d.kind===filter) : devices;
+    empty.hidden=!layout.production || !filter || !!visible.length;
+    if(!empty.hidden) empty.querySelector('span').textContent='当前暂无'+liveKinds[filter]+'有效定位';
     const signature = JSON.stringify([!!layout.production, filter, devices.map(d=>[d.id,d.name,d.kind])]);
     if(signature !== optionsKey) {
       optionsKey = signature;
@@ -396,6 +411,7 @@ export function createSceneInspector(api, zoomScene) {
         viewError = '';
         mapError = '设备位置暂不可用，正在重试';
         render({...state, devices:[]});
+        empty.hidden=true;
         selection.disabled=true;
         legend.hidden=true;
       } else {
@@ -411,20 +427,32 @@ export function createSceneInspector(api, zoomScene) {
   }
 
   async function pick(point) {
-    dismiss();
+    const monitor=document.getElementById('port-monitor');
+    const hdt=monitor?.hdt, pickSignal=hdt?.pickSignal, crane=hdt?.rtgPickKey;
+    // Keep the crane and wireframe hit targets until the ray has resolved.
+    dismiss(!!crane);
+    const containers=!!pickSignal;
+    const payload=monitor?{...point,pickContainers:containers}:point;
     const request = picking = new AbortController();
     try {
       const response = await fetch(`${api}/inspect-at`,{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(point),signal:request.signal,
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:request.signal,
       });
       if(!response.ok) throw new Error(`场景点选失败（${response.status}）`);
-      const {rows,device,aiv,monitorKey} = await response.json();
-      if(picking !== request) return;
+      const {rows,device,aiv,monitorKey,yardSlot,labelHit} = await response.json();
+      if(picking !== request || pickSignal?.aborted || (crane && hdt.rtgPickKey!==crane)) return;
+      if(monitor && !monitorKey && !containers && (yardSlot || rows?.length)) return;
+      if(yardSlot) {
+        if(hdt) hdt.inspect(yardSlot,point.x);
+        else showPanel('场箱位',[{label:'堆 / 贝 / 排 / 层',value:[yardSlot.block,yardSlot.bay,yardSlot.row,yardSlot.level].join(' / ')}]);
+        return;
+      }
       if(monitorKey) window.dispatchEvent(new CustomEvent(
-        monitorKey.startsWith('worker/')?'smartport-monitor-follow':'smartport-monitor-pick',{detail:monitorKey}));
+        hdt?.deviceKey?.(monitorKey) || labelHit || monitorKey.startsWith('worker/')?'smartport-monitor-follow':'smartport-monitor-pick',{detail:monitorKey}));
       else if(aiv) window.dispatchEvent(new CustomEvent('iecs-pick-aiv',{detail:aiv}));
       else if(device) selectDevice(device);
-      else if(rows.length) showPanel('箱信息',rows);
+      else if(rows?.length) showPanel('箱信息',rows);
+      else if(pickSignal) hdt.locateGround(point);
     } catch(error) {
       if(!request.signal.aborted) console.warn(error);
     } finally {
@@ -454,6 +482,12 @@ export function createSceneInspector(api, zoomScene) {
     if(x>=0 && x<=1 && y>=0 && y<=1) flyTo({x,y});
   });
   toggle.onclick = () => setMapOpen(map.hidden);
+  window.addEventListener('smartport-map-workers',()=>{
+    filter='worker';
+    if(state?.map.production) render(state);
+    setMapOpen(true);
+  });
+  map.querySelector('.map-close').onclick=()=>setMapOpen(false);
   selection.onchange = () => {
     const device = state?.devices.find(d=>d.id===selection.value);
     dismiss();

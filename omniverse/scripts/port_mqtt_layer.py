@@ -32,6 +32,9 @@ HEIGHT = {'RTG': 22.3, 'QC': 66.}
 # and the AIV uses its recessed nose panel between the two deck locks.
 ROOF = {'ITK': (6.43, 3.225, 1.42), 'OTK': (7.10, 3.52, 1.64),
         'AIV': (5.08, 1.6502, 1.54)}
+# Empty handlers use the RTG feed, but have a cab roof and run on pavement.
+# Keep them out of the road-vehicle steering and gantry PLC dispatch tables.
+CAB_BADGES = {**ROOF, 'ECH': (-.95, 4.35, 1.30)}
 GROUND = {'rtg': .112, 'qc': .105, 'vehicle': .06, 'ship': 0.}
 # Keep the reusable geometry only. Position, contact and PLC state expire
 # immediately, including when an entire monitor shard drops out together.
@@ -99,9 +102,9 @@ def quay_numbers(stage, path, name):
 def badge(stage, path, row, *, uniform=False):
     """Keep telemetry colour and equipment numbers outside the shared CAD."""
     model, name = row['model'], row['name']
-    vehicle = model in ROOF
-    if vehicle:
-        x, surface, width = ROOF[model]
+    roof = CAB_BADGES.get(model)
+    if roof:
+        x, surface, width = roof
         z, depth = surface + .004, .008
     else:
         x, width = 0., 6.
@@ -110,15 +113,15 @@ def badge(stage, path, row, *, uniform=False):
     plate.CreateSizeAttr(1.)
     offset = .377 if model=='ITK' else 0.
     plate.AddTranslateOp().Set(Gf.Vec3d(x, offset, z))
-    if vehicle:
+    if roof:
         plate.AddRotateZOp().Set(90.)
     plate.AddScaleOp().Set(Gf.Vec3f(width, width*.36, depth))
     # Only the roof stencil is shared. The front plate belongs to the tractor.
     if model == 'OTK':
         name = '0TK'  # The pavement stencil uses a common outline for O and 0.
-    if len(name) <= 6 and all(c in GLYPHS for c in name):
+    if 0 < len(name) <= 6 and all(c in GLYPHS for c in name):
         height = min(.23, 1./len(name)) * width
-        points = [(x-v,u+offset,z+.007) if vehicle else (u,v,z+.05)
+        points = [(x-v,u+offset,z+.007) if roof else (u,v,z+.05)
                   for quad in lettering(name, height) for u,v in quad]
         ink = (.93,.96,.99) if model in ('ITK','OTK') else (.012,.019,.033)
         def stencil(suffix, vertices):
@@ -263,6 +266,8 @@ class Layer:
         self.survey = Survey(stage, fleet_mask)
         self.yard = _yard_clearance() if smooth and self.survey.mask else None
         self.clearance = PortClearance(stage,self.yard) if self.yard else None
+        if self.clearance:
+            self.survey.surface = self.clearance.surface
         self.yard_paint = None
         if self.clearance and self.clearance.medians.lane_ids:
             from port_mqtt_yard_paint import install
@@ -312,7 +317,7 @@ class Layer:
             parts = []
         elif kind == 'ship' and self.survey.mask:
             parts = [(0, 0, .25, 1, 1, .3)]
-        if self.cad and (model in HEIGHT or model in ROOF):
+        if self.cad and (model in HEIGHT or model in CAB_BADGES):
             body = UsdGeom.Xform.Define(self.stage, path+'/CAD').GetPrim()
             template = row.get('template', model)
             key = kind, row['name']
@@ -352,8 +357,6 @@ class Layer:
                 if model == 'QC':
                     from port_mqtt_qc_motion import mount_wires
                     mount_wires(body)
-                elif model == 'AIV' and body.GetChild('Body').IsInstance():
-                    body.GetChild('Body').SetInstanceable(False)
                 body.SetInstanceable(True)
             if model == 'OTK':
                 from port_mqtt_plate import add_plate
@@ -362,8 +365,14 @@ class Layer:
             if self.lighting:
                 self.lighting.attach(key, path, model, key in self.steering)
             parts = []
-        elif model in ('ECH', 'UNKNOWN'):
-            # The RTG feed also contains empty container handlers.
+        elif model == 'ECH':
+            body = UsdGeom.Xform.Define(self.stage, path+'/CAD').GetPrim()
+            asset = LIBRARY.parents[1]/'assets/waisi_ech_light.usdc'
+            body.GetReferences().AddReference(asset.as_posix(), '/ECH')
+            body.SetInstanceable(True)
+            colors.append(badge(self.stage, path, row, uniform=self.smooth))
+            parts = []
+        elif model == 'UNKNOWN':
             parts = [(0,0,1.6,6,3,3), (2.7,0,5,.6,3,10)]
         for i, (x,y,z,w,d,h) in enumerate(parts):
             cube = UsdGeom.Cube.Define(self.stage, path+'/Part'+str(i))
@@ -445,6 +454,13 @@ class Layer:
                 runs[key] = run, row
                 row['_gantry_from'] = previous['x'], previous['y']
         self.gantry_runs = runs
+
+    def suspend_fleet(self, now):
+        """Use the normal dropout path once; no interpolation across a replay."""
+        self.gantry_runs.clear()
+        self.survey.gantries.clear()
+        self.deferred.clear()
+        self.apply([], now)
 
     def animate(self, now, planes=(), focus='', pixel_scale=None):
         """Use the same display pose for the model and the follow camera."""
@@ -530,6 +546,9 @@ class Layer:
 
     def apply(self, rows, now=None, tasks=None, *, camera_path=None):
         now = time.time() if now is None else now
+        # The monitor keeps rejected fixes for inspection, but all consumers
+        # of the rendered fleet (including suspended loads) see an expired QC.
+        rows = [r for r in rows if not (r['model']=='QC' and r.get('offSurface'))]
         self.qc_edges.clear()
         seen = set()
         writes = []
@@ -620,7 +639,8 @@ class Layer:
                     visibility = UsdGeom.Imageable(pos.GetAttr().GetPrim()).GetVisibilityAttr()
                     writes.append((visibility, 'invisible' if row.get('offSurface') else 'inherited'))
                 if dirty or (prev.get('x'),prev.get('y')) != (row['x'],row['y']):
-                    writes.append((pos, Gf.Vec3d(row['x'], row['y'], GROUND[kind])))
+                    ground = GROUND['vehicle'] if row['model']=='ECH' else GROUND[kind]
+                    writes.append((pos, Gf.Vec3d(row['x'], row['y'], ground)))
                 if dirty or prev.get('yaw') != row['yaw']:
                     writes.append((rot, row['yaw']))
                 if bool(row.get('pin')) != bool(prev.get('pin')):
@@ -738,6 +758,32 @@ class Layer:
                 self.lighting.close()
 
 
+def _stock_plates(data):
+    """Read only this snapshot's short-lived mapping. Never add names to status()."""
+    name, size = data.get('plates'), data.get('plateBytes')
+    if (not isinstance(name, str) or not re.fullmatch(r'spyard_[0-9a-f]{32}', name)
+            or type(size) is not int or not 0 < size <= 1024*1024):
+        return
+    from multiprocessing.shared_memory import SharedMemory
+    try:
+        memory = SharedMemory(name=name)
+        try:
+            numbers = json.loads(bytes(memory.buf[:size]))
+        finally:
+            memory.close()
+    except (OSError, ValueError):
+        return
+    if isinstance(numbers, dict):
+        owners = numbers.get('owners')
+        for row in data['rows']:
+            number = numbers.get(row.get('id'))
+            if isinstance(number, str) and re.fullmatch('[A-Z]{4}[0-9]{7}', number):
+                row['number'] = number
+                owner = owners.get(row.get('id')) if isinstance(owners, dict) else None
+                if isinstance(owner, str) and 0 < len(owner) <= 32:
+                    row['ownerCode'] = owner
+
+
 class YardCatalog:
     """Apply at most one new layout per snapshot; never perform network I/O in Kit."""
     def __init__(self, folder, stacks):
@@ -770,6 +816,8 @@ class YardCatalog:
             bays = {}
             for r in data['rows']:
                 bays.setdefault(r['bay'], {}).setdefault(r['row'], []).append(r['level'])
+            if self.stacks:
+                _stock_plates(data)
             count = self.stacks.sync(block, data['rows']) if self.stacks else None
             self.layouts[block] = dict(updated=data['updated'], mapped=count, bays=bays)
             entry['mapped'] = count
@@ -794,8 +842,10 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
     from port_mqtt_view import MonitorView, capture_views
     from port_mqtt_snapshot import SnapshotReader
     from port_mqtt_workers import WorkerLayer
+    from port_mqtt_fences import FenceLayer
     server = main.get_app()
     view = capture = roam = lod = None
+    next_hud_attempt = 0.
     folder = Path(folder)
     stage = context.get_stage()
     layer = None
@@ -812,18 +862,23 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
     wheel_phases = {}
     last_qc_edges = {}
     pending_qc_edges = ()
+    isolated = resuming = False
     try:
         reader.start()
         layer = Layer(stage, cad=os.environ.get('SMARTPORT_MONITOR_CAD') == '1', smooth=True,
                       fleet_mask=fleet_mask, high_rate=target_fps >= 60)
         catalog = YardCatalog(folder, layer.stacks)
         workers = WorkerLayer(stage, ROOT, layer.clearance.surface if layer.clearance else None)
+        fences = FenceLayer(stage, ROOT)
         vessels = VesselCatalog(folder)
         viewport = get_active_viewport()
         if viewport:
             if stage.GetRootLayer().identifier.endswith('waisi_monitor.usda'):
                 viewport.camera_path = '/World/Port_Overview'
             view = MonitorView(stage, viewport, layer.clearance)
+            view.stacks = layer.stacks
+            if view.stacks and view.stacks.yards:
+                view.show_overview()
             view.report_folder = None
             view.worker_layer = workers
             if (Path(stage.GetRootLayer().realPath).name.casefold() == 'waisi.usda'
@@ -872,6 +927,58 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
             # update times. Never run a burst of catch-up poses after a stall.
             next_frame = max(next_frame + period, clock + .5*period) if next_frame else clock + period
             now = time.time()
+            # Handle stop/seek/lease expiry even when the live world is parked.
+            if view:
+                try:
+                    view.replay.tick()
+                except Exception:
+                    traceback.print_exc()
+                    view.replay.release()
+            if view and view.replay.active:
+                if not isolated:
+                    isolated = True
+                    reader.pause()
+                    view.arrival.close()
+                    layer.suspend_fleet(now)
+                    fences.suspend()
+                    workers.update(None,now,False)
+                    view.history.interrupt()
+                    view.inspected.clear()
+                    intervals.clear()
+                    timings.clear()
+                    wheel_phases.clear()
+                    last = 0.
+                if view.hud:
+                    try:
+                        view.hud.update(view,now)
+                    except Exception:
+                        traceback.print_exc()
+                        _close_optional(view.hud)
+                        view.hud = None
+                if now-last >= 1:
+                    # The adapter watches this heartbeat. No live task or
+                    # cargo queries, fleet statistics, LOD or scene sampling.
+                    report = dict(updated=now,link='replay',replay=view.replay.summary(),
+                                  stage=Path(stage.GetRootLayer().realPath).name,
+                                  task_requests=[],cargo_request=None)
+                    (folder/'kit.json').write_text(json.dumps(report),encoding='utf8')
+                    intervals.clear()
+                    last = now
+                continue
+            if isolated:
+                isolated = False
+                reader.resume()
+                resuming = True
+                rows = []
+                previous_tick = None
+                intervals.clear()
+                timings.clear()
+                last = 0.
+            # Never feed the last pre-replay poses back into time-series history.
+            update = reader.poll(clock,now,False) if resuming else None
+            if resuming and update is None:
+                continue
+            resuming = False
             planes = vehicle_planes(viewport) if target_fps >= 60 and view and not view.pending else ()
             focus = (roam.focus if roam else '') or (view.focus if view else '')
             layer.animate(now, planes, focus,
@@ -884,7 +991,8 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
             end_pose = time.perf_counter()
             timings['pose_ms'] += (end_pose-clock)*1000
             now = time.time()
-            update = reader.poll(clock, now, bool(rows))
+            if update is None:
+                update = reader.poll(clock, now, bool(rows))
             if update is not None:
                 snap, fresh, read_ms = update
                 timings['read_ms'] += read_ms
@@ -909,17 +1017,24 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
                 if view:
                     view.yards, view.layouts = catalog.summary, catalog.layouts
                     view.device_tasks = snap.get('deviceTasks') if fresh else None
+                    view.qc_roster = snap.get('qcRoster', {}) if fresh else {}
+                    view.rtg_roster = snap.get('rtgRoster', []) if fresh else []
                     view.report_folder = folder if fresh and snap.get('agentReports') else None
                     view.workers = workers.summary
                     view.update(rows, snap.get('link') if rows else 'waiting',
                                 snap.get('streams', {}) if fresh else {}, snap.get('broker', ''),
-                                snap.get('yard') if fresh else None)
+                                snap.get('yard') if fresh else None,
+                                vehicle_roster=snap.get('vehicleRoster') if fresh else None)
                     if initial_focus and rows:
                         if not view.focus and not view.pending:
                             view.select(initial_focus)
                         initial_focus = ''
             elif view and (view.focus or view.pending):
                 view.tick()
+            fences.tick(snap,now,view is None or view.show_fences,
+                        camera_path=viewport.camera_path if viewport else None)
+            if view:
+                view.fences = fences.summary
             if roam:
                 start = time.perf_counter()
                 try:
@@ -929,6 +1044,37 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
                     _close_optional(roam)
                     view.roam = roam = None
                 timings['roam_ms'] += (time.perf_counter()-start)*1000
+            if view:
+                try:
+                    view.arrival.tick()
+                except Exception:
+                    traceback.print_exc()
+                    view.arrival.close()
+                try:
+                    view.update_bay_view()
+                except Exception:
+                    traceback.print_exc()
+                if not view.hud and clock >= next_hud_attempt:
+                    next_hud_attempt = clock + 10.
+                    try:
+                        from omni.kit.viewport.utility import get_active_viewport_window
+                        from port_mqtt_hud import ViewportLabels
+                        window = get_active_viewport_window()
+                        if window:
+                            view.hud = ViewportLabels(window.get_frame('smartport.waisi.labels'))
+                    except Exception:
+                        traceback.print_exc()
+                if view.hud:
+                    try:
+                        view.hud.update(view, now)
+                    except Exception:
+                        traceback.print_exc()
+                        _close_optional(view.hud)
+                        view.hud = None
+                try:
+                    view.history.sample(view.rows, now, view.device_tasks)
+                except Exception:
+                    traceback.print_exc()
             if lod:
                 start = time.perf_counter()
                 try:
@@ -1001,6 +1147,10 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
                                                 else r['info']['positionSource'] for r in rows
                                                 if r.get('info', {}).get('positionSource')),
                               registered=Counter(r['model'] for r in rows if 'site' in r), lanes=snap.get('lanes'),
+                              qc_rejected={r['name']:dict(reason=r['issue'],overrun=r['railOverrun'],
+                                           offset=r['railOffset'],hidden=r['offSurface'])
+                                           for r in rows if r['model']=='QC' and 'railOverrun' in r},
+                              viewport_labels=len(view.hud.hits) if view and view.hud else None,
                               rtg_markers=Counter(r['issue'] for r in rows if r.get('issue')),
                               rtg_poses={r['name']:dict(x=round(r['x'],3), y=round(r['y'],3),
                                   site=r['site'], source=r['info']['positionSource'],
@@ -1023,6 +1173,8 @@ async def follow(context, folder, target_fps=30, *, fleet_mask=None):
                               prim_count=len(stage.GetPrimAtPath(ROOT).GetChildren()))
                 if workers.summary is not None:
                     report['workers'] = workers.summary
+                if fences.summary is not None:
+                    report['fences'] = fences.summary
                 report['qc_suspension_mm'] = {name:rig.suspension_error_mm()
                     for (kind,name),rig in layer.rigs.items()
                     if kind=='qc' and (kind,name) not in layer.hidden and rig.axes is not None}

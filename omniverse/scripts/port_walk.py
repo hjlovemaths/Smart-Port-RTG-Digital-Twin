@@ -232,8 +232,17 @@ class WalkSurface:
                 continue
             if key[0] != 'vehicle' and row['model'] != 'ECH':
                 continue
-            size = self.clearance.SIZE.get(row['model'], (7., 3.2))
             pose = row['x'], row['y'], row['yaw']
+            if row['model'] == 'ECH':
+                # Separate the chassis from the wider front spreader. Leave
+                # the walking space by the narrower rear counterweight clear.
+                t = math.radians(row['yaw'])
+                c,s = math.cos(t), math.sin(t)
+                for offset,length,width in ((-.27,6.06,3.57),(3.38,1.24,6.42)):
+                    center = row['x']+offset*c, row['y']+offset*s, row['yaw']
+                    nearby.append(_body(center,(length,width),{}))
+                continue
+            size = self.clearance.SIZE.get(row['model'], (7., 3.2))
             rig = layer.steering.get(key)
             if rig and rig.drawn:
                 pose, cab, cab_size = _parts(row, size, rig.drawn)

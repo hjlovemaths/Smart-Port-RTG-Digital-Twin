@@ -383,6 +383,7 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
             self._set_status("A request is still in progress")
             return
         self._cancel_pending_approval("chat_cleared")
+        self._last_box = ""
         self._history = [{"role": "system", "content": _SYSTEM_PROMPT}]
         self._chat_lines = [
             ("Agent", "对话已清空。你可以询问视角、设备、任务、库存、环境或传感器。")
@@ -443,6 +444,14 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
             self._set_status("Ready")
             return True
         monitor = getattr(getattr(self, "_web_bridge", None), "port_monitor", None)
+        if local := agent_api.production_assistant.command(prompt, monitor, getattr(self, "_last_box", "")):
+            self._input_model.set_value("")
+            self._append_chat("You", prompt)
+            self._busy = True
+            self._set_status("正在查询外四…")
+            threading.Thread(target=self._local_scene, args=(monitor,local),
+                             name="SmartPortSceneQuery",daemon=True).start()
+            return True
         if report := agent_api.production_reports.command(prompt, monitor):
             self._input_model.set_value("")
             self._append_chat("You", prompt)
@@ -541,6 +550,8 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         if monitor is not None:
             monitor.agent_report = None
             history[0]["content"] += (
+                "\n外四当前箱位、堆区、在港船舶、设备数量和围栏状态用 query_production_scene。"
+                "可直接按完整箱号全场查询，不要求用户先报贝位。只读工具不切换镜头，不要声称已经聚焦。"
                 "\n生产报表用 show_production_report，含年度计划、昼夜效率、场桥岸桥车辆任务、人员定位质量、"
                 "电子围栏、库存和船舶船图。生产报表无需导入表，用户明确指定上传表或回放时沿用相应工具。"
                 "未给出必要的设备、时间、箱区或船舶代码时先询问。只按返回的统计摘要作答，任务记录数不能当作完成箱量。"
@@ -772,6 +783,13 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         if self._runtime is not None and getattr(self._runtime, "sts_analysis_report", None):
             self._runtime.sts_analysis_report = None
 
+    def _local_scene(self,monitor,command):
+        try:
+            reply=agent_api.production_assistant.resolve(monitor,command)
+        except Exception:
+            reply={"text":"生产数据暂不可用，请稍后重试。"}
+        self._ui_events.put(dict(kind="production_scene",monitor=monitor,reply=reply))
+
     def _local_report(self, monitor, args):
         try:
             result = agent_api.production_reports.request(monitor, args)
@@ -782,6 +800,14 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
         self._ui_events.put(dict(kind="production_report", monitor=monitor, local=True, **result))
 
     def _dispatch_kit_tool(self, name: str, arguments: dict[str, Any], *, active=None) -> dict[str, Any]:
+        if name == agent_api.production_assistant.TOOL:
+            monitor = getattr(getattr(self, "_web_bridge", None), "port_monitor", None)
+            if active is not None or monitor is None:
+                raise ValueError("仅生产监视管理员可查询外四现场")
+            result = agent_api.production_assistant.read(monitor,arguments)
+            if monitor is not self._web_bridge.port_monitor:
+                raise ValueError("生产会话已切换，请重新查询。")
+            return {"ok":True,"result":result}
         if name == agent_api.production_reports.TOOL:
             monitor = getattr(getattr(self, "_web_bridge", None), "port_monitor", None)
             if active is not None or monitor is None:
@@ -963,6 +989,18 @@ class SmartPortAgentPanelExtension(omni.ext.IExt):
 
     def _handle_ui_event(self, event: dict[str, Any]) -> None:
         kind = event.get("kind")
+        if kind == "production_scene":
+            monitor = getattr(getattr(self, "_web_bridge", None), "port_monitor", None)
+            self._busy = False
+            self._set_status("Ready")
+            if monitor is not event["monitor"] or monitor is None:
+                self._append_chat("Agent", "生产会话已切换，请重新查询。")
+                return
+            reply=event["reply"]
+            if "box" in reply:
+                self._last_box=reply["box"]
+            self._append_chat("Agent",agent_api.production_assistant.native_result(monitor,reply))
+            return
         if kind == "production_report":
             monitor = getattr(getattr(self, "_web_bridge", None), "port_monitor", None)
             current = monitor is event["monitor"] and monitor is not None

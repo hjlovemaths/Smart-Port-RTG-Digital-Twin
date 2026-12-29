@@ -1,5 +1,5 @@
 {
-  "interface_count": 54,
+  "interface_count": 55,
   "tools": [
     {
       "type": "function",
@@ -255,6 +255,27 @@
           },
           "required": [
             "method"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "query_production_scene",
+        "description": "Read live Waisi production information for a single question. Use for a full container ID or slot, block inventory, vessel berth, fleet counts and fence status. Ask in Chinese. This tool cannot move equipment or change the view.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "question": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "One query, e.g. TCKU7341695在哪, 3C堆有多少箱, 场桥在线率, 在港船舶, 电子围栏状态."
+            }
+          },
+          "required": [
+            "question"
           ],
           "additionalProperties": false
         }

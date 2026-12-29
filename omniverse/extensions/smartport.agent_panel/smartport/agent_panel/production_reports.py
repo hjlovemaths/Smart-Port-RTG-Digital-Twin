@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import re
 import time
+import threading
 from uuid import uuid4
 
 
@@ -117,7 +118,20 @@ def command(prompt, monitor):
         return dict(method=choices[kind][int(all_tasks)],target=key)
 
 
+_report_lock = threading.Lock()
+
+
 def request(monitor, args):
+    # The production collector has a single request/result mailbox for all administrators.
+    if not _report_lock.acquire(blocking=False):
+        raise ValueError('正在生成另一份生产报表，请稍后再查。')
+    try:
+        return _request(monitor, args)
+    finally:
+        _report_lock.release()
+
+
+def _request(monitor, args):
     job = validate(args)
     folder = getattr(monitor,'report_folder',None)
     if not folder:

@@ -16,7 +16,7 @@ import urllib.request
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
-from . import production_reports, runtime_catalog
+from . import production_assistant, production_reports, runtime_catalog
 
 
 DEFAULT_ENDPOINT = "https://api.deepseek.com/chat/completions"
@@ -207,6 +207,12 @@ TOOLS: tuple[dict[str, Any], ...] = (
          "target": {"type":"string","maxLength":64,"description":"Block, device number, vessel code, or TID for getTaskStatus. Omit for unfiltered summaries."},
          "timestamp": {"type":"string","description":"Only getTaskID requires a device target and Shanghai YYYY-MM-DD HH:MM:SS or Unix milliseconds."}},
         ("method",),
+    ),
+    _tool(
+        production_assistant.TOOL,
+        "Read live Waisi production information for a single question. Use for a full container ID or slot, block inventory, vessel berth, fleet counts and fence status. Ask in Chinese. This tool cannot move equipment or change the view.",
+        {"question":{"type":"string","maxLength":160,"description":"One query, e.g. TCKU7341695在哪, 3C堆有多少箱, 场桥在线率, 在港船舶, 电子围栏状态."}},
+        ("question",),
     ),
 ) + runtime_catalog.TOOLS
 _TOOL_NAMES = {item["function"]["name"] for item in TOOLS}
@@ -530,6 +536,8 @@ def validate_tool_arguments(name: str, arguments: Mapping[str, Any]) -> dict[str
     args = dict(arguments)
     if name == production_reports.TOOL:
         return production_reports.validate(args)
+    if name == production_assistant.TOOL:
+        return production_assistant.validate(args)
     if name in runtime_catalog.SCHEMAS:
         return _validate_runtime_arguments(name, args)
     schemas = {

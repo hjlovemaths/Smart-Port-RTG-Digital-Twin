@@ -4,7 +4,7 @@ import sys
 import unittest
 
 try:
-    from pxr import Gf, Sdf, Usd, UsdShade
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 except ImportError:
     raise unittest.SkipTest("Requires OpenUSD")
 
@@ -16,6 +16,29 @@ import waisi_water as water  # noqa: E402
 
 
 class EstuaryTests(unittest.TestCase):
+    def test_night_spill_reaches_all_four_container_faces_without_specular_glare(self):
+        stage = Usd.Stage.OpenMasked(str(PORT / "scenes/waisi.usda"), Usd.StagePopulationMask(
+            ["/World/WGQ_Inland_Background", "/World/KitDaylight"]))
+        for hour in (22, 12, 22):
+            tod.apply_time(stage, hour)
+            sky = UsdLux.DistantLight.Get(stage, horizon.SKY_RETURN)
+            self.assertEqual(sky.GetIntensityAttr().Get() > 0, hour == 12)
+            self.assertEqual(sky.GetSpecularAttr().Get(), 0.)
+            directions = []
+            for path in (horizon.LAND_RETURN, horizon.SEA_RETURN):
+                lamp = UsdLux.DistantLight.Get(stage, path)
+                self.assertEqual(lamp.GetIntensityAttr().Get() > 0, hour == 22)
+                self.assertEqual(UsdGeom.Imageable(lamp).ComputeVisibility(),
+                                 "inherited" if hour == 22 else "invisible")
+                self.assertEqual(lamp.GetSpecularAttr().Get(), 0.)
+                self.assertFalse(lamp.GetPrim().GetAttribute("visibleInPrimaryRay").Get())
+                directions.append(UsdGeom.Xformable(lamp).GetLocalTransformation().TransformDir(Gf.Vec3d.ZAxis()))
+            for heading in (-28.3983, -32.1):
+                for side in (0, 90, 180, 270):
+                    normal = Gf.Rotation(Gf.Vec3d.ZAxis(), heading + side).TransformDir(Gf.Vec3d.XAxis())
+                    self.assertGreater(max(Gf.Dot(normal, direction) for direction in directions), .5)
+        self.assertFalse(stage.GetRootLayer().dirty)
+
     def test_horizon_and_window_lighting_are_visual_session_edits(self):
         windows = ["/World/PortPopulation/Berths/Vessel_01/Looks/BridgeGlass/Surface",
                    "/World/WaisiRiver/Looks/Glass/Surface",

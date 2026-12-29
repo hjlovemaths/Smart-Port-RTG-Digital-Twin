@@ -203,23 +203,27 @@ def ship(report,method,rows,target):
     return f'进口船图有 {len(slots)} 个有效唯一箱位，另有 {len(rows)-len(slots)} 条重复、无效或非进口记录。'
 
 
-def fence(report, rows, now):
-    def epoch(value):
-        s = text(value)
-        if not s:
-            return None
-        if s.isdigit() and len(s) in (10,13):
-            return int(s)/(1000 if len(s)==13 else 1)
-        try:
-            dt = datetime.fromisoformat(s.replace('/','-'))
-            return (dt if dt.tzinfo else dt.replace(tzinfo=CLOCK)).timestamp()
-        except (ValueError,OverflowError,OSError):
-            return None
+def fence_epoch(value):
+    """IECS timestamps use seconds, milliseconds or local Shanghai time."""
+    if type(value) is float and value.is_integer():
+        value = int(value)
+    s = text(value)
+    if not s:
+        return None
+    if s.isdecimal() and len(s) in (10,13):
+        return int(s)/(1000 if len(s)==13 else 1)
+    try:
+        dt = datetime.fromisoformat(s.replace('/','-'))
+        return (dt if dt.tzinfo else dt.replace(tzinfo=CLOCK)).timestamp()
+    except (ValueError,OverflowError,OSError):
+        return None
 
+
+def fence(report, rows, now):
     detail = []
     for row in rows:
         r = {k.lower().replace('-',''):v for k,v in row.items()}
-        start,end = (epoch(r.get(k)) for k in ('starttime','endtime'))
+        start,end = (fence_epoch(r.get(k)) for k in ('starttime','endtime'))
         state = ('时间待确认' if start is None or end is None or end<start else
                  '未生效' if start>now else '已过期' if end<now else '有效期内')
         detail.append([text(r.get('efenceno')),state,text(r.get('starttime')),text(r.get('endtime')),

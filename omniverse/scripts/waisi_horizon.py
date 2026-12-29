@@ -1,4 +1,4 @@
-"""Low industrial skyline outside the operational survey and night sky fill."""
+"""Low industrial skyline and diffuse fill for the surveyed port."""
 from random import Random
 
 from pxr import Gf, Sdf, UsdGeom, UsdLux, UsdShade, Vt
@@ -7,6 +7,9 @@ from pxr import Gf, Sdf, UsdGeom, UsdLux, UsdShade, Vt
 # collision index. A single batch spans both ends of the site.
 ROOT = "/World/WaisiEnvironment/DistantPort"
 FILL = "/World/KitDaylight/NightBounce"
+LAND_RETURN = FILL + "Land"
+SEA_RETURN = FILL + "Sea"
+SKY_RETURN = "/World/KitDaylight/DaytimeReturn"
 TYPES = Sdf.ValueTypeNames
 
 
@@ -68,27 +71,44 @@ def _windows(stage, path, color, amount):
             emission.Set(target)
 
 
+def _bounce(stage, path, rotation, color, power, specular=0.):
+    fill = UsdLux.DistantLight.Get(stage, path)
+    if not fill:
+        fill = UsdLux.DistantLight.Define(stage, path)
+        fill.CreateAngleAttr(55.)
+        fill.CreateColorAttr(Gf.Vec3f(*color))
+        fill.CreateSpecularAttr(specular)
+        fill.AddRotateXYZOp().Set(Gf.Vec3f(*rotation))
+        fill.GetPrim().CreateAttribute("visibleInPrimaryRay", TYPES.Bool).Set(False)
+        UsdLux.ShadowAPI.Apply(fill.GetPrim()).CreateShadowEnableAttr(False)
+    if fill.GetIntensityAttr().Get() != power:
+        fill.GetIntensityAttr().Set(power)
+    visible = "inherited" if power > 0 else "invisible"
+    if fill.GetVisibilityAttr().Get() != visible:
+        fill.CreateVisibilityAttr().Set(visible)
+
+
 def set_horizon(stage, profile):
     """Run in the caller's session layer. Keep the daytime sun independent."""
     if not stage.GetPrimAtPath("/World/WGQ_Inland_Background"):
         return
     if stage.GetPrimAtPath("/World/WaisiEnvironment") and not stage.GetPrimAtPath(ROOT):
         _build_backdrop(stage)
-    fill = UsdLux.DistantLight.Get(stage, FILL)
-    if not fill:
-        fill = UsdLux.DistantLight.Define(stage, FILL)
-        fill.CreateAngleAttr(55.)
-        fill.CreateColorAttr(Gf.Vec3f(.46, .61, .86))
-        fill.CreateSpecularAttr(.04)
-        fill.AddRotateXYZOp().Set(Gf.Vec3f(18., -17., 0.))
-        fill.GetPrim().CreateAttribute("visibleInPrimaryRay", TYPES.Bool).Set(False)
-        UsdLux.ShadowAPI.Apply(fill.GetPrim()).CreateShadowEnableAttr(False)
     # Soft sky bounce brings out the unlit side of hulls. The extra
     # reflected light from the yard fades in with the actual fixtures.
     level = profile["lamp_fraction"]
-    power = (105. + 275. * level) * (1. - profile["sky_daylight"])**2
-    fill.GetIntensityAttr().Set(power)
-    fill.CreateVisibilityAttr().Set("inherited" if power > 0 else "invisible")
+    day = profile["sky_daylight"]
+    dark = 1. - day
+    # Compensate for the reduced white horizon radiance on shaded pavement.
+    # This diffuse-only pass does not appear in the sky or on the water.
+    _bounce(stage, SKY_RETURN, (28., 0., -70.), (1., .94, .86), 155. * day)
+    _bounce(stage, FILL, (18., -17., 0.), (.46, .61, .86), (105. + 275. * level) * dark, .04)
+    # The monitor resolves only two bounces. Approximate spill from the
+    # land and quay lighting across both sets of vertical container faces.
+    # The port axes run at -28 to -32 degrees. Cross them diagonally at a
+    # shallow elevation so the doors catch light without bleaching roofs.
+    _bounce(stage, LAND_RETURN, (78., 0., -75.), (1., .89, .76), 385. * level * dark)
+    _bounce(stage, SEA_RETURN, (78., 0., 105.), (.70, .82, 1.), 325. * level * dark)
     _windows(stage, ROOT + "/Looks/Warm/Surface", (2.7, 1.5, .68), level)
     _windows(stage, ROOT + "/Looks/Beacon/Surface", (11., .35, .08), level)
     _windows(stage, "/World/WaisiEnvironment/Looks/M394F5F/PreviewSurface", (.12, .091, .063), level)

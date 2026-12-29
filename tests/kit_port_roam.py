@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 
-from pxr import Gf, Sdf, Usd
+from pxr import Gf, Sdf, Usd, UsdGeom
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'omniverse/scripts'), str(ROOT/'omniverse/extensions/smartport.agent_panel')]
@@ -70,6 +70,27 @@ def verify():
                 assert command('state')['active']
 
     try:
+        # First keyboard input preserves the active yard's off-centre gate,
+        # including an upward view, or an overview above the flight ceiling.
+        with Usd.EditContext(stage, session):
+            apron = UsdGeom.Camera.Define(stage, '/World/TestApronCamera')
+            apron.CreateHorizontalApertureAttr(18.)
+            apron.CreateVerticalApertureAttr(10.125)
+            apron.CreateHorizontalApertureOffsetAttr(.5)
+            apron.CreateVerticalApertureOffsetAttr(-2.)
+            apron.CreateFocalLengthAttr(12.5)
+            apron.AddTransformOp().Set(Gf.Matrix4d().SetLookAt(
+                Gf.Vec3d(0.,0.,3.4),Gf.Vec3d(0.,65.,6.7),Gf.Vec3d.ZAxis()).GetInverse())
+        viewport.camera_path = apron.GetPath()
+        command('enter',mode='fly')
+        assert roam.camera.GetHorizontalApertureOffsetAttr().Get()==1.
+        assert roam.camera.GetVerticalApertureOffsetAttr().Get()==-4.
+        command('exit')
+        assert Pose.read(stage,CAMERA).pitch > 0
+        high = Gf.Vec3d(roam.bounds[0]-1500.,0.,2530.)
+        assert roam._fly(high,Gf.Vec3d(1.,0.,-1.)) == high+Gf.Vec3d(1.,0.,-1.)
+        assert roam._fly(high,Gf.Vec3d(-1.,0.,1.)) == high
+        viewport.camera_path = OVERVIEW
         origin = Pose.read(stage,OVERVIEW)
         initial = command('enter',mode='fly')
         assert viewport.camera_path == CAMERA

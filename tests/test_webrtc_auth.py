@@ -84,18 +84,28 @@ async def test_roam_requires_admin_same_origin_and_active_kit(server, monkeypatc
 async def test_production_monitor_is_admin_only(server):
     from starlette.applications import Starlette
     from unittest.mock import Mock
+    from port_hdt import TrackHistory
 
     initialize(server)
     host = Starlette()
     host.middleware_stack = server
     monitor = Mock()
+    monitor.history = TrackHistory()
+    monitor.yards = {}
     monitor.status.return_value = {'devices': []}
+    monitor.bay_section.return_value = {'block':'34','bay':'06','lanes':{'5':[1,2]}}
+    monitor.stacks.yards = {'34':Mock(bays={6:0.}),'35':object()}
+    monitor.stacks.stock_number.return_value = 'TEST1234567'
+    monitor.replay.active = None
     monitor.streams = {'real_data/receipt/H366': {'count':1234, 'gapMs':415}, 'plc_data/rtg/H220': {'count':41},
                        'real_data/receipt/H999': {'count':1980}}
     objects = {'rtg/H220': {'key':'rtg/H220','model':'RTG'},
                'worker/sample': {'key':'worker/sample','model':'WORKER','info':{'name':'测试甲'}},
                'ship/ST FJ': {'key':'ship/ST FJ','model':'SHIP','info':{'vslCnname':'测试船'}}}
     monitor.detail.side_effect = objects.get
+    monitor.rows = {'ship/ST FJ':dict(objects['ship/ST FJ'],layoutVersion='v1',
+        slots=[dict(bay=2,row=1,tier=82,size=40,cntrNo='PRIVATE')],
+        structure=[dict(bayNo='01',vesselRowDTOs=[dict(rowNo='00',vesselHNum='3',tierNum='8')])])}
     host.state.port_monitor = monitor
     url = '/api/port-monitor'
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url='http://test',
@@ -104,12 +114,168 @@ async def test_production_monitor_is_admin_only(server):
         for role, password, expected in [('viewer','ViewerTestPassword!',403), ('admin','AdminTestPassword!',200)]:
             await client.post('/auth/login',data={'username':role,'password':password})
             assert (await client.get(url)).status_code == expected
+            lookup = await client.get(url,params={'hdt':'yardLookup','owner':'ABC'})
+            assert lookup.status_code==expected
+            if expected==200:
+                assert lookup.json()['total']==0 and lookup.headers['cache-control']=='no-store'
+                assert (await client.get(url,params={'hdt':'yardLookup','owner':'*'})).status_code==400
+            bays = await client.get(url,params={'shipBays':'ship/ST FJ'})
+            assert bays.status_code == expected
+            from unittest.mock import AsyncMock
+            monitor.replay.submit = AsyncMock(return_value={'ok':True})
+            zoom = {'replay':'zoom','ticket':'route','zoom':'1.5'}
+            assert (await client.post(url,data=zoom)).status_code == expected
+            if role=='admin':
+                assert (await client.post(url,data=dict(zoom,rate='0'))).status_code == 400
+                monitor.replay.submit.assert_awaited_once_with(zoom,server.accounts.session(client.cookies[COOKIE]))
+            else:
+                monitor.replay.submit.assert_not_awaited()
+            monitor.replay.submit.reset_mock()
+            camera = dict(replay='camera',ticket='route',orbit_x='12',orbit_y='-3',pan_x='2',pan_y='0',zoom='2')
+            assert (await client.post(url,data=camera)).status_code == expected
+            if role=='admin':
+                monitor.replay.submit.assert_awaited_once_with(camera,server.accounts.session(client.cookies[COOKIE]))
+                reset = dict(replay='camera',ticket='route',reset='1')
+                assert (await client.post(url,data=reset)).status_code == 200
+                for invalid in (dict(camera,rate='0'),dict(camera,reset='1'),dict(reset,reset='0')):
+                    assert (await client.post(url,data=invalid)).status_code == 400
+            else:
+                monitor.replay.submit.assert_not_awaited()
+            monitor.hdt_reports.query = AsyncMock(return_value={'rows':[dict(macNo='H220',oisCompletionTimeStr='2026-12-28 09:20:00')]})
+            work = await client.get(url,params={'hdt':'rtg','machine':'h220','date':'2026-12-28','shift':'day'})
+            assert work.status_code==expected
+            if role=='admin':
+                assert work.json()['rows'][0]['canReplay'] is False
+                monitor.replay.offer.assert_not_called()
+            else:
+                monitor.hdt_reports.query.assert_not_awaited()
+            plans = monitor.hdt_reports.live_plans
+            plans.query = AsyncMock(return_value={'job':{'id':'A'}})
+            estimate = await client.get(url,params={'hdt':'truckEta','machine':'H323'})
+            assert estimate.status_code == expected
+            selection = {'eta':'show','machine':'H323','task':'A'}
+            assert (await client.post(url,data=selection)).status_code == expected
+            if role=='admin':
+                plans.query.assert_awaited_once_with(monitor,'H323')
+                assert estimate.headers['cache-control']=='no-store'
+                assert monitor.arrival.select.call_args.args[:3] == ('show','vehicle/H323','A')
+                assert (await client.post(url,data=dict(selection,path='fake'))).status_code==400
+            else:
+                plans.query.assert_not_awaited()
+                monitor.arrival.select.assert_not_called()
+            if role=='admin':
+                assert bays.json()['slots']==[[2,1,82,40,'box']]
+                assert bays.json()['limits']==[[1,0,3,5]]
+                assert 'PRIVATE' not in bays.text and bays.headers['cache-control']=='no-store'
+                assert (await client.get(url,params={'shipBays':'rtg/H220'})).status_code == 404
+                assert (await client.get(url,params={'shipBays':'ship/missing'})).status_code == 404
+            analysis = dict(hdt='analysis',date='2026-12-28',shift='night',mode='bridge')
+            response = await client.get(url,params=analysis)
+            assert response.status_code == expected
+            if role=='admin':
+                assert response.json()=={'cranes':[]}
+                assert response.headers['cache-control']=='no-store'
+                assert (await client.get(url,params=dict(analysis,mode='other'))).status_code == 400
             topics = ['real_data/receipt/H366','plc_data/rtg/H220','missing']
             report = await client.get(url,params={'topic':topics})
             assert report.status_code == expected
             switch = await client.post(url,data={'planMode':'active'})
             assert switch.status_code == expected
+            lights = await client.post(url,data={'yardLights':'34,35','yardFocus':'35'})
+            assert lights.status_code == expected
+            for lane in ('1','6','0'):
+                params = dict(yardLights='34,35',yardFocus='35',yardLane=lane)
+                assert (await client.post(url,data=params)).status_code == expected
+                if role=='admin':
+                    assert monitor.yard_lights[4]==int(lane)
+            overview = await client.post(url,data={'yardFocus':'all','yardView':'0,.1,.9,.75'})
+            assert overview.status_code == expected
             if role=='admin':
+                assert monitor.yard_frame == (None,(0.,.1,.9,.75))
+            view = await client.post(url,data={'yardFocus':'35','yardView':'0,.1,.9,.4'})
+            assert view.status_code == expected
+            if role=='admin':
+                assert monitor.yard_frame == ('35',(0.,.1,.9,.4))
+                assert monitor.yard_lights[1:3] == ({'34','35'},'35')
+                for bad in (dict(params,yardLane='7'),dict(params,yardLane='-1'),dict(params,yardLane='1.5'),
+                            dict(yardLane='1',yardLights='none'),dict(params,yardFocus='XX')):
+                    assert (await client.post(url,data=bad)).status_code == 400
+                assert monitor.yard_lights[4]==0
+                assert (await client.post(url,data={'yardLights':'35,34','yardTypes':'16,3'})).status_code==200
+                assert monitor.yard_lights[5]==(('34',3),('35',16))
+                focus=dict(yardView='0,.1,.9,.5',yardFocus='all',yardMode='oblique',yardTargets='35')
+                assert (await client.post(url,data=focus)).status_code==200
+                assert monitor.yard_frame==(None,(0.,.1,.9,.5),'oblique',{'35'})
+                for bad in (dict(focus,yardMode='unsupported'),dict(focus,yardTargets='99'),
+                            dict(focus,yardFocus='35'),dict(yardLights='34',yardTypes='2,3'),
+                            dict(yardLights='34',yardTypes='256'),dict(yardTypes='16'),dict(yardLights='34',yardTypes='0'),
+                            {'yardLights':'XX'}, {'yardView':'0,0,1,1','yardFocus':'XX'},
+                            {'yardView':'0,0,1,nan','yardFocus':'35'}):
+                    assert (await client.post(url,data=bad)).status_code == 400
+                assert (await client.post(url,data={'yardLights':'none'})).status_code == 200
+                assert monitor.yard_lights is None
+            labels = await client.post(url,data={'labelKinds':'QC,RTG'})
+            fences = await client.post(url,data={'showFences':'0'})
+            assert fences.status_code == expected
+            if role=='admin':
+                assert fences.json()=={'enabled':False} and monitor.show_fences is False
+                assert (await client.post(url,data={'showFences':'1','key':'overview'})).status_code==400
+                assert (await client.post(url,data={'showFences':'other'})).status_code==400
+                assert (await client.post(url,data={'showFences':'1'})).json()=={'enabled':True}
+            assert labels.status_code == expected
+            selected = await client.post(url,data={'highlightSlot':'340652'})
+            assert selected.status_code == expected
+            if role=='admin':
+                assert monitor.highlight[3] is None
+                assert selected.json()['baySection']==monitor.bay_section.return_value
+                assert selected.json()['stockNumber']=='TEST1234567'
+                monitor.bay_section.assert_called_once_with('340652')
+                monitor.bay_section.reset_mock()
+            section = await client.post(url,data={'highlightSlot':'340652','bayView':'0,0.1,0.6,0.85'})
+            assert section.status_code == expected
+            if role=='admin':
+                assert labels.json()['labelKinds']==['QC','RTG']
+                assert monitor.highlight[1]=='340652'
+                assert monitor.highlight[3]==(0.,.1,.6,.85)
+                assert section.json()['baySection']==monitor.bay_section.return_value
+                assert section.json()['stockNumber']=='TEST1234567'
+                monitor.bay_section.assert_called_once_with('340652')
+                params = {'highlightSlot':'340652','bayView':'0,0.1,0.6,0.85','closeUp':'1'}
+                assert (await client.post(url,data=dict(params,closeUp='oblique'))).status_code==200
+                assert monitor.highlight[4]=='oblique'
+                assert (await client.post(url,data=dict(params,closeUp='obliqueBox'))).status_code==200
+                assert monitor.highlight[4]=='obliqueBox'
+                assert (await client.post(url,data=params)).status_code==200
+                assert monitor.highlight[4] is True
+                assert (await client.post(url,data=dict(params,expectedBox='TEST1234567'))).status_code==200
+                prior=monitor.highlight
+                assert prior[5]=='TEST1234567'
+                monitor.replay.active='task-1'
+                assert (await client.post(url,data=dict(params,expectedBox='TEST1234567'))).status_code==409
+                monitor.replay.active=None
+                assert (await client.post(url,data=dict(params,expectedBox='TEST1234568'))).status_code==409
+                assert (await client.post(url,data=dict(params,expectedBox='*'))).status_code==400
+                assert monitor.highlight is prior
+                assert (await client.post(url,data=dict(params,closeUp='invalid'))).status_code==400
+                for rect in ('0,0,-1,1','0,0,0.5,NaN','0,0,1','0.8,0,0.3,1'):
+                    assert (await client.post(url,data={'highlightSlot':'340651','bayView':rect})).status_code==400
+                assert monitor.highlight[1]=='340652'
+                assert (await client.post(url,data={'highlightSlot':'invalid'})).status_code==400
+                assert (await client.post(url,data={'highlightSlot':'clear'})).status_code==200
+                assert monitor.highlight is None
+                bay = dict(highlightBay='3406',bayView='0,.1,.9,.4')
+                assert (await client.post(url,data=bay)).json()['baySection']==monitor.bay_section.return_value
+                assert monitor.highlight[1]=='3406' and monitor.highlight[4] is True
+                assert (await client.post(url,data=dict(bay,closeUp='oblique'))).status_code==200
+                assert monitor.highlight[4]=='oblique'
+                for invalid in ('3400','3499','XX06','340652','34-6'):
+                    assert (await client.post(url,data=dict(bay,highlightBay=invalid))).status_code==400
+                assert (await client.post(url,data=dict(bay,bayView='0,0,0,0'))).status_code==400
+                assert monitor.highlight[1]=='3406'
+                assert (await client.post(url,data={'highlightSlot':'clear'})).status_code==200
+                assert monitor.highlight is None
+                assert (await client.post(url,data={'labelKinds':'other'})).status_code==400
+                assert (await client.post(url,data={'labelKinds':'none'})).json()['labelKinds']==[]
                 assert monitor.plan_mode == switch.json()['planMode'] == 'active'
                 for bad in ({'planMode':'other'},{'planMode':'off','key':'overview'}):
                     assert (await client.post(url,data=bad)).status_code==400
@@ -138,8 +304,40 @@ async def test_production_monitor_is_admin_only(server):
                 monitor.detail.assert_not_called()
             assert (await client.post(url,data={'key':'rtg/H220'})).status_code == expected
             assert (await client.post(url,data={'key':'ship/ST FJ'})).status_code == expected
+            assert (await client.post(url,data={'key':'ship/ST FJ','shipView':'top'})).status_code == expected
+            if role=='admin':
+                monitor.select.assert_called_with('ship/ST FJ',ship_top=True)
+                for bad in ({'key':'rtg/H220','shipView':'top'},{'key':'ship/ST FJ','shipView':'other'},
+                            {'key':'rtg/H220','qcView':'top'},{'key':'qc/H101','qcView':'other'}):
+                    assert (await client.post(url,data=bad)).status_code == 400
+            assert (await client.post(url,data={'key':'qc/H101','qcView':'top'})).status_code == expected
+            if role=='admin':
+                monitor.select.assert_called_with('qc/H101',qc_top=True)
+            assert (await client.post(url,data={'key':'rtg/H220','rtgView':'top'})).status_code == expected
+            if role=='admin':
+                monitor.select.assert_called_with('rtg/H220',rtg_top=True)
+                assert (await client.post(url,data={'key':'qc/H101','rtgView':'top'})).status_code==400
+                assert (await client.post(url,data={'key':'rtg/H220','rtgView':'other'})).status_code==400
+            assert (await client.post(url,data={'key':'vehicle/沪GJ2780','truckView':'top'})).status_code==expected
+            if role=='admin':
+                monitor.select.assert_called_with('vehicle/沪GJ2780',truck_top=True)
+                for bad in ({'key':'qc/H101','truckView':'top'},{'key':'vehicle/H1','truckView':'other'},
+                            {'key':'vehicle/H1','truckView':'top','rtgView':'top'}):
+                    assert (await client.post(url,data=bad)).status_code==400
+            for device in ('worker/sample','vehicle/H801','rtg/H220','qc/H101','overview'):
+                for mode in ('top','oblique'):
+                    assert (await client.post(url,data={'key':device,'deviceView':mode})).status_code==expected
+                    if role=='admin':
+                        monitor.select.assert_called_with(device,device_view=mode)
+            if role=='admin':
+                for bad in (dict(key='qc/H101',deviceView='auto'),dict(key='unknown',deviceView='top'),
+                            dict(key='qc/H101',deviceView='top',qcView='top')):
+                    assert (await client.post(url,data=bad)).status_code==400
+            else:
+                monitor.select.assert_not_called()
             await client.post('/auth/logout')
-        assert [call.args[0] for call in monitor.select.call_args_list]==['rtg/H220','ship/ST FJ']
+        assert [call.args[0] for call in monitor.select.call_args_list[:6]]==['rtg/H220','ship/ST FJ','ship/ST FJ','qc/H101','rtg/H220','vehicle/沪GJ2780']
+        assert monitor.select.call_count==16
 
 
 @pytest.mark.asyncio

@@ -273,8 +273,10 @@ class AgentWebBridge:
         async def draft(payload: dict):
             return await execute("draft", payload)
 
-        async def send(payload: dict):
-            return await execute("send", payload)
+        async def send(request: Request, payload: dict):
+            session = request.scope.get("smartport_session",{})
+            response = await self._send_agent(session,payload,execute)
+            return JSONResponse(response,headers={"Cache-Control":"no-store"})
 
         async def settings(payload: dict):
             return await execute("settings", payload)
@@ -542,7 +544,8 @@ class AgentWebBridge:
         # need changing to make the new driving page available.
         for file in web_assets.glob('smartport-*'):
             if file.suffix not in ('.js','.css') and file.name not in (
-                    'smartport-port-basemap.json', 'smartport-sim2real-rtg220.bin', 'smartport-ship-usd.bin'):
+                    'smartport-port-basemap.json', 'smartport-sim2real-rtg220.bin', 'smartport-ship-usd.bin',
+                    'smartport-hdt-hull.bin'):
                 continue
             def asset_endpoint(file=file):
                 async def response(request):
@@ -553,6 +556,29 @@ class AgentWebBridge:
         for name, endpoint in (("draft", draft), ("send", send), ("settings", settings), ("zoom", zoom), ("navigate", navigate), ("container-at", container_at), ("inspect-at", inspect_at), ("view", view), ("clear", clear), ("approval", approval),('cinema',cinema)):
             app.add_api_route(prefix + "/" + name, endpoint, methods=["POST"])
         self.installed = True
+
+    async def _send_agent(self,session,payload,execute):
+        monitor = self.port_monitor
+        if monitor is None:
+            return await execute("send",payload)
+        from starlette.exceptions import HTTPException
+        if session.get("role")!="admin" or session.get("expires",math.inf)<=time.time():
+            raise HTTPException(403,"仅管理员可使用生产助手")
+        previous = payload.get("previousBox","")
+        local = agent_api.production_assistant.command(
+            payload.get("text"), monitor, previous if isinstance(previous,str) else "", browser=True)
+        if not local:
+            return await execute("send", payload)
+        await execute("port-query", {})
+        # Only this requester receives the result. A state poll or a second
+        # viewer must never trigger another camera change.
+        try:
+            reply = await asyncio.to_thread(agent_api.production_assistant.resolve,monitor,local)
+        except Exception:
+            raise HTTPException(503,"生产查询暂不可用，请稍后重试。") from None
+        if self.closed or self.port_monitor is not monitor or session.get("expires",math.inf)<=time.time():
+            raise HTTPException(409,"生产会话已切换，请重新查询。")
+        return {"ok":True,"accepted":True,"port":reply}
 
     async def _wait_for_device_map(self, device_id, timeout=5):
         deadline = time.monotonic() + timeout
@@ -866,6 +892,15 @@ class AgentWebBridge:
         if width <= 0 or height <= 0:
             raise ValueError("港区画面尚未就绪")
         pixel = (min(width - 1, int(x * width)), min(height - 1, int(y * height)))
+        live = action == "inspect-at" and command["payload"].get("live_monitor")
+        pick_containers = not live or command["payload"].get("pickContainers") is True
+        if live:
+            hud = getattr(self.port_monitor, "hud", None)
+            key = hud.pick(x, y) if hud else None
+            if key:
+                command["result"] = {"rows": [], "device": None, "monitorKey": key, "labelHit": True}
+                command["done"].set()
+                return
 
         def completed(prim_path, world_position=None, *_args):
             if command["cancelled"]:
@@ -874,8 +909,13 @@ class AgentWebBridge:
                 rows, device = [], None
                 if prim_path and viewport.stage == stage:
                     path = str(prim_path)
-                    if (action == "inspect-at" and command["payload"].get("live_monitor")
-                            and path.startswith(('/World/ProductionMonitor/', '/World/ProductionLoads/'))):
+                    if live and pick_containers:
+                        stacks = getattr(self.port_monitor, "stacks", None)
+                        slot = stacks.hit_slot(path, world_position) if stacks else None
+                        if slot:
+                            command["result"] = {"rows": [], "device": None, "yardSlot": slot}
+                            return
+                    if live and path.startswith(('/World/ProductionMonitor/', '/World/ProductionLoads/')):
                         from port_mqtt_layer import monitor_key
                         key = monitor_key(stage, path)
                         if key:
@@ -899,7 +939,7 @@ class AgentWebBridge:
                             self.camera_preview = panel._runtime.camera_preview
                             command["result"] = {"rows": [], "device": None}
                             return
-                    if action != "device-at":
+                    if action != "device-at" and pick_containers:
                         from rtg_container_info_popup import container_info_for_hit
                         rows = container_info_for_hit(stage, path)
                     if not rows and action != "container-at":
@@ -1127,12 +1167,20 @@ class AgentWebBridge:
                     "dataset": runtime.dataset.name if getattr(runtime, "dataset", None) else None,
                     "draft": panel._input_model.get_value_as_string(),
                     "native_input_visible": getattr(getattr(overlay, "_input_card", None), "visible", None)}
+        if action == "port-query":
+            if panel._busy or monitor is None:
+                raise ValueError("请等待当前回复完成或重新连接生产监视")
+            panel._input_model.set_value("")
+            return {"ok":True}
         if action in ("draft", "send"):
             text = payload.get("text")
             if not isinstance(text, str) or len(text) > 8192:
                 raise ValueError("请输入不超过 8192 字的文本")
             if panel._busy:
                 raise ValueError("请等待当前回复完成")
+            if agent_api.production_assistant.command(text,monitor):
+                panel._input_model.set_value("" if action=="draft" else text)
+                return {"ok":True, "accepted":action=="send" and panel._send_message()}
             if agent_api.production_reports.command(text, monitor):
                 panel._input_model.set_value(text)
                 return {"ok": True, "accepted": action=="send" and panel._send_message()}

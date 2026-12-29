@@ -1,4 +1,5 @@
-import {createSceneInspector} from './smartport-device-map.js?v=19';
+import {createSceneInspector} from './smartport-device-map.js?v=27';
+import {touchPair} from './smartport-touch.js?v=1';
 
 // Model-view controls run before the SDK's document handlers, including when
 // its transparent cursor layer (rather than the video) receives the event.
@@ -18,6 +19,14 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   const api = iecsView ? '/api/iecs' : '/api/smartport-agent';
   const inspector = createSceneInspector(api, zoomFromWheel);
   let roam = null;
+  let panScale=1;
+  const fingers=touchPair(({dx,dy,scale})=>{
+    if(roam?.active) return;
+    const change={};
+    if(scale!==1) change.zoom=10*Math.log(scale);
+    if(dx || dy) {change.pan_x=dx*panScale;change.pan_y=dy*panScale;}
+    enqueue(change);
+  });
   async function attachRoaming() {
     const card = document.getElementById('port-monitor');
     // The monitor and the video initialise independently. An older running
@@ -25,10 +34,11 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     if(iecsView || card?.dataset?.portRoam!=='ready') return;
     card.dataset.portRoam='loading';
     try {
-      const {installRoaming} = await import('./smartport-roam.js?v=1');
+      const {installRoaming} = await import('./smartport-roam.js?v=3');
       roam = card.roam = installRoaming(card, scheduleFlush, () => {
         if(drag && video.hasPointerCapture(drag.id)) video.releasePointerCapture(drag.id);
         drag=null;
+        fingers.reset();
         pending={};
         resetPending=false;
         focused=true;
@@ -46,7 +56,7 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   function editing(e) {
     // These controls float over the video. Never capture their pointer on
     // the video element, or pointerup and click miss the original button.
-    if(e.target?.closest?.('#iecs-aiv-card,#port-monitor')) return true;
+    if(e.target?.closest?.('#iecs-aiv-card,#port-monitor,#hdt')) return true;
     return e.target?.closest?.('input,textarea,select,[contenteditable="true"],#web-agent,#web-agent-settings,#web-agent-response,#web-live-camera,#web-ship-scan,#web-yard-scan,.sts-report-panel,#web-navigation,#web-container-info,#web-device-map,#web-device-map-toggle,#transfer-cinema,#iecs-workbench,#spectator-fullscreen,form[action="/auth/logout"]');
   }
   function settingsOpen() {
@@ -75,6 +85,11 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
       !(x>=(w-iw)/2 && x<=(w+iw)/2 && y>=iy && y<=iy+ih) && point;
   }
   function enqueue(change) {
+    const workspace=document.getElementById('port-monitor')?.hdt;
+    if(workspace?.manualView?.(change)) return;
+    if(workspace?.planView && ('orbit_x' in change || 'orbit_y' in change)) {
+      change={pan_x:change.orbit_x||0,pan_y:change.orbit_y||0};
+    }
     if(change.action === 'reset') {
       resetPending=true;
       pending={};
@@ -85,7 +100,7 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     scheduleFlush();
   }
   function zoomFromWheel(pixels) {
-    if(!pixels || settingsOpen()) return;
+    if(!pixels || settingsOpen() || document.getElementById('port-monitor')?.hdt?.berthLocked) return;
     if(roam?.active) roam.adjustSpeed(-Math.sign(pixels));
     else enqueue({zoom:-Math.max(-2,Math.min(2,pixels/100))});
   }
@@ -100,6 +115,13 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
     timer=null;
     const flight = roam?.take();
     if(!flight && !resetPending && !Object.keys(pending).length) return;
+    // Drop any live gesture still queued when the replay took the viewport.
+    const workbench=document.getElementById('port-monitor')?.hdt;
+    if(!flight && (workbench?.replaying || workbench?.berthLocked)) {
+      resetPending=false;
+      pending={};
+      return;
+    }
     busy=true;
     lastSend=performance.now();
     const command=flight || (resetPending?{action:'reset'}:pending);
@@ -140,24 +162,36 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
   window.addEventListener('pointerdown', e=>{
     const point=scenePoint(e);
     if(!point){
+      if(e.pointerType==='touch' && drag) drag.pick=false;
       focused=false;
       roam?.releaseKeys();
-      if(inspector && e.button===0 && !editing(e) && !settingsOpen()) inspector.dismiss();
+      // A drag starting in a letterbox margin is not a scene hit. Keep the
+      // active replay selected even when using a mouse on a wide display.
+      const hdt=document.getElementById('port-monitor')?.hdt;
+      if(inspector && e.button===0 && !editing(e) && !settingsOpen() &&
+         !hdt?.replaying && !(e.pointerType==='touch' && hdt)) inspector.dismiss();
       return;
     }
     consume(e);focused=true;video.focus({preventScroll:true});
     if(e.button!==0 && e.button!==1) return;
+    video.setPointerCapture(e.pointerId);
+    if(fingers.down(e)) {
+      drag=null;
+      panScale=1000/Math.max(400,point.viewportWidth);
+      return;
+    }
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,pan:e.button===1 || e.shiftKey,moved:false,
+      threshold:e.pointerType==='touch'?9:5,
       scale:1000/Math.max(400,point.viewportWidth),
       pick:inspector && e.button===0 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey};
-    video.setPointerCapture(e.pointerId);
   },true);
   function updateDrag(e) {
     const x=e.clientX-drag.x,y=e.clientY-drag.y;
-    if((!x && !y) || (!drag.moved && Math.hypot(x,y)<5)) return;
+    if((!x && !y) || (!drag.moved && Math.hypot(x,y)<drag.threshold)) return;
     drag.moved=true;
     const dx=x*drag.scale,dy=y*drag.scale;
     drag.x=e.clientX;drag.y=e.clientY;
+    if(document.getElementById('port-monitor')?.hdt?.berthLocked) return;
     if(roam?.active) roam.look(dx*.22,-dy*.18);
     else enqueue(drag.pan?{pan_x:dx,pan_y:dy}:{orbit_x:dx,orbit_y:dy});
   }
@@ -167,30 +201,53 @@ if(pageClasses.contains('smartport-video-only') && (!pageClasses.contains('smart
       e.stopImmediatePropagation();
   }
   window.addEventListener('pointermove', e=>{
+    if(fingers.move(e)) return consume(e);
     guardHover(e);
     if(!drag || drag.id!==e.pointerId) return;
     consume(e);
     updateDrag(e);
   },true);
   function endDrag(e) {
+    if(fingers.end(e)) return consume(e);
     if(!drag || drag.id!==e.pointerId) return;
     if(e.type==='pointerup') updateDrag(e);
     const point=e.type==='pointerup' && drag.pick && !drag.moved && scenePoint(e);
     consume(e);drag=null;
     if(video.hasPointerCapture(e.pointerId)) video.releasePointerCapture(e.pointerId);
-    if(point && video.videoWidth) inspector.pick({x:point.x,y:point.y});
+    if(point && video.videoWidth) {
+      if(document.getElementById('port-monitor')?.hdt?.locate(point)) return;
+      inspector.pick({x:point.x,y:point.y});
+    }
   }
   window.addEventListener('pointerup',endDrag,true);
   window.addEventListener('pointercancel',endDrag,true);
-  window.addEventListener('lostpointercapture',e=>{if(drag?.id===e.pointerId) drag=null;},true);
+  window.addEventListener('lostpointercapture',e=>{
+    if(e.target!==video) return;
+    fingers.end(e);
+    if(drag?.id===e.pointerId) drag=null;
+  },true);
   // Block legacy mouse events as well; otherwise Kit can also rotate/pan.
   for(const name of ['mousedown','mouseup','auxclick','dblclick','contextmenu'])
     window.addEventListener(name,e=>{if(drag || scenePoint(e)) consume(e);},true);
   window.addEventListener('mousemove',e=>{if(drag) consume(e); else guardHover(e);},true);
-  window.addEventListener('blur',()=>{drag=null;focused=false;roam?.stop();});
+  window.addEventListener('blur',()=>{drag=null;fingers.reset();focused=false;roam?.stop();});
   const handledKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','w','a','s','d','W','A','S','D','+','=','-','_','Home']);
   window.addEventListener('keydown',e=>{
+    const workspace=document.getElementById('port-monitor')?.hdt;
+    const flightKey=!e.ctrlKey&&!e.altKey&&!e.metaKey && /^(w|a|s|d|q|e)$/i.test(e.key);
+    // Start flying from the current 3D eye on the first movement key.
+    // Leave ordinary orbit/zoom untouched until a key is actually held.
+    if(flightKey && workspace?.keyboardFly && roam && !roam.active && !settingsOpen() &&
+       !e.target?.closest?.('input,textarea,select,[contenteditable],#web-agent,#web-agent-settings,#web-device-map,#port-monitor')) {
+      consume(e);
+      if(!e.repeat) roam.startFlight(e);
+      return;
+    }
     if(!focused || editing(e) || settingsOpen()) return;
+    const hdt=document.getElementById('hdt');
+    if(e.key==='Escape' && hdt?.querySelector('[data-tool=locate][aria-pressed=true],.hd-sheet:not([hidden])')) return;
+    const box=hdt?.querySelector('.hd-box');
+    if(box && e.key.startsWith('Arrow') && !box.classList.contains('hd-fold')) return;
     // Preserve browser shortcuts, and isolate all other keys from free flight.
     if((e.ctrlKey || e.metaKey || e.altKey) && !['+','=','-','_'].includes(e.key)) {e.stopImmediatePropagation();return;}
     if(roam?.active) {

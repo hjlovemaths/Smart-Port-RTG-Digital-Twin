@@ -42,7 +42,7 @@ class Asset:
         rgba[:, :, 15] = 255
         self.blocks[name].append(data.tobytes())
 
-    def save(self, info):
+    def save(self, info, output=OUTPUT):
         groups = {}
         payload = bytearray()
         for name, pieces in self.blocks.items():
@@ -52,8 +52,8 @@ class Asset:
         meta = json.dumps(dict(info, groups=groups), separators=(',', ':')).encode()
         meta += b' ' * (-len(meta) % 4)
         raw = b'STSUSD01' + struct.pack('<I', len(meta)) + meta + payload
-        OUTPUT.write_bytes(gzip.compress(raw, compresslevel=5, mtime=0))
-        print(groups, OUTPUT.stat().st_size, 'bytes')
+        output.write_bytes(gzip.compress(raw, compresslevel=5, mtime=0))
+        print(groups, output.stat().st_size, 'bytes')
 
 
 def _triangles(prim):

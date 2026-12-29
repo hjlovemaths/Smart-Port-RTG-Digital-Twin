@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 from pathlib import Path
 import re
 import secrets
@@ -31,6 +32,7 @@ if __package__:
     from .port_vessel_data import poll_vessels
     from .port_device_tasks import poll_tasks, task_id
     from .port_reports import poll_reports
+    from .port_fences import poll_fences
     from .port_workers import check_workers, poll_workers
 else:
     import iecs_quay_tasks as iecs
@@ -40,6 +42,7 @@ else:
     from port_vessel_data import poll_vessels
     from port_device_tasks import poll_tasks, task_id
     from port_reports import poll_reports
+    from port_fences import poll_fences
     from port_workers import check_workers, poll_workers
 
 PROJECT = LocalENU(121.6457, 31.3348)
@@ -108,15 +111,17 @@ def plc_sample(kind, name, payload, now):
 # employee identifiers, task objects or connection details into the scene.
 INFO_FIELDS = {
     'ship': ('vslCnname', 'vslEnname', 'vbtScdId', 'scdEvoyage', 'scdIvoyage',
-             'vbtAbthdirect', 'vbtAstpst', 'vbtAedpst', 'vbtAinoutfg', 'hasShift', 'hasUnDir'),
+             'vbtAbthdirect', 'vbtAstpst', 'vbtAedpst', 'vbtAinoutfg', 'hasShift', 'hasUnDir',
+             'vbtAbthdt','vbtAdptdt','vslVtpcode','vesselType','vbtAbthno','berthNo',
+             'actuaInOutFlag','actualInOutFlag','berthStatus'),
     'rtg': ('rtgLocationNormal', 'rtgCommstatus', 'onlineState', 'rtgHeartbeat',
-            'sosWorkMode', 'sosWorkStatus', 'moveBayStatus', 'moveBoxStatus', 'abnormal',
-            'mgRunning', 'lockStatus', 'sosOnlineStatus'),
+            'sosWorkMode', 'sosWorkStatus', 'rtgType', 'moveBayStatus', 'moveBoxStatus', 'abnormal',
+            'mgRunning', 'lockStatus', 'sosOnlineStatus', 'taskType'),
     'qc': ('qcLocationNormal', 'qcCommstatus', 'qcWorkType', 'moveBayStatus',
            'qcUpdateTime', 'abnormal', 'qcStatus'),
     'vehicle': ('heading', 'vehicleSpeed', 'vehicleLane', 'laneNum', 'workingMode',
                 'aivCommstatus', 'vehicleDrivingState', 'withContainer', 'taskType',
-                'targetAreaCode', 'locationStatus', 'courseAngle'),
+                'targetAreaCode', 'locationStatus', 'courseAngle', 'locationLose', 'coordinateState'),
 }
 
 
@@ -418,6 +423,7 @@ class DirectTelemetry:
 class State:
     def __init__(self, lanes=None, *, clock=None):
         self.lanes = lanes
+        self.roads = {}
         # Production uses a monotonic clock for silence. Replays can supply
         # just their local receipt timeline via the existing 'now' parameter.
         self.clock = clock
@@ -555,7 +561,11 @@ class State:
         if self.lanes:
             counts = self.tracks.render(devices, self.lanes, now if self.link == 'subscribed' else None)
         for row in devices:
-            row.pop('match', None)
+            match = row.pop('match', None)
+            if row['model'] in ('ITK','AIV'):
+                road_id = (match or {}).get('road') or row.get('info',{}).get('reportedRoad')
+                if road_id in self.roads:
+                    row['roadName'], row['junction'] = self.roads[road_id]
             if row.get('info',{}).get('trackingState') == 'held':
                 continue
             self.direct.enrich(row, now)
@@ -577,7 +587,10 @@ class State:
             if traffic:
                 stream.update(traffic.summary(clock))
         return dict(link=self.link, broker=self.broker, streams=streams, updated=now, batches=self.counts.copy(),
-                    rejected=self.rejected, devices=devices, lanes=counts)
+                    rejected=self.rejected, devices=devices, lanes=counts,
+                    vehicleRoster=self.subscriptions.vehicle_roster if self.subscriptions else {},
+                    rtgRoster=sorted(self.subscriptions.rtg_roster) if self.subscriptions else [],
+                    qcRoster=self.subscriptions.qc_roster if self.subscriptions else {})
 
 
 def load_rosters(subscriptions):
@@ -884,31 +897,71 @@ class YardSchedule:
         self.next_poll = clock + YARD_GAP
 
 
-def write_yard(folder, block, updated, rows, salt):
+def write_yard(folder, block, updated, rows, salt, plates=None):
     """Publish a complete set of positions without owner, cargo or container numbers."""
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,16}', block):
         raise ValueError('invalid yard')
     layout = []
+    numbers, owners = {}, {}
     for row in rows:
         item = {k: str(row[k]).strip() if row.get(k) is not None else ''
                 for k in ('bay', 'row', 'level', 'containerSize', 'isoCd')}
         name = str(row.get('containerNo') or '').strip().upper()
         item['id'] = hashlib.blake2b(name.encode(), key=salt, digest_size=16).hexdigest() if name else ''
+        kind = str(row.get('containerType') or '').strip().upper()
+        if kind:
+            item['containerType'] = kind[:8]
+        if plates is not None and re.fullmatch('[A-Z]{4}[0-9]{7}', name):
+            numbers[item['id']] = name
+            owner = str(row.get('containerOwnerCode') or '').strip().upper()
+            if re.fullmatch(r'[A-Z0-9\u4e00-\u9fff][A-Z0-9\u4e00-\u9fff ._&-]{0,31}', owner):
+                owners[item['id']] = owner
         layout.append(item)
+    data = dict(block=block, updated=updated, rows=layout)
+    # Windows page-file backed mapping. Keep only the latest generation alive;
+    # the browser, state.json and the layout files never receive the numbers.
+    if plates is not None and numbers:
+        from multiprocessing.shared_memory import SharedMemory
+        # Preserve the ID -> number layout for older readers. Owner codes
+        # only travel in the same temporary mapping, never the JSON files.
+        if owners:
+            numbers['owners'] = owners
+        payload = json.dumps(numbers, separators=(',', ':')).encode('ascii')
+        try:
+            memory = SharedMemory(name='spyard_'+secrets.token_hex(16), create=True, size=len(payload))
+            memory.buf[:len(payload)] = payload
+            data['plates'] = memory.name
+            data['plateBytes'] = len(payload)
+        except OSError:
+            pass
     path = folder / f'yard_{block}.json'
     tmp = path.with_suffix('.tmp')
-    tmp.write_text(json.dumps(dict(block=block, updated=updated, rows=layout),
-                              separators=(',', ':')), encoding='utf8')
+    tmp.write_text(json.dumps(data, separators=(',', ':')), encoding='utf8')
     tmp.replace(path)
+    if plates is not None:
+        previous = plates.pop(block, None)
+        if 'plates' in data:
+            plates[block] = memory
+        if previous:
+            previous.close()
 
 
-def poll_yard(block, auth, latest, stop, folder=None, source=None):
+def poll_yard(block, auth, latest, stop, folder=None, source=None, *, area_stats=False):
     # Only this worker holds the token. The MQTT loop exchanges snapshots
     # by reference and never waits for HTTPS or reads a partially built map.
     schedule = YardSchedule()
     salt = secrets.token_bytes(32)
     token_cache, summaries = {}, {}
     auto = block == 'auto'
+    results = {}
+    plates = {} if area_stats and sys.platform == 'win32' else None
+    if area_stats:
+        if __package__:
+            from .port_yard_stats import enrich
+        else:
+            from port_yard_stats import enrich
+        jobs = queue.Queue(maxsize=2)
+        threading.Thread(target=enrich, args=(jobs, results, stop), name='IECS-YardStats', daemon=True).start()
     while not stop.is_set():
         active = active_yards(source.get('snapshot', {}), time.time()) if auto else {block: 1}
         selected = schedule.due(active, time.monotonic())
@@ -917,8 +970,23 @@ def poll_yard(block, auth, latest, stop, folder=None, source=None):
                 rows = iecs.get_yard_containers(selected, *auth, _token_cache=token_cache)
                 updated = int(time.time()*1000)
                 if folder:
-                    write_yard(folder, selected, updated, rows, salt)
+                    write_yard(folder, selected, updated, rows, salt, plates)
                 summaries[selected] = dict(block=selected, updated=updated, **iecs.yard_summary(rows))
+                classes = {}
+                for row in rows:
+                    full = {'F':'重箱', '2':'重箱', 'E':'空箱', '1':'空箱'}.get(str(row.get('efFg','')).upper())
+                    iso = str(row.get('isoCd') or '').upper()
+                    kind = str(row.get('containerType') or '').strip().upper()[-2:]
+                    category = {'RF':'冷藏箱','RH':'冷藏箱','TK':'罐箱','FR':'框架箱','OT':'开顶箱','DG':'危险箱'}.get(kind)
+                    if not category:
+                        category = {'R':'冷藏箱','T':'罐箱','P':'框架箱','U':'开顶箱'}.get(iso[2:3] if len(iso)==4 else iso[:1])
+                    for label in (full, category):
+                        if label:
+                            classes[label] = classes.get(label,0) + 1
+                if classes:
+                    summaries[selected]['categories'] = classes
+                if area_stats and not jobs.full():
+                    jobs.put_nowait((selected, updated, rows))
             except (OSError, http.client.HTTPException, ValueError, RuntimeError) as exc:
                 previous = summaries.get(selected)
                 summaries[selected] = (dict(previous, failed=True, stale=True)
@@ -929,11 +997,15 @@ def poll_yard(block, auth, latest, stop, folder=None, source=None):
         # The fast state file carries one legacy bay map plus compact metadata
         # per active yard. Detailed layouts are only rewritten on a refresh.
         yards = {b: {k:v for k,v in summaries.get(b, {'block':b}).items() if k != 'bays'} for b in active}
+        for key, entry in yards.items():
+            stamp, stats = results.get(key, (None, {}))
+            if stamp == entry.get('updated'):
+                entry.update(stats)
         shown = next((summaries[b] for b in sorted(active) if b in summaries and not summaries[b].get('failed')), None)
         if not shown and active:
             shown = summaries.get(min(active), {'block':min(active)})
         latest.update(yardMode=block, yards=yards, yard=shown)
-        stop.wait(1 if auto else 60)
+        stop.wait(1 if auto or area_stats else 60)
 
 
 def start_monitor_renderer(args, folder, *, focus=''):
@@ -1059,6 +1131,11 @@ def main():
     lanes = LaneMap(shapefile_features(ROOT/'doc/map/iecs/lane_vector.shp'), PROJECT,
                     yard=YardClearance.load(ROOT,PROJECT))
     state = State(lanes, clock=time.monotonic)
+    try:
+        state.roads = {r['rvid']:(r.get('roadname',''),r.get('injunction')=='1')
+                       for r,_ in shapefile_features(ROOT/'doc/map/iecs/road_vector.shp')}
+    except (OSError, KeyError, ValueError):
+        print('道路名称未加载，车辆位置分组将使用场景区域。', flush=True)
     client = client_for(state, user, password, port, environment)
     if args.resume:
         if args.check or len(args.resume) != 16 or any(c not in '0123456789abcdef' for c in args.resume):
@@ -1077,6 +1154,9 @@ def main():
         load_rosters(state.subscriptions)
     stop_yard = threading.Event()
     latest, source = {}, {}
+    if auth and all(part.strip() for part in auth) and not args.check:
+        threading.Thread(target=poll_fences, args=(auth, xy, latest, stop_yard),
+                         name='IECS-Fences', daemon=True).start()
     if args.workers:
         print('已启用 IECS 人员定位，共享画面显示工人模型，管理员可点选查看人员信息。', flush=True)
         latest['workers'] = dict(updated=time.time(), points=[], pending=True)
@@ -1084,7 +1164,7 @@ def main():
                          daemon=True).start()
     if auth and args.block:
         threading.Thread(target=poll_yard, args=(args.block, auth, latest, stop_yard, folder, source),
-                         daemon=True).start()
+                         kwargs={'area_stats': not args.check}, daemon=True).start()
         if not args.check:
             latest['deviceTasks'] = {}
             latest['agentReports'] = True

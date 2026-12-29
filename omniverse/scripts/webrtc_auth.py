@@ -48,6 +48,13 @@ SHADOW_API='/api/admin/shadows'
 TWIN_SHADOW_SYNC=f'{SHADOW_API}/digital-twin/sync'
 
 
+def _video_rect(value):
+    x, y, w, h = map(float, value.split(','))
+    if not (0 <= x and 0 <= y and .1 <= w and .1 <= h and x+w <= 1.00001 and y+h <= 1.00001):
+        raise ValueError
+    return x, y, w, h
+
+
 def iecs_primary_stream(settings=None):
     if settings is None:
         try:
@@ -338,6 +345,81 @@ class ViewerAuth:
                     return JSONResponse({'starting': True}, 503, headers={'Retry-After':'2', 'Cache-Control':'no-store'})
                 return JSONResponse({}, 404)
             if r.method == 'GET':
+                if 'shipBays' in r.query_params:
+                    from port_vessel_catalog import ship_bays
+                    key = r.query_params['shipBays']
+                    row = monitor.rows.get(key)
+                    if not key.startswith('ship/') or not row or row.get('model') != 'SHIP':
+                        return JSONResponse({'detail':'船舶定位已失效'},404)
+                    return JSONResponse(ship_bays(key, row), headers={'Cache-Control':'no-store'})
+                if 'hdt' in r.query_params:
+                    import asyncio
+                    from port_hdt import Reports
+                    headers = {'Cache-Control':'no-store'}
+                    try:
+                        kind = r.query_params['hdt']
+                        if kind == 'yardLookup':
+                            from port_hdt import yard_lookup
+                            if not monitor.stacks:
+                                return JSONResponse({'detail':'当前场景未加载堆场'},409,headers=headers)
+                            result = await asyncio.to_thread(yard_lookup, monitor, r.query_params)
+                            if getattr(state,'port_monitor',None) is not monitor:
+                                return JSONResponse({'detail':'生产会话已切换'},409,headers=headers)
+                        elif kind == 'tracks':
+                            result = await asyncio.to_thread(monitor.history.read, r.query_params.get('cursor'))
+                        elif kind == 'analysis':
+                            from port_hdt_analysis import summarize
+                            result = await asyncio.to_thread(summarize, monitor.history, r.query_params,
+                                                             getattr(monitor, 'yards', {}))
+                            if getattr(state,'port_monitor',None) is not monitor:
+                                return JSONResponse({'detail':'生产会话已切换'},409,headers=headers)
+                        elif kind == 'truck':
+                            result = await asyncio.to_thread(monitor.history.truck, r.query_params)
+                        elif kind == 'truckReplay':
+                            from port_hdt_tracks import session_track
+                            result = session_track(monitor,r.query_params)
+                        elif kind in ('catalog','report'):
+                            from smartport.agent_panel import production_reports
+                            if kind == 'catalog':
+                                result = production_reports.CATALOG
+                            else:
+                                job = {k:r.query_params[k] for k in ('method','target','timestamp') if k in r.query_params}
+                                try:
+                                    result = await asyncio.to_thread(production_reports.request, monitor, job)
+                                except ValueError as error:
+                                    return JSONResponse({'detail':str(error)},400,headers=headers)
+                        else:
+                            if not getattr(monitor, 'report_folder', None):
+                                return JSONResponse({'detail':'等待生产采集端启用 IECS 查询'},503,headers=headers)
+                            if not hasattr(monitor,'hdt_reports'):
+                                monitor.hdt_reports = Reports()
+                            if kind == 'rtgTrack':
+                                from port_hdt_rtg import rtg_track
+                                result = await rtg_track(monitor.hdt_reports,monitor,r.query_params)
+                            elif kind == 'truckEta':
+                                result = await monitor.hdt_reports.live_plans.query(monitor,r.query_params.get('machine',''))
+                            elif kind == 'truckTrack':
+                                from port_hdt_tracks import query_track
+                                result = await query_track(monitor.hdt_reports,monitor,r.query_params)
+                            else:
+                                result = await monitor.hdt_reports.query(r.query_params)
+                            if kind=='rtg':
+                                from port_hdt_rtg import replay_availability
+                                result = await asyncio.to_thread(replay_availability, monitor.history.rtgs,
+                                                                 r.query_params.get('machine','').upper(), result)
+                            if kind == 'box' and monitor.stacks:
+                                location = r.query_params.get('box','').upper()
+                                if len(location)==6:
+                                    number = monitor.stacks.stock_number(location)
+                                    if number:
+                                        result = dict(result, stockNumber=number)
+                            if getattr(state,'port_monitor',None) is not monitor:
+                                return JSONResponse({'detail':'生产会话已切换'},409,headers=headers)
+                        return JSONResponse(result, headers=headers)
+                    except (ValueError, OverflowError):
+                        return JSONResponse({'detail':'请核对查询类型、工班和编号'},400,headers=headers)
+                    except Exception:
+                        return JSONResponse({'detail':'生产查询暂不可用，请稍后重试'},502,headers=headers)
                 if 'topic' in r.query_params:
                     # Refresh only the filtered rows. Do not run detail() here:
                     # inspecting subscriptions must never request IECS tasks.
@@ -357,6 +439,155 @@ class ViewerAuth:
                 return JSONResponse(monitor.status(block) if block else monitor.status(), headers={'Cache-Control':'no-store'})
             if r.method == 'POST':
                 form = await self.form(r)
+                if 'showFences' in form:
+                    if set(form)!={'showFences'} or form['showFences'] not in ('0','1'):
+                        return JSONResponse({'detail':'电子围栏显示参数无效'},400)
+                    # Shared viewport visibility only. This never writes to IECS.
+                    monitor.show_fences = form['showFences']=='1'
+                    return JSONResponse({'enabled':monitor.show_fences})
+                if 'eta' in form:
+                    if set(form)!={'eta','machine','task'} or not hasattr(monitor,'hdt_reports'):
+                        return JSONResponse({'detail':'请先查询在途任务'},400)
+                    try:
+                        monitor.arrival.select(form['eta'],'vehicle/'+form['machine'],form['task'],session,
+                                               monitor.hdt_reports.live_plans.cache)
+                    except ValueError:
+                        return JSONResponse({'detail':'在途指令或线路已失效'},409)
+                    return JSONResponse({'ok':True})
+                if 'replay' in form:
+                    if form['replay']=='zoom':
+                        if set(form)!={'replay','ticket','zoom'}:
+                            return JSONResponse({'detail':'回放缩放参数无效'},400)
+                    elif form['replay']=='camera':
+                        fields=set(form)-{'replay','ticket'}
+                        reset=fields=={'reset'} and form['reset']=='1'
+                        if not form.get('ticket') or not fields or not (
+                                reset or fields <= {'orbit_x','orbit_y','pan_x','pan_y','zoom'}):
+                            return JSONResponse({'detail':'回放镜头参数无效'},400)
+                    elif set(form)-{'replay','ticket','at','rate','follow'} or form.get('follow','1') not in ('0','1'):
+                        return JSONResponse({'detail':'回放参数无效'},400)
+                    try:
+                        return JSONResponse(await monitor.replay.submit(form,session))
+                    except ValueError:
+                        return JSONResponse({'detail':'回放已结束或参数无效，请重新打开任务'},400)
+                    except RuntimeError:
+                        return JSONResponse({'detail':'三维视口不可用，请检查漫游和其他回放'},409)
+                if any(k in form for k in ('yardLane','yardLights','yardFocus','yardView','yardMode','yardTargets','yardTypes')):
+                    if not monitor.stacks:
+                        return JSONResponse({'detail':'当前场景未加载堆场'},409)
+                    yards = monitor.stacks.yards
+                    focus = form.get('yardFocus', '')
+                    fields = set(form)
+                    if 'yardView' in form:
+                        if 'yardFocus' not in form or fields-{'yardView','yardFocus','yardMode','yardTargets'}:
+                            return JSONResponse({'detail':'堆场视角参数无效'},400)
+                        overview = focus == 'all' and bool(yards)
+                        if not overview and focus not in yards:
+                            return JSONResponse({'detail':'该堆区缺少场景标定'},400)
+                        mode = form.get('yardMode','top')
+                        targets = frozenset(form['yardTargets'].split(',')) if 'yardTargets' in form else frozenset()
+                        if mode not in ('top','oblique') or (targets and (not overview or not targets.issubset(yards))):
+                            return JSONResponse({'detail':'堆场定位范围或视角无效'},400)
+                        try:
+                            rect = _video_rect(form['yardView'])
+                        except ValueError:
+                            return JSONResponse({'detail':'堆场视窗范围无效'},400)
+                        monitor.pending = monitor.highlight = None
+                        frame = (None if overview else focus, rect)
+                        monitor.yard_frame = frame+(mode,targets) if targets or 'yardMode' in form else frame
+                    else:
+                        if ('yardLights' not in form or fields-{'yardLights','yardFocus','yardLane','yardTypes'}
+                                or ('yardFocus' in form and focus not in yards) or ('yardLane' in form and not focus)):
+                            return JSONResponse({'detail':'请指定有效堆场和排号'},400)
+                        names = [] if form['yardLights']=='none' else form['yardLights'].split(',')
+                        keys = frozenset(names)
+                        if not keys.issubset(yards) or len(names)!=len(keys):
+                            return JSONResponse({'detail':'堆场标定范围无效'},400)
+                        lane = form.get('yardLane','0')
+                        if lane not in ('0','1','2','3','4','5','6'):
+                            return JSONResponse({'detail':'排号范围为 1 至 6，0 表示全部'},400)
+                        # Eight category bits per surveyed block, in yardLights order.
+                        signs = ()
+                        if 'yardTypes' in form:
+                            masks = form['yardTypes'].split(',')
+                            if len(masks)!=len(names) or not all(
+                                    m.isascii() and m.isdigit() and len(m)<=3 and 1<=int(m)<=255 for m in masks):
+                                return JSONResponse({'detail':'箱区图标参数无效'},400)
+                            signs = tuple(sorted(zip(names,map(int,masks))))
+                        if keys or focus:
+                            monitor.yard_lights = (session, keys, focus, time.monotonic()+45., int(lane), signs)
+                        elif monitor.yard_lights and monitor.yard_lights[0] is session:
+                            monitor.yard_lights = None
+                    return JSONResponse({'ok':True})
+                if set(form)=={'highlightBay','bayView'} or (
+                        set(form)=={'highlightBay','bayView','closeUp'} and form['closeUp']=='oblique'):
+                    import re
+                    address = form['highlightBay']
+                    if not monitor.stacks:
+                        return JSONResponse({'detail':'当前场景未加载堆场'},409)
+                    if not re.fullmatch(r'[A-Z0-9]{2}[0-9]{2}',address):
+                        return JSONResponse({'detail':'贝号格式不正确'},400)
+                    yard = monitor.stacks.yards.get(address[:2])
+                    if not yard or int(address[2:]) not in yard.bays:
+                        return JSONResponse({'detail':'该贝暂无场景标定'},400)
+                    try:
+                        rect = _video_rect(form['bayView'])
+                    except ValueError:
+                        return JSONResponse({'detail':'贝位视窗范围无效'},400)
+                    section = monitor.bay_section(address)
+                    monitor.pending = None
+                    monitor.highlight = (session, address, time.monotonic()+90., rect, form.get('closeUp',True))
+                    return JSONResponse({'ok':True,'baySection':section},headers={'Cache-Control':'no-store'})
+                if set(form)-{'expectedBox'} in ({'highlightSlot'}, {'highlightSlot','bayView'}, {'highlightSlot','bayView','closeUp'}):
+                    import re
+                    slot = form['highlightSlot']
+                    if not monitor.stacks:
+                        return JSONResponse({'detail':'当前场景未加载箱位'},409)
+                    expected = form.get('expectedBox')
+                    if expected is not None and (slot=='clear' or not re.fullmatch('[A-Z]{4}[0-9]{7}',expected)):
+                        return JSONResponse({'detail':'请核对目标箱号'},400)
+                    if slot=='clear' and 'bayView' not in form:
+                        if monitor.highlight and monitor.highlight[0] is session:
+                            monitor.highlight = None
+                    elif re.fullmatch(r'[A-Z0-9]{2}[0-9]{2}[1-6][1-9]',slot):
+                        rect = None
+                        if 'bayView' in form:
+                            try:
+                                rect = _video_rect(form['bayView'])
+                            except ValueError:
+                                return JSONResponse({'detail':'贝位视窗范围无效'},400)
+                        if form.get('closeUp','0') not in ('0','1','oblique','obliqueBox'):
+                            return JSONResponse({'detail':'未知箱位视角'},400)
+                        number = monitor.stacks.stock_number(slot)
+                        if expected and (number!=expected or monitor.replay.active):
+                            return JSONResponse({'detail':'当前箱位已变化或正在回放，请重新查询。'},409)
+                        angle = form.get('closeUp')
+                        if angle not in ('oblique','obliqueBox'):
+                            angle = angle=='1'
+                        monitor.highlight = (session, slot, time.monotonic()+90., rect, angle, expected)
+                        result = {'ok':True,'baySection':monitor.bay_section(slot)}
+                        if isinstance(number,str) and number:
+                            result['stockNumber'] = number
+                        return JSONResponse(result,headers={'Cache-Control':'no-store'})
+                    else:
+                        return JSONResponse({'detail':'场位格式不正确'},400)
+                    return JSONResponse({'ok':True})
+                if set(form)=={'labelKinds'}:
+                    from port_mqtt_hud import LABEL_KINDS
+                    enabled = frozenset() if form['labelKinds']=='none' else frozenset(form['labelKinds'].split(','))
+                    if not enabled <= LABEL_KINDS:
+                        return JSONResponse({'detail':'未知标签类型'},400)
+                    if not monitor.hud:
+                        return JSONResponse({'detail':'视口标签尚未就绪'},409)
+                    monitor.label_kinds = enabled
+                    return JSONResponse({'labelKinds':sorted(enabled)})
+                if set(form)=={'layers'}:
+                    if form['layers'] not in tuple('0123456789'):
+                        return JSONResponse({'detail':'箱层范围为 0 至 9'},400)
+                    if not getattr(monitor, 'stacks', None):
+                        return JSONResponse({'detail':'当前场景未加载箱层'},409)
+                    monitor.layer_limit = int(form['layers'])
+                    return JSONResponse({'layers':monitor.layer_limit})
                 if 'planMode' in form:
                     if form['planMode'] not in ('all','active','off') or 'key' in form:
                         return JSONResponse({'detail':'无效的装船计划显示方式'}, 400)
@@ -364,7 +595,39 @@ class ViewerAuth:
                     monitor.plan_mode = form['planMode']
                     return JSONResponse({'ok':True,'planMode':monitor.plan_mode})
                 key = form.get('key', '')
-                if monitor.select(key):
+                if 'shipView' in form and (set(form) != {'key','shipView'} or
+                                           form['shipView'] != 'top' or not key.startswith('ship/')):
+                    return JSONResponse({'detail':'船舶视角参数无效'}, 400)
+                if 'deviceView' in form:
+                    if (set(form)!={'key','deviceView'} or form['deviceView'] not in ('oblique','top') or
+                            not (key=='overview' or key.startswith(('worker/','vehicle/','rtg/','qc/','ship/')))):
+                        return JSONResponse({'detail':'设备视角参数无效'},400)
+                    accepted = monitor.select(key,device_view=form['deviceView'])
+                elif 'truckView' in form:
+                    if set(form)!={'key','truckView'} or form['truckView']!='top' or not key.startswith('vehicle/'):
+                        return JSONResponse({'detail':'集卡视角参数无效'},400)
+                    accepted = monitor.select(key,truck_top=True)
+                elif 'rtgView' in form:
+                    if set(form)!={'key','rtgView'} or form['rtgView']!='top' or not key.startswith('rtg/'):
+                        return JSONResponse({'detail':'场桥视角参数无效'},400)
+                    accepted = monitor.select(key,rtg_top=True)
+                elif 'qcView' in form:
+                    if set(form)!={'key','qcView'} or form['qcView']!='top' or not key.startswith('qc/'):
+                        return JSONResponse({'detail':'岸桥视角参数无效'},400)
+                    accepted = monitor.select(key,qc_top=True)
+                else:
+                    accepted = monitor.select(key, ship_top=True) if 'shipView' in form else monitor.select(key)
+                if accepted:
+                    # The detail query immediately following a pick needs the
+                    # new screen bounds. Give Kit one update, without blocking
+                    # other clients or reading the stage on the HTTP thread.
+                    if 'deviceView' in form:
+                        import asyncio
+                        for _ in range(12):
+                            pending=getattr(monitor,'pending',None)
+                            if not isinstance(pending,tuple) or pending[0]!=key:
+                                break
+                            await asyncio.sleep(.01)
                     return JSONResponse({'ok': True})
                 return JSONResponse({'detail': '该设备暂无实时位置'}, 404)
             return JSONResponse({}, 405)
@@ -374,6 +637,7 @@ class ViewerAuth:
             return JSONResponse({'username':session['username'],'role':session['role'],'device_id':session.get('device_id'),
                                  **({'sim2real_only': True} if sim2real_only else {}),
                                  **({'port_roam': True} if can_roam and session['role']=='admin' else {}),
+                                 **({'port_hdt': True} if (monitor is not None or starting) and session['role']=='admin' else {}),
                                  **({'port_monitor': True} if (monitor is not None or starting) and session['role']=='admin' else {}),
                                  'initial_view_pending':session.get('initial_view_pending',False)})
         if path == PRODUCT_PATH or path in PRODUCT_ASSETS or path in PRODUCT_METHODS:

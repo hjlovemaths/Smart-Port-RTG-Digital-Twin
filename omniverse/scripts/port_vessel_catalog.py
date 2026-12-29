@@ -6,6 +6,78 @@ import json
 BERTH_HOLD_MS = 45_000
 
 
+# Reference mooring starts (metres) from the Waisi overview. These are not
+# surveyed berth boundaries; the UI marks this fallback as approximate.
+_STARTS = ((40,1),(160,1),(300,2),(410,2),(536,3),(746,3),(966,4),(1140,4),
+           (1263,5),(1460,6),(1550,6))
+
+
+def ship_card(row):
+    """Whitelisted overview fields only, without a per-ship detail request."""
+    info = row.get('info') or {}
+    code = str(info.get('vslVtpcode') or info.get('vesselType') or '').strip().upper()
+    line = {'FCS':'干线','BAR':'支线','干线':'干线','支线':'支线'}.get(code)
+    berth = info.get('vbtAbthno') or info.get('berthNo')
+    try:
+        start = float(info.get('vbtAstpst'))
+        if not 0 <= start < 10000:
+            start = None
+    except (ValueError,TypeError,OverflowError):
+        start = None
+    estimated = not berth and start is not None and start <= 1700
+    if estimated:
+        berth = min(_STARTS,key=lambda item:abs(item[0]-start))[1]
+    flag = str(info.get('actuaInOutFlag') or info.get('actualInOutFlag') or '').strip().upper()
+    tier = {'I':'内档','O':'外档','内档':'内档','外档':'外档'}.get(flag)
+    rank = row.get('mooringRank')
+    state = str(info.get('berthStatus') or '').strip().upper()
+    # Planned departure times can pass while a ship is still at its mooring.
+    departed = state in ('离泊','已离泊','DEPARTED')
+    return dict(english=info.get('vesselEnName'), start=start, line=line, berth=berth,
+                estimatedBerth=estimated, tier=tier or (('内档' if rank==1 else '外档') if rank else None),
+                estimatedTier=bool(rank and not tier), direction=info.get('vbtAbthdirect'),
+                arrival=info.get('vbtAbthdt'), departure=info.get('vbtAdptdt'),
+                state='离泊' if departed else '靠泊')
+
+
+def ship_bays(key, row):
+    """Compact, anonymous layout requested only while a vessel detail is open."""
+    info = row.get('info') or {}
+    limits, slots, moves = [], [], []
+    for bay in row.get('structure') or ():
+        for lane in bay.get('vesselRowDTOs') or ():
+            try:
+                b, r = int(bay['bayNo']), int(lane['rowNo'])
+                hold, total = int(lane['vesselHNum']), int(lane['tierNum'])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            if 1 <= b <= 199 and 0 <= r <= 40 and 0 <= hold <= 39 and 0 <= total-hold <= 15:
+                limits.append([b, r, hold, total-hold])
+
+    def valid(b, r, t):
+        return (all(type(v) is int for v in (b,r,t)) and 1 <= b <= 199 and 0 <= r <= 40
+                and t % 2 == 0 and (2 <= t < 80 or 82 <= t <= 110))
+
+    for field, kind in (('slots','box'), ('plannedSlots','plan')):
+        for cell in row.get(field) or ():
+            b,r,t,size = (cell.get(k) for k in ('bay','row','tier','size'))
+            if valid(b,r,t) and size in (20,40,45):
+                entry = [b,r,t,size,'loaded' if kind=='box' and cell.get('loaded') else kind]
+                traits = cell.get('traits') or {}
+                safe = {k:traits[k] for k in ('gp','cold','tank','frame','danger','empty')
+                        if isinstance(traits.get(k),bool)}
+                if safe:
+                    entry.append(safe)
+                slots.append(entry)
+    for b,r,t,flow,done,seconds in row.get('bayMoves') or ():
+        if valid(b,r,t) and flow in ('LOAD','DSCH'):
+            elapsed = seconds if done and type(seconds) is int and 0 <= seconds <= 86400 else None
+            moves.append([b,r,t,flow,bool(done),elapsed])
+    return dict(key=key, schedule=info.get('scheduleId') or info.get('vbtScdId'),
+                layoutVersion=row.get('layoutVersion'), limits=limits, slots=slots, moves=moves,
+                geometry=row.get('shipGeometry'))
+
+
 def _same_berth(info, details):
     try:
         return all(abs(float(details[k])-float(info[k])) < .01 for k in ('vbtAstpst','vbtAedpst')
@@ -78,12 +150,13 @@ class VesselCatalog:
                 info['stale'] = True
             for key in ('structure', 'slots', 'plannedSlots', 'layoutVersion'):
                 row[key] = record[key]
+            row['bayMoves'] = record.get('bayMoves', [])
 
     @staticmethod
     def summary(rows):
         fields = ('scheduleId', 'taskCount', 'cranes', 'working', 'pictureTotal', 'pictureCount',
                   'deckRendered', 'deckEstimated', 'holdCount', 'planRendered', 'unknownSlots', 'duplicateSlots',
-                  'berthHeld', 'inboundConflicts', 'cutawayCount',
+                  'berthHeld', 'inboundConflicts', 'cutawayCount', 'deckAdjusted', 'deckUnseated',
                   'placement', 'status', 'stale', 'pictureUpdated', 'vesselError', 'pictureError',
                   'bridgeBetween','bayAdjustments','planMode','activePlans','hatches',
                   'holdRendered','holdEstimated','holdFloorZ')

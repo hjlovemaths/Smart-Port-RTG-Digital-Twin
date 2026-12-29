@@ -56,6 +56,9 @@ class DeviceSubscriptions:
         self.assignment = {}
         self.devices = {}
         self.registered = set()
+        self.vehicle_roster = {}
+        self.qc_roster = {}
+        self.rtg_roster = set()
         self.monitor_stamps = {}
         self.last_seen = {}
         self.owners = {}
@@ -86,6 +89,12 @@ class DeviceSubscriptions:
             if entry is None:
                 continue
             key, topics = entry
+            if kind == 'vehicle' and str(code).upper() in ('ITK', 'AIV'):
+                self.vehicle_roster[key] = str(code).upper()
+            if kind == 'qc':
+                self.qc_roster[key] = str(code) if str(code) in ('1','2','3') else ''
+            if kind == 'rtg' and code == '0':
+                self.rtg_roster.add(key)
             if kind == 'rtg' and code != '0':
                 topics = topics[:1]
             self._register(key, topics, now)

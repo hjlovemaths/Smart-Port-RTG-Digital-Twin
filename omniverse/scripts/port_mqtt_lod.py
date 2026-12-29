@@ -120,7 +120,7 @@ class _Cell:
         if offset != yard.lod_offset:
             # Use the exact current order, not a snapshot of an earlier
             # inventory. The stock publisher uses the same offset on refresh.
-            indices = Vt.IntArray([b.proto+offset for b in yard.boxes.values()])
+            indices = Vt.IntArray([yard.display_index(b, far) for b in yard.boxes.values()])
             if yard.inst.GetProtoIndicesAttr().Set(indices):
                 yard.lod_offset = offset
 
@@ -183,14 +183,16 @@ class PortLod:
         if not prim or not prim.IsA(UsdGeom.Camera):
             return None
         camera = UsdGeom.Camera(prim)
-        if camera.GetProjectionAttr().Get() != 'perspective':
-            return None
         eye = tuple(UsdGeom.XformCache().GetLocalToWorldTransform(prim).ExtractTranslation())
         width = viewport.resolution[0]
         aperture = camera.GetHorizontalApertureAttr().Get()
         focal = camera.GetFocalLengthAttr().Get()
         if not all(map(math.isfinite,(*eye,width,aperture,focal))) or min(width,aperture,focal) <= 0.:
             return None
+        if camera.GetProjectionAttr().Get() == 'orthographic':
+            # For a top-down map the width of the gate, not the clearance
+            # above the stacks, controls the number of pixels per metre.
+            return (*eye[:2], aperture*.1), max(1., width/1920.)
         return eye, max(1., width*focal/(aperture*1920.))
 
     def _switch_cells(self, near, far):

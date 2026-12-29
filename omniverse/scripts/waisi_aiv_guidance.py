@@ -2,7 +2,6 @@
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade, Vt
 
 from build_waigaoqiao_ground import ROAD_Z, east_north
-from waisi_aiv_inspector import LAYERS
 from waisi_aiv_ribbons import BAND_COLORS, BAND_OPACITY, MATERIALS, build_layer
 
 
@@ -11,7 +10,15 @@ DEFAULT_TRANSPARENCY = round(100 * (1. - BAND_OPACITY))
 BAND_STYLES = frozenset(style for name in BAND_COLORS for style in (name, name + '_edge'))
 
 
-class _Surface:
+def pavement_meshes(kind, lines):
+    """Keep both live and simulated route bands just above the road paint."""
+    # Survey joints dip below the asphalt by up to 8 cm. The highest
+    # existing markings are 37 mm above the surveyed road surface.
+    pavement = [[(x, y, max(ROAD_Z, z)) for x, y, z in line] for line in lines]
+    return build_layer(kind, pavement, lift=.040)
+
+
+class GuidanceSurface:
     def __init__(self, stage, path, style):
         color, alpha = MATERIALS[style]
         mat = UsdShade.Material.Define(stage, path + '/Looks/' + style)
@@ -86,6 +93,8 @@ class AivGuidance:
         return None
 
     def configure(self, vehicle, layers=DEFAULT_LAYERS, timers=True, transparency=None):
+        # The live ETA overlay also uses the renderer, without the IECS simulator.
+        from waisi_aiv_inspector import LAYERS
         if type(timers) is not bool or not isinstance(layers, (tuple, list)) or not all(
                 isinstance(k, str) and k in LAYERS for k in layers):
             raise ValueError('请指定有效的 AIV 路径图层和计时开关')
@@ -140,10 +149,7 @@ class AivGuidance:
         for kind, lines in changes.items():
             if self._inputs.get(kind) == lines:
                 continue
-            # Survey joints dip below the asphalt by up to 8 cm. The highest
-            # existing markings are 37 mm above the surveyed road surface.
-            pavement = [[(x, y, max(ROAD_Z, z)) for x, y, z in line] for line in lines]
-            meshes = build_layer(kind, pavement, lift=.040)
+            meshes = pavement_meshes(kind, lines)
             edits[kind] = meshes.get(kind)
             if kind + '_edge' in MATERIALS:
                 edits[kind + '_edge'] = meshes.get(kind + '_edge')
@@ -154,7 +160,7 @@ class AivGuidance:
             with Usd.EditContext(stage, layer):
                 for style, geometry in edits.items():
                     if geometry and style not in self._surfaces:
-                        self._surfaces[style] = _Surface(stage, self.root, style)
+                        self._surfaces[style] = GuidanceSurface(stage, self.root, style)
                         if style in BAND_STYLES:
                             self._surfaces[style].opacity.Set(1. - self.transparency / 100.)
                 with Sdf.ChangeBlock():

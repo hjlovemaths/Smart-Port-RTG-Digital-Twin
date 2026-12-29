@@ -129,7 +129,7 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
   const analysisReport = iecsAgent ? null : createStsStatisticsPanel(api, {analysis: true});
   const shipScan = iecsAgent ? null : createScanPanel(api, poll);
   const yardScan = iecsAgent ? null : createScanPanel(api, poll, true);
-  let importButton, reportMenu, importing = false;
+  let importButton, importing = false;
   if (!iecsAgent) {
     const file = document.createElement('input');
     file.type = 'file';
@@ -141,20 +141,6 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
     importButton.textContent = '导入数据';
     importButton.title = '选择 Excel（.xlsx）、CSV、TSV、JSON 或 JSONL。提问时，Agent 将向配置的模型发送字段和查询结果节选。';
     host.querySelector('header button').before(importButton, file);
-    reportMenu = document.createElement('select');
-    reportMenu.hidden = true;
-    reportMenu.className = 'agent-report-menu';
-    reportMenu.setAttribute('aria-label','生产报表');
-    reportMenu.title = '选择报表，修改示例中的查询条件后发送';
-    reportMenu.onchange = () => {
-      if(!reportMenu.value) return;
-      input.value = reportMenu.value;
-      reportMenu.selectedIndex = 0;
-      input.focus();
-      input.select();
-      scheduleDraft();
-    };
-    importButton.before(reportMenu);
     importButton.onclick = () => file.click();
     file.onchange = async () => {
       const source = file.files[0];
@@ -263,13 +249,21 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
     }
     pollFrame();
   }
-  let personnelReply=null;
+  let personnelReply=null,previousBox='',localMessages=[],portRequest;
+  let viewRevision=0;
+  document.addEventListener('pointerdown',e=>{
+    if(e.target.closest('#hdt,#port-monitor,#remote-video')) viewRevision++;
+  },true);
+  window.addEventListener('keydown',e=>{if(e.key==='Escape') viewRevision++;});
   function showPersonnelCard(key) {
     if(key || document.querySelector('#port-monitor .live-device[data-worker]:not([hidden])')) {
       window.dispatchEvent(new CustomEvent('smartport-monitor-pick',{detail:key || null}));
     }
   }
   responseCard.querySelector('#web-agent-clear').onclick=()=>{
+    portRequest?.abort();
+    previousBox='';
+    localMessages=[];
     if(personnelReply) showPersonnelCard(null);
     personnelReply=null;
     speech.stop();api('clear',{}).then(poll).catch(e=>status.textContent=e.message);
@@ -281,15 +275,15 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
   let chatVersion='';
   function renderResponse() {
     const messages=state.chat || [];
-    const version=JSON.stringify([messages,personnelReply]);
+    const version=JSON.stringify([messages,localMessages,personnelReply]);
     const conversation=responseCard.querySelector('.conversation');
     if(version!==chatVersion){
       const atEnd=conversation.scrollHeight-conversation.scrollTop-conversation.clientHeight<30;
       conversation.replaceChildren();
-      for(const message of personnelReply ? [...messages,personnelReply] : messages) {
+      for(const message of [...messages,...localMessages,...(personnelReply?[personnelReply]:[])]) {
         const line=document.createElement('p');line.textContent=`${message.speaker}: ${message.text}`;conversation.append(line);
       }
-      if(personnelReply) conversation.scrollTop=conversation.lastElementChild.offsetTop-conversation.offsetTop;
+      if(personnelReply||localMessages.length) conversation.scrollTop=conversation.lastElementChild.offsetTop-conversation.offsetTop;
       else if(atEnd)conversation.scrollTop=conversation.scrollHeight;
       chatVersion=version;
     }
@@ -367,16 +361,11 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
         window.dispatchEvent(new CustomEvent('smartport-iecs-order-review', {detail: state.order_review}));
       }
       if(!initialized){input.value = state.draft || ''; initialized = true;}
-      if(reportMenu) {
-        const options=state.production_reports || [];
-        reportMenu.hidden=!options.length;
-        reportMenu.disabled=state.busy || posting || importing;
-        if(options.length && reportMenu.options.length!==options.length+1)
-          reportMenu.replaceChildren(new Option('生产报表',''),...options.map(([label,example])=>new Option(label,example)));
-      }
-      if(!iecsAgent && document.getElementById('port-monitor') && !input.dataset.production) {
+      const production=!iecsAgent && (!!state.production_reports?.length || !!document.getElementById('port-monitor'));
+      if(importButton) importButton.hidden=production;
+      if(production && !input.dataset.production) {
         input.dataset.production='1';
-        input.placeholder='输入指令，例如“全港有多少人”或“工号 W001 在哪里”';
+        input.placeholder='输入箱号直接定位，或输入“助手帮助”';
       }
       if (host.hidden) host.hidden = false;
       renderResponse();
@@ -394,7 +383,7 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
         importButton.textContent = importing ? '正在导入…' : (state.dataset || '导入数据');
         importButton.setAttribute('aria-label', state.dataset ? '更换当前数据表 ' + state.dataset : '导入数据');
       }
-      const statusText = localError || (state.status === 'URL / Model saved (API key not saved)'
+      const statusText = localError || (posting && production?'正在处理…':state.status === 'URL / Model saved (API key not saved)'
         ? '配置已保存，Key 仅保留在当前会话' : state.status);
       if (status.textContent !== statusText) status.textContent = statusText;
       const disabled = importing || state.busy || posting || state.configured === false;
@@ -422,10 +411,36 @@ if (iecsAgent || (document.documentElement.classList.contains('smartport-video-o
   async function submit() {
     if(composing || importing || posting || state?.busy || state?.configured === false || !input.value.trim()) return;
     clearTimeout(draftTimer); posting=true; sendButton.disabled=true;
+    const text=input.value, revision=viewRevision, controller=portRequest=new AbortController();
+    if(input.dataset.production) status.textContent='正在处理…';
     try {
-      const result=await api('send',{text:input.value});
+      const result=await api('send',previousBox?{text,previousBox}:{text});
+      if(controller.signal.aborted) return;
       if(result.accepted){
-        input.value=''; localError='';
+        if(input.value===text) input.value='';
+        localError='';
+        if(result.port) {
+          personnelReply=null;
+          const reply=result.port;
+          if('box' in reply) previousBox=reply.box||'';
+          const answer={speaker:'外四助手',text:reply.text||'正在切换视图…'};
+          localMessages=[...localMessages.slice(-10),{speaker:'我',text},answer];
+          renderResponse();
+          if(reply.action) {
+            const hdt=document.getElementById('port-monitor')?.hdt;
+            try {
+              if(revision!==viewRevision) throw Error('视图已变化，本次未自动切换。');
+              if(!hdt?.agentAction) throw Error('生产视图尚未就绪，请稍后重试。');
+              const done=await hdt.agentAction(reply.action,controller.signal);
+              answer.text=(['ship','shipBays'].includes(reply.action.kind)?reply.text||'':'')+done;
+            } catch(error) {
+              answer.text=(reply.text||'')+(error.message||'视图切换失败。');
+            }
+            if(!controller.signal.aborted) renderResponse();
+          }
+          return;
+        }
+        localMessages=[];
         const reply=result.personnel;
         personnelReply=reply ? {speaker:'人员查询 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false}),text:reply.text} : null;
         if(reply) showPersonnelCard(reply.key);

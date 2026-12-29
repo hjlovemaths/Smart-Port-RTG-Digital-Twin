@@ -1,8 +1,8 @@
 #web-agent {position:fixed;z-index:20;transform:translateX(-50%);box-sizing:border-box;padding:9px 10px;background:#20252b;border:1px solid #59657570;border-radius:8px;color:#e9eef4;font:14px system-ui,sans-serif}
 #web-agent[hidden],#web-agent-settings[hidden]{display:none}
 #web-agent header{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:12px}
-#web-agent header:has(.agent-report-menu:not([hidden])){flex-wrap:wrap;gap:5px}
-#web-agent .agent-report-menu{max-width:100px;min-width:85px;padding:4px 3px;color:#8aedd9;background:#183741;border:1px solid #36706c;border-radius:4px;cursor:pointer}
+.hd-active #web-agent .agent-dataset-button{display:none}
+.hd-active.hd-agent:has(#hdt :is(.hd-box,.hr-card,.ht-info,.hq-info)) #web-agent-response{left:14px;right:auto!important;max-height:min(32vh,280px)!important}
 #web-agent form{display:flex;gap:8px;margin:0}
 #web-agent input{min-width:0;flex:1}
 #web-agent input,#web-agent-settings input{box-sizing:border-box;background:#14191f;color:#fff;border:1px solid #536274;border-radius:4px;padding:7px;font:16px system-ui,sans-serif}
@@ -58,6 +58,7 @@
 #web-device-map-toggle{position:fixed;right:12px;top:12px;z-index:21;padding:7px 12px;border:1px solid #426477;border-radius:5px;background:#102631;color:#e9f3f7;font:14px system-ui,sans-serif;cursor:pointer}
 #web-device-map{position:fixed;z-index:22;right:12px;top:52px;width:min(360px,calc(100vw - 24px));max-height:calc(100vh - 64px);overflow:auto;box-sizing:border-box;padding:10px;background:#102631f5;border:1px solid #426477;border-radius:8px;color:#e9f3f7;font:13px system-ui,sans-serif}
 #web-device-map h2{margin:0;font-size:16px;color:#b7e5f7}
+#web-device-map .map-close{float:right;width:36px;height:36px;border:1px solid #456477;border-radius:7px;color:#ebf4fa;background:#183145;cursor:pointer;font:21px/1 system-ui}
 #web-device-map .map-datum{margin:4px 0 9px;color:#a9c6d4}
 #web-device-map .map-canvas{position:relative;aspect-ratio:1.1;max-height:36vh;overflow:hidden;background:#0e2948;border:1px solid #416274;border-radius:4px;cursor:grab;touch-action:none;user-select:none}
 #web-device-map .map-layer{position:absolute;left:50%;top:50%;transform-origin:center}
@@ -121,6 +122,9 @@
 @media(min-width:621px){#web-device-map.production{width:min(450px,46vw)}#web-device-map.production .map-canvas{max-height:52vh;aspect-ratio:1}}
 #web-device-map select{width:100%;padding:4px;border:1px solid #426477;border-radius:4px;background:#17394d;color:#eff9fc}
 #web-device-map output{color:#ffcda6}
+#web-device-map .map-empty:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;padding:3px 8px;border-radius:6px;background:#183447;color:#d4e6f4}
+#web-device-map .map-empty button{padding:4px 7px;min-height:42px;border:0;background:none;color:#79ecdd;font:inherit;cursor:pointer}
+#web-device-map .map-empty:not([hidden])+select{display:none}
 @media(max-width:620px){#web-container-info{width:min(230px,calc(52vw - 14px))}#web-device-map{width:calc(48vw - 14px)}#web-device-map .map-zoom-hint{display:none}}
 @media(max-width:850px){#web-navigation{top:10px;bottom:auto}#web-navigation span{display:none}}
 
@@ -247,4 +251,29 @@
 @media(max-width:520px){
   .sts-analysis-chart li{grid-template-columns:minmax(100px,1.2fr) minmax(40px,1fr) max-content;gap:7px;padding:8px}
   .sts-analysis-chart li > strong{min-width:0}
+}
+
+#port-roaming .roam-pad {display:none}
+@media (pointer:coarse),(any-pointer:coarse) {
+  #port-monitor #port-roaming .roam-pad:not([hidden]) {
+    display:grid;position:fixed;left:12px;bottom:calc(var(--hd-height,0px) + 12px);
+    grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,48px);
+    border-radius:12px;border:1px solid #487086;background:#0b1e2de8;padding:7px;gap:6px;
+    touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none
+  }
+  #port-monitor #port-roaming .roam-pad button {font-size:24px;line-height:1;touch-action:none}
+  #port-monitor #port-roaming .roam-pad [data-move=w] {grid-area:1/2}
+  #port-monitor #port-roaming .roam-pad [data-move=a] {grid-area:2/1}
+  #port-monitor #port-roaming .roam-pad [data-move=s] {grid-area:2/2}
+  #port-monitor #port-roaming .roam-pad [data-move=d] {grid-area:2/3}
+  #port-monitor #port-roaming .roam-pad :is([data-move=q],[data-move=e]) {font-size:16px;background:#1f5768}
+  #port-monitor #port-roaming .roam-pad [data-move=e] {grid-area:1/3}
+  #port-monitor #port-roaming .roam-pad [data-move=q] {grid-area:1/1}
+  #port-monitor #port-roaming .roam-pad.roam-walk :is([data-move=q],[data-move=e]) {visibility:hidden}
+  #port-monitor #port-roaming .roam-pad button[aria-pressed=true] {background:#50ddca;color:#071d2d}
+  #port-monitor #port-roaming :is(button,select) {min-width:44px;min-height:44px;font-size:14px}
+  #port-monitor #port-roaming select {font-size:16px}
+  #port-monitor input,#port-monitor select {min-height:44px;font-size:16px}
+  #port-monitor :is(button,summary) {min-height:42px}
+  .hd-active:has(#hdt.hd-modal) #port-monitor #port-roaming .roam-pad {display:none}
 }

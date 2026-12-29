@@ -191,16 +191,23 @@ def _estuary_haze(product, fast=False):
         tint = Gf.Vec3f(.69, .75, .81)
         dusk = Gf.Vec3f(.027, .036, .054) + Gf.Vec3f(.14, .12, .14) * twilight
     else:
-        start, end, density = 410., 3450., .078125
-        low = max(0., min(1., 1. - angle / 22.))
-        tint = Gf.Vec3f(.52, .65, .78) * (1. - low) + Gf.Vec3f(.89, .54, .28) * low
+        start, end, density = 410., 3450., .05
+        # Warm the horizon near sunset without tinting a solid overcast
+        # orange. Read the same coverage as the dome in late driver views.
+        cover = max(0., w._get_attribute_value(shader, 'inputs:cloud_cover', -1.))
+        low = max(0., min(1., 1. - angle / 16.)) * (1. - .85 * cover)
+        tint = Gf.Vec3f(.31, .49, .72) * (1. - low) + Gf.Vec3f(.83, .46, .25) * low
         dusk = Gf.Vec3f(.012, .021, .043) + Gf.Vec3f(.27, .14, .12) * twilight
     if observation:
         # Actual optical range can differ greatly from a demonstration grade.
         end = max(50., min(16000., observation.visibility_m))
         mist = max(0., 1. - end / 4000.)
         start = min(start, .04 * end)
-        density = .13 + .84 * mist + (.12 if amount or snow else 0.)
+        # RTX integrates density over the whole distance band, including
+        # background rays. A long clear-air METAR range must not make the
+        # sky *more* opaque. Keep short visibility and precipitation dense.
+        base = min(.25, 300. / end) if amount or snow else min(.13, 185. / end)
+        density = base + .84 * mist
         tint = tint * (1. - mist) + Gf.Vec3f(.64, .68, .71) * mist
     for key, value, kind in (
         ('color', dusk * (1. - day) + tint * day, 'Color3f'),

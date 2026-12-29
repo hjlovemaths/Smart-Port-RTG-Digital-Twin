@@ -23,6 +23,10 @@ else if (response.ok) {
   document.body.append(panel);
   if(session.port_monitor && ['/', '/index.html'].includes(location.pathname)){
     const monitor = installPortMonitor(panel);
+    if(session.port_hdt && session.role==='admin' && !new URLSearchParams(location.search).has('spectator')) {
+      import('./smartport-hdt.js?v=40').then(({installHdt})=>installHdt(monitor,panel))
+        .catch(error=>console.warn('港区工作台加载失败',error));
+    }
     if(session.role==='admin' && session.port_roam===true) {
       monitor.dataset.portRoam='ready';
       window.dispatchEvent(new Event('smartport-roam-ready'));
@@ -392,8 +396,30 @@ function installPortMonitor(panel) {
   }
   const details = installLiveDetails(card, url, focus);
   let selectionRevision=0, pendingFocus=null, switching=false;
+  // A conversational action awaits its own camera request and first detail,
+  // never a subsequent status poll or another viewer's selected device.
+  let awaitedFocus=null;
+  card.awaitFocus=(key,start,signal)=>new Promise((resolve,reject)=>{
+    const cancel=()=>finish('已取消定位');
+    const finish=message=>{
+      signal.removeEventListener('abort',cancel);
+      if(awaitedFocus?.finish===finish) awaitedFocus=null;
+      if(message) reject(Error(message)); else resolve();
+    };
+    if(signal.aborted) return cancel();
+    signal.addEventListener('abort',cancel,{once:true});
+    awaitedFocus={key,signal,finish};
+    try {start();} catch(e) {finish(e.message);}
+    if(awaitedFocus?.finish===finish) finish('未能发起设备定位');
+  });
   window.addEventListener('smartport-monitor-pick', e=>{
+    // The scene inspector clears its previous hit before resolving a new one.
+    if(!e.detail && card.hdt?.shipsActive?.()) return;
+    if(card.hdt?.deviceKey?.(e.detail)) return focus(e.detail);
     selectionRevision++;
+    pendingFocus?.requested?.finish('已取消定位');
+    pendingFocus=null;
+    card.hdt?.changingDevice?.(null);
     details(e.detail);
   });
   window.addEventListener('smartport-monitor-follow', e=>focus(e.detail));
@@ -415,26 +441,70 @@ function installPortMonitor(panel) {
     options();
     field.focus();
   };
-  function warn(text) { note.textContent=text; messageUntil=Date.now()+3000; }
+  function warn(text) {
+    note.textContent=text;
+    messageUntil=Date.now()+3000;
+    if(!document.body.classList.contains('hd-console')) card.hdt?.notify?.(text);
+  }
   async function focus(key) {
     // Serialize shared camera changes and skip superseded map selections.
-    pendingFocus={key,revision:++selectionRevision};
+    const requested=awaitedFocus?.key===key?awaitedFocus:null;
+    if(requested) awaitedFocus=null;
+    if(card.hdt?.shipView?.(key)) card.hdt.shipTarget(key);
+    else card.hdt?.prepareFocus?.(key);
+    pendingFocus?.requested?.finish('已切换定位目标');
+    pendingFocus={key,revision:++selectionRevision,requested};
+    card.hdt?.changingDevice?.(key);
+    if(items.some(row=>row[0]===key && row[12]==='off_surface')) {
+      pendingFocus=null;
+      card.hdt?.changingDevice?.(null);
+      details(key);
+      requested?.finish('该设备定位超出场景范围');
+      warn('定位超出场景范围，已打开设备记录');
+      return;
+    }
     if(switching) return;
     switching=true;
     while(pendingFocus) {
-      const {key,revision}=pendingFocus;
+      const {key,revision,requested}=pendingFocus;
       pendingFocus=null;
       try {
         if(card.roam?.active) {
           await card.roam.exit();
           if(revision!==selectionRevision) continue;
         }
-        const r = await fetch(url, {method:'POST',body:new URLSearchParams({key})});
-        if(revision!==selectionRevision) continue;
-        if(!r.ok) {warn(key.startsWith('worker/')?'人员定位已失效或当前无权限':'设备已离线或当前无权限');continue;}
+        const params=new URLSearchParams({key});
+        const shipView=card.hdt?.shipView?.(key);
+        if(shipView) params.set('shipView','top');
+        else {
+          const mode=card.hdt?.deviceView?.(key);
+          if(mode) params.set('deviceView',mode);
+        }
+        const timeout=AbortSignal.timeout(10000);
+        const signal=requested?AbortSignal.any([timeout,requested.signal]):timeout;
+        if(signal.aborted) continue;
+        const r = await fetch(url, {method:'POST',body:params,signal});
+        if(revision!==selectionRevision || signal.aborted) continue;
+        if(!r.ok) {
+          if(shipView) card.hdt.shipError('船舶定位已失效或当前无权限');
+          requested?.finish('目标已离线或当前无定位权限');
+          warn(key.startsWith('worker/')?'人员定位已失效或当前无权限':'设备已离线或当前无权限');continue;
+        }
         messageUntil=0;
-        details(key==='overview' ? null : key);
-      } catch {if(revision===selectionRevision) warn('查看器连接中断');}
+        const ready=details(key==='overview' ? null : key,true);
+        if(params.has('deviceView')) card.hdt.deviceTarget(key);
+        if(requested) Promise.resolve(ready).then(ok=>requested.finish(
+          revision!==selectionRevision?'已切换定位目标':key==='overview'||ok?'':'暂时无法读取目标详情'));
+      } catch {
+        requested?.finish('查看器连接中断');
+        if(revision===selectionRevision && !requested?.signal.aborted) {
+          if(card.hdt?.shipView?.(key)) card.hdt.shipError('查看器连接中断');
+          warn('查看器连接中断');
+        }
+      } finally {
+        if(revision!==selectionRevision) requested?.finish('已切换定位目标');
+        if(revision===selectionRevision) card.hdt?.changingDevice?.(null);
+      }
     }
     switching=false;
   }
@@ -452,6 +522,8 @@ function installPortMonitor(panel) {
   for(const event of ['keydown','keyup','keypress','pointerdown','pointerup','mousedown','mouseup','wheel'])
     card.addEventListener(event,e=>e.stopPropagation());
   function unavailable(message, signedOut=false) {
+    card.snapshot=null;
+    card.hdt?.overview(null);
     card.roam?.disconnect();
     workerStatus.hidden=true;
     planLabel.hidden=true;
@@ -478,6 +550,12 @@ function installPortMonitor(panel) {
       if(!r.ok) throw Error();
       const data = await r.json();
       if (current!==seq) return;
+      if(data.replay) {
+        status.textContent='任务回放 · '+data.replay.machine;
+        card.hdt?.overview(data);
+        refreshTimer=setTimeout(refresh,1000);
+        return;
+      }
       card.roam?.connect();
       login.hidden=true;
       showFeeds(data);
@@ -490,6 +568,8 @@ function installPortMonitor(panel) {
         if(!planLabel.hidden) savedMode=planMode.value=data.planMode;
       }
       items=data.devices.sort((a,b)=>a[2].localeCompare(b[2]));
+      card.snapshot=data;
+      card.hdt?.overview(data);
       options();
       status.textContent=(data.link==='subscribed'?'实时 · ':'等待数据 · ')+items.length+' 个对象'+
         (data.fps>0?' · Kit '+Math.round(data.fps)+' FPS':'');
@@ -506,7 +586,7 @@ function installPortMonitor(panel) {
           (active[8]?' · 车距校正 '+Math.abs(active[8])+' m':'')+
           (active[11]?' · 上报箱位 '+active[11]:'')+
           (active[13]?' · 端部校正 '+Math.abs(active[13]).toFixed(2)+' m':'')+
-          (active[12]==='off_surface'?' · 定位超出路面，暂停显示车辆':
+          (active[12]==='off_surface'?' · 定位超出场景范围，暂停显示':
             active[12]==='no_track'?' · 箱区无适配轮道，仅标点':
             active[12]==='unresolved'?' · 轮道位置待核实，仅标点':active[9]?' · 位置待核实，显示橙色标记':'')
         : data.focus?.startsWith('worker/') ? '正在跟随工人 · 点击全景退出跟随'
@@ -674,6 +754,8 @@ function vesselFields(d) {
     if(i.cutawayCount>0) add('舱口作业',i.cutawayCount+' 个甲板箱暂时隐藏，仍计入甲板数量');
     if(i.deckEstimated>0) add('待船图确认',i.deckEstimated+' 箱（已计入甲板显示）');
   }
+  if(i.deckAdjusted>0) add('甲板高度校正',i.deckAdjusted+' 箱按已知支撑面显示，原船图层号保留');
+  if(i.deckUnseated>0) add('支撑待核实',i.deckUnseated+' 箱仅在船图中保留');
   if(i.holdCount>0 && present(i.holdRendered)) add('舱内实箱显示',i.holdRendered+' 箱 · 船图及已完成任务');
   if(i.holdEstimated>0) add('舱内待确认',i.holdEstimated+' 箱 · 青色轮廓，未计入船图');
   if(Number.isFinite(i.holdFloorZ)) add('舱底高度',i.holdFloorZ.toFixed(2)+' m（模型估算）');
@@ -882,6 +964,11 @@ function liveFields(d) {
     add('作业状态',meaning(i.sosWorkStatus,{1:'作业中',2:'等待指令',3:'作业异常',4:'设备故障'}));
     add('作业模式',meaning(i.sosWorkMode,{1:'自动',2:'远程辅助',3:'远程手动',4:'本地司机室'}));
   } else if(d.model==='QC') {
+    if(d.issue?.startsWith('quay_')) {
+      const reason = d.issue==='quay_end'?'超出轨道端点 '+decimal(d.railOverrun)+' m':
+        d.issue==='quay_side'?'横向偏离轨道 '+decimal(Math.abs(d.railOffset))+' m':'轮组超出轨道端部';
+      rows.push(['岸桥定位',reason+(d.offSurface?' · 已暂停显示模型':' · 仅标记位置'),'warning']);
+    }
     add('作业类型',i.qcWorkType);
     add('定位正常',flag(i.qcLocationNormal));
     add('通信码',i.qcCommstatus);
@@ -1038,9 +1125,9 @@ function liveFields(d) {
         if(!rtg) add('陆侧旋锁',lock(m.land_locked));
         add('吊具着箱',m.landed==null?'未确认':flag(m.landed));
       }
-      const read=field=>p.invalid.includes(field)?'读数异常':(p.values[field]??'未上报');
+      const read=field=>p.invalid?.includes(field)?'读数异常':(p.values?.[field]??'未上报');
       const prefix=rtg?'ADDR_':'SOP_';
-      add('PLC 原始值',new Date(p.received).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})+' 接收');
+      add('PLC 原始值',Number.isFinite(p.received)?new Date(p.received).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})+' 接收':'暂无接收时间');
       add('大车位置',read(prefix+'MGROLLEYPOS'));
       add(rtg?'小车位置':'主小车位置',read(prefix+'MTROLLEYPOS'));
       add(rtg?'吊具起升':'主吊具起升',read(prefix+'MHOISTPOS'));
@@ -1072,7 +1159,7 @@ function liveFields(d) {
       water:'超出陆地、引桥或码头范围',overhang:'随车箱伸出范围异常'
     })[d.pinReason] || '车辆位置待核实';
     rows.push(['显示方式',reason+(d.offSurface?'，仅保留定位记录':'，显示橙色地面轮廓'),'warning']);
-  } else if(d.pin) add('显示方式',d.issue==='no_track'?'无适配轮道，仅标点':'轮道待核实，仅标点');
+  } else if(d.pin && d.model!=='QC') add('显示方式',d.issue==='no_track'?'无适配轮道，仅标点':'轮道待核实，仅标点');
   return rows;
 }
 
@@ -1095,6 +1182,7 @@ function installLiveDetails(card,url,focus) {
   let current=null, timer=null, request=null, previous='', previousTasks='', expiry=null;
   let last=null;
   function message(text,position=null) {
+    card.hdt?.detail(null);
     if(current?.startsWith('worker/')) title.textContent='现场人员';
     last=position;
     follow.disabled=true;
@@ -1168,9 +1256,14 @@ function installLiveDetails(card,url,focus) {
       }
       const data=await response.json();
       if(signal.aborted || data.key!==key) return;
+      if(data.replay) {
+        card.hdt?.overview(data);
+        return;
+      }
+      card.hdt?.detail(data);
       if(key.startsWith('worker/')) {
         showWorker(data);
-        return;
+        return true;
       }
       const ship=data.model==='SHIP';
       title.textContent=ship ? '货船 · '+(data.info?.vslCnname || data.name) :
@@ -1184,7 +1277,7 @@ function installLiveDetails(card,url,focus) {
       timestamp.toggleAttribute('data-stale',stale || held || paused || !!data.info?.berthHeld);
       const time=new Date(stamp).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
       last=!ship && stamp ? {time, rows:lastPositionFields(data)} : null;
-      follow.disabled=false;
+      follow.disabled=!!data.offSurface;
       timestamp.textContent=ship
         ? (stamp?(stale?'数据待更新 · 上次船舶同步 ':'船舶更新 ')+time:'暂无船舶更新时间')
         : paused ? '定位暂缺 · 上次报文 '+time
@@ -1212,14 +1305,25 @@ function installLiveDetails(card,url,focus) {
         previousTasks=jobSignature;
       }
       showFields(liveFields(data));
+      return true;
     } catch {
       if(!signal.aborted) message('连接中断，正在重试');
     } finally {
       if(!signal.aborted) timer=setTimeout(()=>refresh(key,signal),1000);
     }
   }
-  function select(key) {
-    if(key===current) return;
+  function select(key,refocus=false) {
+    if(key===current) {
+      // Re-selecting a device after a manual orbit must retrieve new screen
+      // bounds immediately, without tearing down its job list or replay.
+      if(key && refocus) {
+        request?.abort();
+        clearTimeout(timer);
+        request=new AbortController();
+        return refresh(key,request.signal);
+      }
+      return;
+    }
     request?.abort();
     clearTimeout(timer);
     clearTimeout(expiry);
@@ -1229,6 +1333,7 @@ function installLiveDetails(card,url,focus) {
       showFields([]);
     }
     current=key;
+    card.hdt?.select(key);
     pane.hidden=!key;
     if(!key) return;
     pane.toggleAttribute('data-worker',worker);
@@ -1241,7 +1346,7 @@ function installLiveDetails(card,url,focus) {
     title.textContent=worker?'现场人员':key.slice(key.indexOf('/')+1);
     message(worker?'正在读取人员信息…':'正在读取设备数据…');
     request=new AbortController();
-    refresh(key, request.signal);
+    return refresh(key, request.signal);
   }
   pane.querySelector('header button').onclick=()=>select(null);
   follow.onclick=()=>{if(current) focus(current);};

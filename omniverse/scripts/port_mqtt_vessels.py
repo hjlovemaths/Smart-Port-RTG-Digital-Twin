@@ -106,6 +106,7 @@ def _berths(rows):
         row.update(x=along * C - across * S, y=along * S + across * C)
         placement = '背侧泊位' if rear else '前沿泊位'
         placement += ' · 靠岸校正' if rank == 1 else f' · 同泊位第{rank}档估算'
+        row['mooringRank'] = rank
         row['info']['placement'] = placement + (' · 尺寸估算' if estimated else '')
 
 
@@ -237,6 +238,48 @@ def _layout(row, centers=None, *, below=None):
             target.append((x, centers[bay], base + level * BOX_HEIGHT, size, bay * 10000 + pos * 100 + tier))
             used.update((cell, pos, tier) for cell in cells)
     return containers, outlines, hold
+
+
+def _deck_cells(code):
+    bay, row = code//10000, code//100%100
+    return ((bay,row),) if bay%2 else ((bay-1,row),(bay+1,row))
+
+
+def _seat_deck(boxes, floor, hidden):
+    """Seat known stock in tier order. Keep IECS IDs and source order unchanged.
+
+    Some hatches start at 84/86 and some rows have missing records. A long
+    box shares the two short cells beneath it, including 45 ft overhangs.
+    Never create stock to fill a gap or let a hidden lift support a load.
+    """
+    tops, seated = {}, {}
+    for x,y,z,size,code in sorted(boxes,key=lambda b:b[4]%100):
+        if code in hidden and size==hidden[code]['size']:
+            seated[code] = (x,y,hidden[code]['top']-WATER-BOX_HEIGHT,size,code)
+            continue
+        cells = _deck_cells(code)
+        levels = {tops.get(cell,0) for cell in cells}
+        if len(levels)!=1 or None in levels:
+            # Unequal seats cannot carry a level container. Leave this stack
+            # in the manifest only until the next consistent picture arrives.
+            for cell in cells:
+                tops[cell] = None
+            continue
+        level = levels.pop()
+        seated[code] = (x,y,floor+level*BOX_HEIGHT,size,code)
+        for cell in cells:
+            tops[cell] = level+1
+    return {b[4]:seated[b[4]] for b in boxes if b[4] in seated}
+
+
+def _on_known_tier(box, supports):
+    """Align a target to its actual preceding tier, never to a plan."""
+    x,y,z,size,code = box
+    seats = {b[2]+BOX_HEIGHT for b in supports if b[4]%100==code%100-2 and
+             abs(b[0]-x)<.2 and abs(b[1]-y)<HALF_LENGTH[b[3]]+HALF_LENGTH[size]}
+    if len(seats)==1:
+        return x,y,seats.pop(),size,code
+    return box
 
 
 def _paint(location):
@@ -613,6 +656,10 @@ class _Deck:
         info = row['info']
         info['bridgeBetween'] = self.fit.between if self.fit else None
         info['bayAdjustments'] = dict(self.fit.fitted) if self.fit else {}
+        # Local vessel coordinates for the independent WebGL inspection camera.
+        row['shipGeometry'] = dict(centers={b:round(y-self.origin,3) for b,y in self.centers.items()},
+                                   bridge=round(self.bridge_y-self.origin,3), spacing=self.spacing,
+                                   centered=self.centered)
         self.focus_slots = frozenset((slot,crane) for crane,slot in targets.items()
             if info['liftHints'][crane].get('type')=='LOAD')
 
@@ -627,7 +674,9 @@ class _Deck:
         self.below = {b[4]:b for b in below}
         self.assignments = {int(_num(p.get('bay')))*10000 + int(_num(p.get('row')))*100 + int(_num(p.get('tier'))):
                             p['crane'] for p in row.get('plannedSlots') or () if p.get('crane')}
-        self.boxes = {b[4]: b for b in actual}
+        self.boxes = _seat_deck(actual, row['info']['deckZ']-WATER, self.hidden)
+        adjusted = sum(abs(self.boxes[b[4]][2]-b[2])>.01 for b in actual if b[4] in self.boxes)
+        unresolved = len(actual)-len(self.boxes)
         self.hatches.reconcile(self)
         # A newer authoritative record takes over from a temporary landing.
         # Ignore stale repeats of a box already lifted during this port call.
@@ -639,7 +688,8 @@ class _Deck:
             _, candidates, _ = _layout(dict(row, plannedSlots=pending), self.centers)
             self.placed.clear()
             for box in sorted(candidates, key=lambda b: b[2]):
-                supports = (b for k,b in self.boxes.items() if k not in self.hidden)
+                supports = [b for k,b in self.boxes.items() if k not in self.hidden]
+                box = _on_known_tier(box,supports)
                 if _supported(box, supports) and not any(_same_cell(box,b) for b in actual):
                     self.placed[box[4]] = self.boxes[box[4]] = box
             self.colors = {k: self.colors[k] for k in self.placed}
@@ -648,7 +698,8 @@ class _Deck:
         if row.get('slots') is not None:
             self.hidden = {code: hit for code, hit in self.hidden.items()
                            if code in self.boxes and self.boxes[code][3] == hit['size']}
-        self.counts = dict(holdCount=hold,holdFloorZ=round(self.hold_floor,3))
+        self.counts = dict(holdCount=hold,holdFloorZ=round(self.hold_floor,3),
+                           deckAdjusted=adjusted, deckUnseated=unresolved)
         self.publish_hold()
         self.publish()
         self.cargo = cargo
@@ -774,7 +825,8 @@ class _Deck:
         version = self.plan_mode,self.focus_slots
         if not force and self.plan_version == version:
             return
-        visible = [b for b in self.plans if not any(_same_cell(b,p) for p in self.placed.values())]
+        visible = [_on_known_tier(b,self.overlaps(b[0],b[1],b[3])) for b in self.plans
+                   if not any(_same_cell(b,p) for p in self.placed.values())]
         active, normal = [], []
         if self.plan_mode != 'off':
             for box in visible:
@@ -859,9 +911,14 @@ class _Deck:
     def hit(self, box):
         x, y, z, size, code = box
         u = self.origin-y
-        return dict(ship=self.row['name'], schedule=self.call, slot=code, top=WATER+z+BOX_HEIGHT,
-                    x=self.row['x']+self.c*u-self.s*x, y=self.row['y']+self.s*u+self.c*x,
-                    size=size, color=self.colors.get(code) or _paint(code), yaw=self.row['yaw'])
+        hit = dict(ship=self.row['name'], schedule=self.call, slot=code, top=WATER+z+BOX_HEIGHT,
+                   x=self.row['x']+self.c*u-self.s*x, y=self.row['y']+self.s*u+self.c*x,
+                   size=size, color=self.colors.get(code) or _paint(code), yaw=self.row['yaw'])
+        if code%100>=82:
+            tier_top = self.row['info']['deckZ']+((code%100-82)//2+1)*BOX_HEIGHT
+            if tier_top>hit['top']+.01:
+                hit['tier_top'] = tier_top
+        return hit
 
     def surface(self, world_x, world_y, size, slot):
         x,y = self.local(world_x,world_y)
@@ -963,13 +1020,18 @@ class _Deck:
             # Approach may guide the rendered tool above a directed seat.
             # Only the stricter contact check can create a landed box.
             tolerance = BOX_HEIGHT/2 if projected else 1.25
+            surfaces = list(self.overlaps(bx,by,size))
+            nominal = bz
+            b = _on_known_tier(b,surfaces)
+            bz = b[2]
             gap = bottom-WATER-bz
+            if assigned and abs(bottom-WATER-nominal)<abs(gap):
+                gap = bottom-WATER-nominal
             if approach and not (assigned or projected):
                 continue
             if (feet != size or code in self.boxes or (slot is not None and code != slot) or abs(bx-x) > 1.3 or
                     abs(by-y) > along or not -tolerance <= gap <= (5.3 if approach else tolerance)):
                 continue
-            surfaces = list(self.overlaps(bx,by,size))
             if any(s[2] >= bz-.01 for s in surfaces) or not _supported(b, surfaces):
                 continue
             valid.append((assigned, b))

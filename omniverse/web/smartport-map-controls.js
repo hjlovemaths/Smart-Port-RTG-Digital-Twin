@@ -1,3 +1,4 @@
+import {touchPair} from './smartport-touch.js?v=1';
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 export function bindMapControls(map, zoomScene, roaming=()=>false) {
@@ -116,16 +117,17 @@ export function bindMapControls(map, zoomScene, roaming=()=>false) {
     scheduleDraw();
   }
   function updateZoomHint() {
-    const linked = follow && zoomScene && !roaming();
+    const touch=matchMedia('(pointer:coarse)').matches;
+    const linked = follow && zoomScene && !roaming() && !touch;
     const target = linked ? '主视角' : '地图';
-    zoomHint.textContent = linked ? '滚轮同步缩放' : '滚轮缩放地图';
-    canvas.title = linked ? '滚轮缩放主视角，Shift＋滚轮只缩放地图' : '滚轮缩放地图';
+    zoomHint.textContent = touch?'双指缩放地图':linked ? '滚轮同步缩放' : '滚轮缩放地图';
+    canvas.title = touch?'双指缩放地图':linked ? '滚轮缩放主视角，Shift＋滚轮只缩放地图' : '滚轮缩放地图';
     canvas.setAttribute('aria-label', `港区设备地图，${canvas.title}，拖动平移地图`);
     plusButton.setAttribute('aria-label', `放大${target}`);
     minusButton.setAttribute('aria-label', `缩小${target}`);
   }
   function zoomWithButton(direction) {
-    if(follow && zoomScene && !roaming()) zoomScene(-60 * direction);
+    if(follow && zoomScene && !roaming() && !matchMedia('(pointer:coarse)').matches) zoomScene(-60 * direction);
     else zoomAt(1.15 ** direction);
   }
   plusButton.onclick = () => zoomWithButton(1);
@@ -150,8 +152,21 @@ export function bindMapControls(map, zoomScene, roaming=()=>false) {
     else zoomAt(Math.exp(-clamp(pixels, -120, 120) * .0012),
       event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2);
   }, {passive:false});
+  const fingers=touchPair(({x,y,dx,dy,scale})=>{
+    const r=canvas.getBoundingClientRect();
+    panX+=dx;panY+=dy;
+    zoomAt(scale,x-r.left-r.width/2,y-r.top-r.height/2);
+  });
   canvas.addEventListener('pointerdown', event => {
-    if(event.button !== 0 || drag) return;
+    if(event.button !== 0) return;
+    if(fingers.down(event)) {
+      event.target.setPointerCapture(event.pointerId);
+      event.stopPropagation();
+      drag=null;dragged=true;
+      canvas.classList.remove('panning');
+      return;
+    }
+    if(drag) return;
     dragged = false;
     drag = {id:event.pointerId, x:event.clientX, y:event.clientY, panX, panY};
     // Capture on the original target so a stationary press still clicks its yard.
@@ -159,21 +174,23 @@ export function bindMapControls(map, zoomScene, roaming=()=>false) {
     event.stopPropagation();
   });
   canvas.addEventListener('pointermove', event => {
+    if(fingers.move(event)) return event.stopPropagation();
     if(!drag || event.pointerId !== drag.id) return;
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-    if(!dragged && Math.hypot(dx, dy) < 4) return;
+    if(!dragged && Math.hypot(dx, dy) < (event.pointerType==='touch'?9:4)) return;
     dragged = true; canvas.classList.add('panning');
     panX = drag.panX + dx; panY = drag.panY + dy;
     scheduleDraw(); event.stopPropagation();
   });
   for(const name of ['pointerup', 'pointercancel', 'lostpointercapture'])
     canvas.addEventListener(name, event => {
+      fingers.end(event);
       if(drag?.id === event.pointerId) {drag = null; canvas.classList.remove('panning');}
     });
   canvas.addEventListener('click', event => {
     if(dragged && event.detail) {event.preventDefault(); event.stopImmediatePropagation();}
-    dragged = false;
   }, true);
+  window.addEventListener('blur',()=>{fingers.reset();drag=null;canvas.classList.remove('panning');});
   for(const name of ['mousedown', 'mousemove', 'mouseup', 'dblclick'])
     canvas.addEventListener(name, event => event.stopPropagation());
 

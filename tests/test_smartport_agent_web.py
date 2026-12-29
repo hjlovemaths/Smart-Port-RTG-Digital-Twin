@@ -203,6 +203,28 @@ def test_scene_click_routes_rtg06_camera_to_existing_admin_preview(panel, monkey
     assert len(calls) == 1
 
 
+def test_live_yard_click_requires_point_location(panel, monkeypatch):
+    import threading
+    from smartport.agent_panel import device_locations
+    stage = object()
+    bridge = AgentWebBridge()
+    viewport = SimpleNamespace(stage=stage, resolution=(960,540), time=0,
+                               request_query=lambda pixel,callback:callback('/World/Yard', (1,2,3)))
+    bridge.navigation._context = lambda: (stage,viewport)
+    hits = []
+    slot = dict(block='35', bay=6, row=5, level=2)
+    stacks = SimpleNamespace(hit_slot=lambda path, pos: hits.append(pos) or slot)
+    bridge._app_state = SimpleNamespace(port_monitor=SimpleNamespace(stacks=stacks))
+    monkeypatch.setattr(device_locations, 'device_for_hit', lambda *_: None)
+    for options in ({}, {'pickContainers':False}, {'pickContainers':True}):
+        command = dict(action='inspect-at', payload=dict(x=.5,y=.5,live_monitor=True,**options),
+                       cancelled=False, done=threading.Event())
+        bridge._query_scene(panel, command)
+        assert command['done'].is_set() and 'error' not in command
+        assert command['result'].get('yardSlot') == (slot if options.get('pickContainers') else None)
+    assert hits == [(1,2,3)]
+
+
 def test_live_suspended_container_click_resolves_owning_crane(panel, monkeypatch):
     import threading
     stage = object()

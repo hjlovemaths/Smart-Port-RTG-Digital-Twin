@@ -19,6 +19,8 @@ LANDED_CAPTURE_M = 2.25
 _CELL_M = 48.
 _CAMERA_SIDE_M = 21.
 _CAMERA_END_M = 12.
+# Half of the 21.8 m wheel envelope used by PortClearance.equipment.
+_QC_HALF_FOOT = 10.9
 
 
 def _cell_span(origin, along, across, lo, hi):
@@ -131,6 +133,7 @@ class Survey:
         self._cells = {}
         self.yards = {}
         self.gantries = {}
+        self.surface = None
         if not is_waigaoqiao_kit(stage):
             return
         for yard in yard_records(stage):
@@ -201,19 +204,32 @@ class Survey:
         if row['model'] == 'RTG' and self.mask:
             return self.register_rtg(row, time.monotonic() if now is None else now, stock,
                                      time.time() if sample_time is None else sample_time)
-        # Quay registration is independent of yard slots.
-        candidates = []
-        for site, origin, axis, limits in self.guides.get(row['model'], ()):
-            dx, dy = row['x']-origin[0], row['y']-origin[1]
-            along = dx*axis[0] + dy*axis[1]
-            cross = dy*axis[0] - dx*axis[1]
-            if limits[0] <= along <= limits[1] and abs(cross) <= 5.5:
-                candidates.append(dict(row, site=site, offset=round(cross,3),
-                                       x=origin[0]+axis[0]*along, y=origin[1]+axis[1]*along,
-                                       yaw=math.degrees(math.atan2(axis[1],axis[0]))%360))
-        if len(candidates)==1:
-            return candidates[0]
+        if row['model']=='QC' and self.guides['QC']:
+            return self.register_quay(row)
         return row
+
+    def register_quay(self, row):
+        site, origin, axis, (lo, hi) = self.guides['QC'][0]
+        dx, dy = row['x']-origin[0], row['y']-origin[1]
+        along = dx*axis[0] + dy*axis[1]
+        cross = dy*axis[0] - dx*axis[1]
+        # Preserve the report for diagnostics. A missed track must not create
+        # a free-standing crane at the raw GPS pose or pile rigs at an end.
+        excess = max(lo-along,along-hi,0.)
+        if excess or abs(cross)>5.5 or min(along-lo,hi-along)<_QC_HALF_FOOT:
+            reason = 'quay_end' if excess else 'quay_side' if abs(cross)>5.5 else 'quay_wheels'
+            # Rear berths have no registered rail in this stage. Keep a warning
+            # pin when both wheel assemblies still have actual deck support.
+            yaw = math.radians(row['yaw'])
+            supported = bool(self.surface and self.surface.slabs) and all(
+                self.surface.supports(row['x']-math.sin(yaw)*side, row['y']+math.cos(yaw)*side,
+                                      row['yaw'], 2*_QC_HALF_FOOT, 1.62)
+                for side in (-14.18,14.18))
+            return dict(row, good=False, offSurface=not supported, pin=supported, issue=reason,
+                        railOverrun=round(excess,2), railOffset=round(cross,2))
+        return dict(row, site=site, offset=round(cross,3), railStation=round(along-lo,3),
+                    x=origin[0]+axis[0]*along, y=origin[1]+axis[1]*along,
+                    yaw=math.degrees(math.atan2(axis[1],axis[0]))%360)
 
     def register_rtg(self, row, now, stock=None, sample_time=None):
         try:
@@ -257,6 +273,9 @@ class Survey:
             matches.append((pose, origin, axis, limits, station))
         if len(matches) == 1:
             pose, origin, axis, limits, station = matches[0]
+            # Distance along the surveyed wheel track, distinct from the
+            # transverse correction stored in offset.
+            pose['railStation'] = round(station-limits[0], 3)
             key = row.get('name')
             if key and row.get('info', {}).get('positionSource') in ('device_state', 'monitor_realMsg'):
                 track = self.gantries.get(key)
@@ -271,6 +290,7 @@ class Survey:
                         (stamp < track.stamp or (stamp == track.stamp and
                          source == 'monitor_realMsg' and track.source == 'device_state'))):
                     pose.update(x=origin[0]+axis[0]*track.station, y=origin[1]+axis[1]*track.station,
+                                railStation=round(track.station-limits[0], 3),
                                 gantryAdjustment=round(track.station-station,3),
                                 info=dict(pose['info'], trackingState='stale'))
                     pose.pop('reportedBay', None)
@@ -289,6 +309,7 @@ class Survey:
                 filtered = track.update(row, target, now, docking)
                 track.station = min(limits[1], max(limits[0], filtered))
                 pose.update(x=origin[0]+axis[0]*track.station, y=origin[1]+axis[1]*track.station,
+                            railStation=round(track.station-limits[0], 3),
                             gantryAdjustment=round(track.station-station, 3))
                 # When the backup fixes use a different origin, an existing
                 # direct anchor may still be holding exactly this same bay.

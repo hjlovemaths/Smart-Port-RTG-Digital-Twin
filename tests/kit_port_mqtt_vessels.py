@@ -8,7 +8,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'omniverse/scripts'))
 from port_mqtt_layer import device_path, monitor_key
-from port_mqtt_vessels import ASSETS, C, S, FRONT, REAR, VesselFleet, _layout, vessel_session
+from port_mqtt_vessels import ASSETS, C, S, FRONT, REAR, WATER, BOX_HEIGHT, VesselFleet, _layout, vessel_session
 
 
 def initial_scene():
@@ -34,6 +34,10 @@ def initial_scene():
     path = device_path(row)
     assert stage.GetPrimAtPath(path + '/Vessel/Body/CAD').IsInstance()
     assert row['info']['deckRendered'] == 1
+    from port_vessel_catalog import ship_bays
+    geometry = ship_bays('ship/S01',row)['geometry']
+    assert -row['length']/2 < geometry['centers'][3] < geometry['bridge'] < row['length']/2
+    assert 2.44 <= geometry['spacing'] <= 2.53
     assert view_frame(row)[1][2] == row['info']['deckZ'] + 3
     viewport = type('Viewport', (), {'camera_path':'/World/Port_Overview'})()
     view = MonitorView(stage, viewport)
@@ -43,6 +47,32 @@ def initial_scene():
     assert view.select(key) and view.detail(key)['info']['deckRendered'] == 1
     view.tick()
     assert view.focus == 'ship/S01'
+    assert view.status()['ships'][key]['english'] == 'EXAMPLE ZERO'
+    assert not view.select('overview', ship_top=True)
+    # Use the USD camera projection to check both the selected hull and a neighbour.
+    neighbour = ship('S02', along=205., length=132., direction='R')
+    layer.apply([row,neighbour])
+    view.update([row,neighbour], 'subscribed')
+    for target in (key,'ship/S02'):
+        assert view.select(target, ship_top=True)
+        view.tick()
+        # The previous frame's world_to_ndc is still published on the first tick.
+        immediate = view.detail(target)['shipBounds']
+        sx,sy = view.status()['ships'][target]['frame']
+        left,top,right,bottom=immediate[target]
+        assert abs(right-left-sx)<1e-5 and abs(bottom-top-sy*16/9)<1e-5
+        camera = UsdGeom.Camera.Get(stage, viewport.camera_path).GetCamera(Usd.TimeCode.Default())
+        assert Gf.IsClose(camera.transform.TransformDir(Gf.Vec3d.ZAxis()),Gf.Vec3d.ZAxis(),1e-6)
+        assert Gf.IsClose(camera.transform.TransformDir(Gf.Vec3d.XAxis()),Gf.Vec3d(C,S,0),1e-6)
+        viewport.world_to_ndc = camera.frustum.ComputeViewMatrix() * camera.frustum.ComputeProjectionMatrix()
+        view.tick()
+        hits = view.detail(target)['shipBounds']
+        left,top,right,bottom = hits[target]
+        assert left < .5 < right and top < .5 < bottom
+        assert abs((right-left)-1/3.2)<1.e-5 and hits[key][2] < hits['ship/S02'][0]
+    assert view.select(key)
+    view.tick()
+    assert 'shipBounds' not in view.detail(key)
     view.close()
     layer.close()
     assert not root.dirty
@@ -218,7 +248,11 @@ def check():
     p = inst.GetPositionsAttr().Get()
     assert p[0][0] < 0 and p[1][0] == p[2][0] == 0 and p[3][0] > 0
     assert abs(p[0][1] - (p[1][1] + p[2][1]) / 2) < 1e-5
-    assert abs(p[1][2] - p[0][2] - 2.591) < 1e-5
+    # Both short boxes lack their tier 82. Preserve the IDs but show them
+    # on deck, at the same height as the first container in the next row.
+    assert abs(p[1][2]-p[0][2])<1.e-5 and abs(p[2][2]-p[0][2])<1.e-5
+    assert abs(WATER+p[1][2]-main['info']['deckZ'])<1.e-5
+    assert main['info']['deckAdjusted']==2
     # A wide upper box can sit on two independently addressed 20 ft
     # lower boxes. The first/last pairs should clear both ends and bridge.
     full = dict(main, slots=[slot(bay, 0, 82) for bay in range(1, 40, 2)]

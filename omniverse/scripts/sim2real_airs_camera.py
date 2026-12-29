@@ -10,10 +10,26 @@ DECK = 1.229
 # C22 sees the upper stencil at roof height, behind the cab along +Y travel.
 # Use the same fixed optical centre and orientation for both C22 tasks.
 ROOF_Z = DECK + 2.590
+# AIRS print coordinates in metres, measured from the door end and floor.
+SIDE_FROM_DOOR = 1.30
+SIDE_INK_X = 1.230
+SIDE_PRINT_SIZE = .16
+SIDE_HEIGHT = 2.22
+RACK_HEIGHT = .226
+NUMBER_OFFSET = -2.5  # character pitches left of the number + ISO plate centre
 # Retain the horizontal character spacing while fitting the 116 mm header.
 ROOF_PRINT_SIZE = .125
 ROOF_PRINT_HEIGHT = .096
 ROOF_ZONE = 3.15
+
+
+def roof_mount(sample, stretch=1.):
+    """Centre and depth of the C22 print strip, measured from the door end."""
+    # The ordinary door header spans 30–146 mm and stretches with a 45 ft body.
+    return {'flat_rack': (.089, .156), 'tank': (.499, .164),
+            'open_top': (.127, .164)}.get(sample, (.088 * stretch, .116 * stretch))
+
+
 # Spreader plan view, with the truck driving towards image right. Each
 # corner has its own calibration relative to its telescoping end beam.
 DOOR_ENDS = {'C4': 'left', 'C5': 'right', 'C6': 'right', 'C7': 'left'}

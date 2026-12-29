@@ -182,8 +182,9 @@ function run(viewport, enabled, role='admin') {
   try {
     const asset=name=>fs.readFileSync(path.join(__dirname,'../omniverse/web/smartport-'+name),'utf8');
     const moduleUrl=code=>'data:text/javascript;base64,'+Buffer.from(code).toString('base64');
-    const map=asset('device-map.js').replace(/\.\/smartport-map-controls\.js\?v=\d+/,moduleUrl(asset('map-controls.js')));
-    const nav=asset('navigation.js').replace(/\.\/smartport-device-map\.js\?v=\d+/,moduleUrl(map))
+    const touch=code=>code.replace(/\.\/smartport-touch\.js\?v=\d+/,moduleUrl(asset('touch.js')));
+    const map=asset('device-map.js').replace(/\.\/smartport-map-controls\.js\?v=\d+/,moduleUrl(touch(asset('map-controls.js'))));
+    const nav=touch(asset('navigation.js')).replace(/\.\/smartport-device-map\.js\?v=\d+/,moduleUrl(map))
       .replace(/\.\/smartport-roam\.js\?v=\d+/,moduleUrl('window.result.loaded=true;'+asset('roam.js')));
     const file=path.join(directory,'index.html');
     const session=asset('session.js').replace("['/', '/index.html'].includes(location.pathname)",'true');

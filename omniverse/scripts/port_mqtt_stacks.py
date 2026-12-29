@@ -1,17 +1,132 @@
 """Session-only Waisi stock, indexed for spreader contact in world metres."""
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import math
+import re
 from pathlib import Path
 from zlib import crc32
 
-from pxr import Gf, Sdf, Usd, UsdGeom, Vt
+import numpy as np
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade, Vt
 from waigaoqiao_runtime import MAP_ROOT, YARD_POPULATION
+from port_yard_models import NUMBERS, StockNumbers, model_for, model_length, prepare_models, print_load
+from port_yard_signs import GREEN, YardPulse, YardSigns, linear, yard_colors
 
 WIDTH, HEIGHT = 2.438, 2.591
 SHORT, LONG = 6.058, 12.192
 MODELS = '/World/PortPopulation/Models/'
 LOADS = '/World/ProductionLoads'
+OUTLINE = '/World/ProductionBoxSelection'
+YARD_OUTLINES = '/World/ProductionYardSelection'
+BAY_OUTLINES = '/World/ProductionBaySelection'
+BAY_FRAMES = BAY_OUTLINES+'/Context'
+
+
+def _outline(stage, path, points, color, width):
+    """A single emissive line batch per style, visible over dark pavement."""
+    from port_mqtt_vessels import _segments
+    curves = _segments(stage, path, points, color)
+    curves.GetWidthsAttr().Set([width])
+    material = UsdShade.Material.Define(stage, path+'/Light')
+    shader = UsdShade.Shader.Define(stage, path+'/Light/Surface')
+    shader.CreateIdAttr('UsdPreviewSurface')
+    for key in ('diffuseColor', 'emissiveColor'):
+        shader.CreateInput(key, Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(*color))
+    material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), 'surface')
+    UsdShade.MaterialBindingAPI.Apply(curves.GetPrim()).Bind(material)
+    return shader
+
+
+def _edges(corners):
+    return [point for i,corner in enumerate(corners) for bit in (1,2,4)
+            if not i & bit for point in (corner, corners[i+bit])]
+
+
+def box_corners(box):
+    angle = math.radians(box.yaw or 0)
+    c,s = math.cos(angle),math.sin(angle)
+    half, side = box.length/2+.025, WIDTH/2+.025
+    return [(box.x+c*u-s*v, box.y+s*u+c*v, z)
+            for z in (box.bottom+.025,box.top+.025)
+            for u in (-half,half) for v in (-side,side)]
+
+
+def _box_edges(box):
+    return _edges(box_corners(box))
+
+
+def _frame_shape(boxes):
+    return tuple((b.slot,b.x,b.y,b.bottom,b.top,b.length,b.yaw) for b in boxes)
+
+
+def _context_mesh(stage, boxes, overhead, *, white=False):
+    """Batch all hollow box rims in one non-shadowing mesh per style."""
+    path = BAY_FRAMES
+    if not boxes:
+        if stage.GetPrimAtPath(path):
+            stage.RemovePrim(path)
+        return
+    # Construct the mitred rims together so changing rows does not require
+    # a USD prim per box or overlapping strips at the corners.
+    width = .075 if white else .062
+    corners = np.asarray([box_corners(box) for box in boxes])
+    if overhead:
+        faces = corners[:,(4,5,7,6)]
+    else:
+        order = [(0,1,3,2),(4,5,7,6),(0,1,5,4),(1,3,7,5),(3,2,6,7),(2,0,4,6)]
+        keep = np.ones((len(boxes),6),dtype=bool)
+        planes = set()
+        for i,box in enumerate(boxes):
+            # Neighbouring tiers of equal length share one horizontal rim.
+            for j,z in enumerate((box.bottom,box.top)):
+                plane = (box.slot//10,round(z,4),box.length)
+                keep[i,j] = plane not in planes
+                planes.add(plane)
+        faces = corners[:,order][keep]
+    edges = faces[:,(1,3)]-faces[:,:1]
+    edges *= width / np.linalg.norm(edges,axis=2,keepdims=True)
+    u,v = edges[:,0],edges[:,1]
+    inner = faces + np.stack((u+v,v-u,-u-v,u-v),axis=1)
+    # RTX emission can be front-only even on a double-sided sheet. Close
+    # the rim with oppositely wound faces and luminous inner/outer walls.
+    plane = np.concatenate((faces,inner),axis=1)
+    offset = np.cross(u,v)[:,None,:]*(.008/(width*width))
+    vertices = np.concatenate((plane+offset,plane-offset),axis=1).reshape(-1,3).astype(np.float32)
+    rim = []
+    for i in range(4):
+        j = (i+1)%4
+        rim.extend((i,j,j+4,i+4, i+12,j+12,j+8,i+8,
+                    i,i+8,j+8,j, i+4,j+4,j+12,i+12))
+    indices = (16*np.arange(len(faces),dtype=np.int32)[:,None]+np.array(rim,dtype=np.int32)).ravel()
+
+    color = Gf.Vec3f(2.8) if white else Gf.Vec3f(.44,1.35,1.65)
+    mesh = UsdGeom.Mesh.Get(stage,path)
+    if not mesh:
+        mesh = UsdGeom.Mesh.Define(stage,path)
+        mesh.CreateSubdivisionSchemeAttr('none')
+        mesh.CreateDoubleSidedAttr(False)
+        mesh.CreateDisplayColorAttr([color])
+        UsdGeom.PrimvarsAPI(mesh).CreatePrimvar('doNotCastShadows',Sdf.ValueTypeNames.Bool).Set(True)
+        material = UsdShade.Material.Define(stage,path+'/Light')
+        shader = UsdShade.Shader.Define(stage,path+'/Light/Surface')
+        shader.CreateIdAttr('UsdPreviewSurface')
+        shader.CreateInput('diffuseColor',Sdf.ValueTypeNames.Color3f).Set(color*.28)
+        shader.CreateInput('emissiveColor',Sdf.ValueTypeNames.Color3f).Set(color)
+        shader.CreateInput('roughness',Sdf.ValueTypeNames.Float).Set(1.)
+        material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(),'surface')
+        UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
+    elif mesh.GetDisplayColorAttr().Get()[0] != color:
+        mesh.GetDisplayColorAttr().Set([color])
+        shader = UsdShade.Shader.Get(stage,path+'/Light/Surface')
+        shader.GetInput('diffuseColor').Set(color*.28)
+        shader.GetInput('emissiveColor').Set(color)
+    points = Vt.Vec3fArray.FromNumpy(vertices)
+    extent = UsdGeom.PointBased.ComputeExtent(points)
+    with Sdf.ChangeBlock():
+        mesh.GetPointsAttr().Set(points)
+        mesh.GetExtentAttr().Set(extent)
+        mesh.GetFaceVertexCountsAttr().Set(Vt.IntArray.FromNumpy(np.full(len(indices)//4,4,dtype=np.int32)))
+        mesh.GetFaceVertexIndicesAttr().Set(Vt.IntArray.FromNumpy(indices))
 
 
 def mask_demo_numbers(layer):
@@ -41,6 +156,9 @@ class Box:
     height: float
     proto: int
     real: bool
+    model: str = ''
+    number: str = field(default='', repr=False)
+    owner_code: str = field(default='', repr=False)
 
     @property
     def top(self):
@@ -63,7 +181,7 @@ def _size(row, bay):
 
 
 def _scale(box):
-    return (1., box.length/(SHORT if box.proto < 6 else LONG), box.height/HEIGHT)
+    return (1., box.length/model_length(box), box.height/HEIGHT)
 
 
 @dataclass
@@ -95,6 +213,9 @@ class _Yard:
         # PortLod appends a display-only copy of the palette at runtime.
         # Box.proto stays canonical, including when a lift references a box.
         self.lod_offset = 0
+        self.distant = len(self.names)
+        self.models = {}
+        self.numbers = StockNumbers(self)
         # Measured trolley stops run from R6 (near truck lane) to R1 (far).
         self.lanes = {6-i: self.inverse.Transform(p)[0] for i, p in enumerate(
             record.GetAttribute('iecs:stackRowCenters').Get())}
@@ -103,8 +224,31 @@ class _Yard:
         self.boxes = {}
         self.removed = set()
         self.hidden = set(inst.GetInvisibleIdsAttr().Get() or ())
-        for slot, point, proto in zip(inst.GetIdsAttr().Get(), inst.GetPositionsAttr().Get(),
-                                      inst.GetProtoIndicesAttr().Get()):
+        self.level_limit = 9
+        self.synced = False
+        self.focus_bay = None
+        self.focus_slot = None
+        self.focus_lane = 0
+        self.overhead = False
+        self.display_revision = 0
+        self.cutaway = set()
+        # The baked demonstrator counts lanes from the opposite edge. Map by
+        # surveyed centre once, before any live IECS inventory is applied.
+        ids = inst.GetIdsAttr().Get()
+        positions = inst.GetPositionsAttr().Get()
+        slots = []
+        for slot, point in zip(ids, positions):
+            lane = min(self.lanes, key=lambda n: abs(self.lanes[n] - point[0]))
+            slots.append(slot // 100 * 100 + lane * 10 + slot % 10)
+        if len(set(slots))==len(ids) and slots!=list(ids):
+            remap = dict(zip(ids,slots))
+            self.hidden = {remap.get(s,s) for s in self.hidden}
+            inst.GetIdsAttr().Set(Vt.Int64Array(slots))
+            if self.hidden:
+                inst.GetInvisibleIdsAttr().Set(Vt.Int64Array(sorted(self.hidden)))
+        else:
+            slots = ids
+        for slot, point, proto in zip(slots,positions,inst.GetProtoIndicesAttr().Get()):
             x, y, z = self.matrix.Transform(Gf.Vec3d(point))
             self.boxes[slot] = Box(self.block, slot, '', x, y, z, self.yaw,
                                    SHORT if proto < 6 else LONG, HEIGHT, proto, False)
@@ -120,6 +264,13 @@ class _Yard:
 
     def at(self, bay, lane):
         return self.matrix.Transform(Gf.Vec3d(self.lanes[lane], self.bays[bay], 0))
+
+    def perimeter(self):
+        # The bay centres include both 20 ft and overlapping 40 ft addresses.
+        x0, x1 = min(self.lanes.values())-2., max(self.lanes.values())+2.
+        y0, y1 = min(self.bays.values())-4., max(self.bays.values())+4.
+        return [self.matrix.Transform(Gf.Vec3d(x, y, .38))
+                for x, y in ((x0,y0),(x0,y1),(x1,y1),(x1,y0))]
 
     def inventory(self, rows):
         slots = {}
@@ -144,19 +295,89 @@ class _Yard:
             prior = self.boxes.get(slot)
             same = (prior and prior.length == length and slot not in self.hidden
                     and (prior.id == identity or (not prior.real and not prior.id)))
+            number = str(row.get('number') or '').strip().upper()
             boxes[slot] = Box(self.block, slot, identity, x, y, bottom, prior.yaw if same else self.yaw,
-                              length, height, proto, True)
+                              length, height, proto, True, model_for(row,length),
+                              number if re.fullmatch('[A-Z]{4}[0-9]{7}',number) else '',
+                              owner_code=str(row.get('ownerCode') or '').strip().upper())
         return boxes
+
+    def _visible_slot(self, slot):
+        return slot not in self.hidden and (slot//100 == self.focus_bay or slot%10 <= self.level_limit)
+
+    def _is_frame(self, slot):
+        # A row filter includes the centre bay and keeps that row solid
+        # throughout the selected neighbourhood.
+        bay = slot // 100
+        if self.focus_lane:
+            return (bay == self.focus_bay or bay in self.cutaway) and slot//10%10 != self.focus_lane
+        return bay in self.cutaway
+
+    def in_view(self, slot):
+        return self._visible_slot(slot) and not self._is_frame(slot)
+
+    def bay_boxes(self, bay):
+        # At most 54 lookups. No USD access from the HTTP thread.
+        boxes, hidden = self.boxes, self.hidden.copy()
+        for lane in sorted(self.lanes):
+            for level in range(1, 10):
+                slot = bay*100 + lane*10 + level
+                if slot in boxes and slot not in hidden:
+                    yield boxes[slot]
+
+    def bay_envelope(self, boxes):
+        # Fit in the surveyed local frame. Y follows the container length.
+        # An outer row may be empty, and the longest box need not be on top.
+        bounds = []
+        for box in boxes:
+            x,y,z = self.inverse.Transform(Gf.Vec3d(box.x,box.y,box.bottom))
+            bounds.append((x-WIDTH/2, x+WIDTH/2, y-box.length/2, y+box.length/2, z, z+box.height))
+        if not bounds:
+            return []
+        x0,x1,y0,y1,z0,z1 = [(min if i%2==0 else max)(values)
+                             for i,values in enumerate(zip(*bounds))]
+        return _edges([self.matrix.Transform(Gf.Vec3d(x,y,z))
+                       for z in (z0+.035,z1+.035) for y in (y0,y1) for x in (x0,x1)])
+
+    def wire_slot(self, slot):
+        return self._visible_slot(slot) and self._is_frame(slot)
+
+    def invisible(self):
+        # Viewing a slice must never change the stack used by the spreader.
+        self.display_revision += 1
+        self.cutaway = set()
+        if self.focus_bay is not None:
+            # Use surveyed centres, regardless of short/long bay numbering.
+            # At an end of a block, fill any missing neighbours from the other side.
+            center = self.bays[self.focus_bay]
+            per_side = 3 if self.focus_slot is not None else 2
+            occupied = {s//100 for s in self.boxes if s not in self.hidden and s//100 in self.bays}
+            adjacent = sorted(occupied-{self.focus_bay}, key=lambda b:abs(self.bays[b]-center))
+            for side in (-1, 1):
+                self.cutaway.update([b for b in adjacent if (self.bays[b]-center)*side > 0][:per_side])
+            missing = 2*per_side-len(self.cutaway)
+            if missing:
+                self.cutaway.update([b for b in adjacent if b not in self.cutaway][:missing])
+        hidden = self.hidden
+        if self.focus_bay is not None or self.level_limit != 9:
+            hidden = hidden | {s for s in self.boxes if not self.in_view(s)}
+        self.numbers.hide(hidden)
+        return Vt.Int64Array(sorted(hidden))
+
+    def display_index(self, box, far=False):
+        return self.models.get(box.model, box.proto + (self.distant if far else 0))
 
     def publish(self):
         self._index_ends()
+        prepare_models(self)
+        self.numbers.publish(self)
         points, scales, indices, reversed_slots = [], [], [], []
         for box in self.boxes.values():
             if box.yaw != self.yaw:
                 reversed_slots.append(len(points))
             points.append(Gf.Vec3f(self.inverse.Transform(Gf.Vec3d(box.x, box.y, box.bottom))))
             scales.append(Gf.Vec3f(*_scale(box)))
-            indices.append(box.proto + self.lod_offset)
+            indices.append(self.display_index(box, self.lod_offset))
         # The original mock stacks are shorter and their extent omits end bays.
         # Keep culling correct even when the block has just become empty.
         extent = [Gf.Vec3f(min(self.lanes.values())-1.25, min(self.bays.values())-7, 0),
@@ -167,7 +388,7 @@ class _Yard:
                  (inst.GetProtoIndicesAttr(), Vt.IntArray(indices)),
                  (inst.GetScalesAttr(), Vt.Vec3fArray(scales)),
                  (inst.GetIdsAttr(), Vt.Int64Array(list(self.boxes))),
-                 (inst.GetInvisibleIdsAttr(), Vt.Int64Array(sorted(self.hidden)))]
+                 (inst.GetInvisibleIdsAttr(), self.invisible())]
         # A single reversed box must not rotate its shared prototype. Clear
         # the previous per-instance rotations when the last one leaves.
         orientations = inst.GetOrientationsAttr()
@@ -193,6 +414,14 @@ class YardStacks:
             mask_demo_numbers(self.layer)
         stage.GetSessionLayer().subLayerPaths.insert(0, self.layer.identifier)
         self.yards = {}
+        self.level_limit = 9
+        self.focus_yard = None
+        self.bay_marks = None
+        self.context_shape = None
+        self.outlined = None
+        self.yard_marks = (frozenset(), '', ())
+        self.signs = None
+        self.pulse = YardPulse()
         self.held = {}
         self.transferred = set()
         self.poses = {}
@@ -208,7 +437,8 @@ class YardStacks:
                 continue
             if not record.GetAttribute('iecs:stackRowCenters').Get():
                 continue
-            yard = _Yard(UsdGeom.PointInstancer(prim), record, cache)
+            with Usd.EditContext(stage, self.layer):
+                yard = _Yard(UsdGeom.PointInstancer(prim), record, cache)
             self.yards[yard.block] = yard
             for box in yard.boxes.values():
                 if box.slot not in yard.hidden:
@@ -275,6 +505,7 @@ class YardStacks:
         for box in yard.boxes.values():
             self._cell(box).discard(box)
         yard.boxes, yard.hidden = boxes, hidden
+        yard.synced = True
         for slot, box in boxes.items():
             if slot not in hidden:
                 self._cell(box).add(box)
@@ -305,6 +536,170 @@ class YardStacks:
                 top, hit = box.top, box
         return top, hit
 
+    def show_levels(self, limit):
+        if limit == self.level_limit:
+            return
+        with Usd.EditContext(self.stage, self.layer), Sdf.ChangeBlock():
+            for yard in self.yards.values():
+                yard.level_limit = limit
+                yard.inst.GetInvisibleIdsAttr().Set(yard.invisible())
+        self.level_limit = limit
+
+    def stock_number(self, location):
+        yard = self.yards.get(location[:2])
+        if not yard or not location[2:].isdigit():
+            return ''
+        slot = int(location[2:])
+        box = yard.boxes.get(slot)
+        return box.number if box and slot not in yard.hidden else ''
+
+    def bay_section(self, location):
+        yard = self.yards.get(location[:2])
+        bay = int(location[2:4])
+        if not yard or bay not in yard.bays or (len(location)>4 and int(location[4]) not in yard.lanes):
+            return None
+        lanes = {}
+        measured = yard.synced
+        for box in yard.bay_boxes(bay):
+            lanes.setdefault(str(box.slot//10 % 10), []).append(box.slot % 10)
+            measured = measured and box.real
+        return dict(block=yard.block, bay=location[2:4], lanes=lanes, measured=measured)
+
+    def show_bay(self, yard=None, bay=None, slot=None, *, overhead=False, lane=0):
+        previous = self.focus_yard
+        change = previous is not yard or (yard and (yard.focus_bay!=bay or yard.focus_lane!=lane
+                  or (yard.focus_slot is None)!=(slot is None)))
+        if yard:
+            yard.focus_bay, yard.focus_slot, yard.overhead = bay, slot, overhead
+            yard.focus_lane = lane
+        if change:
+            with Usd.EditContext(self.stage, self.layer), Sdf.ChangeBlock():
+                if previous and previous is not yard:
+                    previous.focus_bay = previous.focus_slot = None
+                    previous.focus_lane = 0
+                    previous.overhead = False
+                    previous.inst.GetInvisibleIdsAttr().Set(previous.invisible())
+                if yard:
+                    yard.inst.GetInvisibleIdsAttr().Set(yard.invisible())
+            self.focus_yard = yard
+        # Rebuild only when visibility or stock changed, including lifts and
+        # landings without a new click. Never insert outlines into stock.
+        marks = (yard, yard.display_revision, slot is None, overhead) if yard else None
+        if marks == self.bay_marks:
+            return
+        with Usd.EditContext(self.stage, self.layer):
+            if not marks:
+                self.stage.RemovePrim(BAY_OUTLINES)
+                self.context_shape = None
+            else:
+                bays = yard.cutaway | {bay} if lane else yard.cutaway
+                boxes = [box for b in sorted(bays) for box in yard.bay_boxes(b)
+                         if yard.wire_slot(box.slot)]
+                if overhead:
+                    # bay_boxes visits tiers bottom-up. Only the highest visible
+                    # footprint of each stack can be picked from directly above.
+                    boxes = list({box.slot//10:box for box in boxes}.values())
+                shape = (overhead,bool(lane),_frame_shape(boxes))
+                if shape!=self.context_shape:
+                    _context_mesh(self.stage,boxes,overhead,white=bool(lane))
+                    self.context_shape = shape
+                bounds = BAY_OUTLINES+'/Bounds'
+                envelope = yard.bay_envelope(yard.bay_boxes(bay)) if slot is None else []
+                if envelope:
+                    _outline(self.stage, bounds, envelope, (1.1,3.2,3.8), .22)
+                elif self.stage.GetPrimAtPath(bounds):
+                    self.stage.RemovePrim(bounds)
+        self.bay_marks = marks
+
+    def outline_yards(self, blocks=frozenset(), selected='', signs=()):
+        """One batch per colour, in the same reversible layer as the stock."""
+        marks = blocks, selected, signs
+        if self.yard_marks == marks:
+            return
+        with Usd.EditContext(self.stage, self.layer):
+            self.pulse = YardPulse()
+            if self.signs:
+                self.signs.restore_numbers()
+            self.signs = None
+            self.stage.RemovePrim(YARD_OUTLINES)
+            if signs:
+                self.signs = YardSigns(self.stage, YARD_OUTLINES+'/Signs', self.yards, signs, self.pulse)
+            masks = dict(signs)
+            for name, keys in (('Areas', blocks-{selected}), ('Focus', [selected])):
+                batches = defaultdict(list)
+                for key in sorted(keys):
+                    if key in self.yards:
+                        ring = self.yards[key].perimeter()
+                        colors = yard_colors(masks.get(key,0)) or (GREEN,)
+                        for index, point in enumerate(ring):
+                            step = (point-ring[index-1])/len(colors)
+                            for i,rgb in enumerate(colors):
+                                batches[rgb].extend((ring[index-1]+step*i,ring[index-1]+step*(i+1)))
+                for i,(rgb,points) in enumerate(batches.items()):
+                    color = linear(rgb)
+                    path = YARD_OUTLINES+'/'+name+('_'+rgb if i else '')
+                    shader = _outline(self.stage, path, points, color, .82 if name=='Focus' else .65)
+                    self.pulse.add(shader,color)
+        self.yard_marks = marks
+
+    def animate_yard_marks(self, camera, now, *, steady=False):
+        if not self.pulse.channels or now < self.pulse.next_tick:
+            return
+        with Usd.EditContext(self.stage, self.layer):
+            self.pulse.update(now,steady=steady)
+            if self.signs:
+                self.signs.orient(camera)
+
+    def highlight(self, location):
+        """Trace only the visible box at this slot, including high-cube and 45 ft boxes."""
+        yard = self.yards.get(location[:2]) if location else None
+        box = None
+        if yard:
+            slot = int(location[2:])
+            if yard.in_view(slot):
+                box = yard.boxes.get(slot)
+        if box is self.outlined:
+            return
+        if box and self.outlined and box_corners(box)==box_corners(self.outlined):
+            self.outlined = box
+            return
+        with Usd.EditContext(self.stage, self.layer):
+            if not box:
+                self.stage.RemovePrim(OUTLINE)
+            else:
+                points = _box_edges(box)
+                curves = UsdGeom.BasisCurves.Get(self.stage,OUTLINE)
+                if curves:
+                    curves.GetPointsAttr().Set(points)
+                else:
+                    _outline(self.stage, OUTLINE, points, (3.,.68,.025), .105)
+        self.outlined = box
+
+    def hit_slot(self, path, point):
+        if path == OUTLINE and self.outlined:
+            box = self.outlined
+            return dict(block=box.block,bay=box.slot//100,row=box.slot//10%10,level=box.slot%10,
+                        measured=box.real)
+        wire = path == BAY_FRAMES
+        if point is None or not (wire or path.startswith((YARD_POPULATION+'/', MODELS, NUMBERS))):
+            return None
+        x,y,z = map(float,point)
+        matches = []
+        for box in self._near(x,y,8):
+            yard = self.yards[box.block]
+            if not box.bottom-.06 <= z <= box.top+.06 or not (yard.wire_slot(box.slot) if wire else yard.in_view(box.slot)):
+                continue
+            angle = math.radians(box.yaw or 0)
+            c,s = math.cos(angle),math.sin(angle)
+            dx,dy = x-box.x,y-box.y
+            if abs(dx*c+dy*s) <= box.length/2+.06 and abs(dy*c-dx*s) <= WIDTH/2+.06:
+                matches.append(box)
+        if not matches:
+            return None
+        box = min(matches,key=lambda b:abs(z-b.top))
+        return dict(block=box.block,bay=box.slot//100,row=box.slot//10%10,level=box.slot%10,
+                    measured=box.real)
+
     def nearest(self, x, y, yaw, length=None):
         angle = math.radians(yaw)
         c, s = math.cos(angle), math.sin(angle)
@@ -331,7 +726,7 @@ class YardStacks:
         yard.hidden.add(box.slot)
         self._cell(box).discard(box)
         with Usd.EditContext(self.stage, self.layer):
-            yard.inst.GetInvisibleIdsAttr().Set(Vt.Int64Array(sorted(yard.hidden)))
+            yard.inst.GetInvisibleIdsAttr().Set(yard.invisible())
         self.held[box] = None
         return True
 
@@ -400,9 +795,11 @@ class YardStacks:
                     # Preserve the yard rendering path, including per-yard
                     # prototype overrides, material subsets, UVs and door end.
                     # Only this single instance moves, not the block's array.
-                    source = yard.inst.GetPrototypesRel().GetTargets()[box.proto]
-                    cargo = UsdGeom.Mesh.Define(self.stage, path+'/CAD').GetPrim()
+                    source = yard.inst.GetPrototypesRel().GetTargets()[yard.display_index(box)]
+                    schema = UsdGeom.Xform if box.model in yard.models else UsdGeom.Mesh
+                    cargo = schema.Define(self.stage, path+'/CAD').GetPrim()
                     cargo.GetReferences().AddInternalReference(source)
+                    print_load(self.stage, path+'/CAD', yard, box)
                     root.GetPrototypesRel().SetTargets([cargo.GetPath()])
                     root.CreateIdsAttr([box.slot])
                     root.CreateProtoIndicesAttr([0])
@@ -456,7 +853,7 @@ class YardStacks:
                     yard.hidden.remove(slot)
                     self._cell(source).add(source)
                     with Usd.EditContext(self.stage, self.layer):
-                        yard.inst.GetInvisibleIdsAttr().Set(Vt.Int64Array(sorted(yard.hidden)))
+                        yard.inst.GetInvisibleIdsAttr().Set(yard.invisible())
 
     def place(self, box, x, y, yaw, bottom):
         """Snap a landed load to its measured bay and row until the next refresh."""

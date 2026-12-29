@@ -4,6 +4,7 @@ import http.client
 import json
 import re
 import time
+from datetime import datetime, timedelta, timezone
 
 if __package__:
     from .iecs_quay_tasks import query_failure, query_iecs
@@ -18,7 +19,8 @@ ACTIVE = 'getAllQuayCraneTask'
 TASKS = 'getQuayCraneTask'
 FIELDS = ('vslCnname', 'vesselEnName', 'vslEnname', 'vbtAbthdt', 'vbtAdptdt', 'vbtAbthdirect',
           'vbtAstpst', 'vbtAedpst', 'shipLength', 'shipWidth', 'vslDeckmaxtiers', 'vslDeckmaxrows',
-          'vslHatchmaxtiers', 'vslHatchmaxrows', 'scdIvoyage', 'scdEvoyage', 'scheduleId', 'bayNum')
+          'vslHatchmaxtiers', 'vslHatchmaxrows', 'scdIvoyage', 'scdEvoyage', 'scheduleId', 'bayNum',
+          'vslVtpcode','vesselType','vbtAbthno','berthNo','actuaInOutFlag','actualInOutFlag','berthStatus')
 STATES = {'C':'完成', 'D':'删除', 'H':'暂停', 'P':'等待', 'T':'已配集卡', 'L':'已装车',
           'B':'暂放岸边', 'RC':'退箱完成', 'O':'外集卡已出场', 'R':'待退箱'}
 LIFT_TTL_MS = 90_000  # One 60 s active-task poll plus scheduling slack.
@@ -46,6 +48,30 @@ def slot(value, size, deck=None):
         return None
     feet = str(size or '')[:2]
     return dict(bay=bay, row=row, tier=tier, size=int(feet) if feet in ('20','40','45') else (20 if bay%2 else 40))
+
+
+def _box_traits(record):
+    """Keep recognised attributes only. A missing flag does not mean false."""
+    kind = norm(record.get('vpcType') or record.get('containerType') or record.get('vpcSize'))
+    iso = norm(record.get('isoCd') or record.get('vpcIsoCd'))
+    family = {'GP':'gp','DC':'gp','RF':'cold','RH':'cold','TK':'tank','OT':'frame',
+              'FR':'frame','FL':'frame','HC':'high','HQ':'high'}.get(kind[-2:])
+    if not family and re.fullmatch(r'[A-Z0-9]{4}', iso):
+        family = {'G':'gp','R':'cold','T':'tank','U':'frame','P':'frame'}.get(iso[2])
+    traits = {}
+    if family:
+        for k in ('gp','cold','tank','frame'):
+            traits[k] = family == k
+    for key, field in (('danger','dangerFlag'),('cold','reeferFlag'),('frame','overLimitFlag')):
+        flag = norm(record.get(field))
+        if flag in ('Y','1','N','0'):
+            traits[key] = traits.get(key,False) or flag in ('Y','1')
+    if kind.endswith('DG'):
+        traits['danger'] = True
+    empty = norm(record.get('efFg') or record.get('vpcEffg'))
+    if empty in ('E','F','1','2'):
+        traits['empty'] = empty in ('E','1')
+    return traits
 
 
 def task_summary(info, tasks):
@@ -170,6 +196,57 @@ def _reserve_deck(aboard, planned, confirmed, protected):
     return conflicts
 
 
+def _move_seconds(task):
+    """Use the same generation-to-completion interval as the QC move report."""
+    def stamp(value):
+        if re.fullmatch(r'[0-9]{13}', str(value)):
+            return int(value)
+        dt = datetime.fromisoformat(str(value))
+        if not dt.tzinfo:
+            dt = dt.replace(tzinfo=timezone(timedelta(hours=8)))
+        return round(dt.timestamp() * 1000)
+    try:
+        elapsed = stamp(task.get('oisCompletionTime')) - stamp(task.get('oisGentm'))
+        if 0 <= elapsed <= 86400000:
+            return elapsed // 1000
+    except (ValueError, OverflowError, OSError):
+        pass
+
+
+def _bay_moves(vessel, changes, picture):
+    # A discharge target is on land. Only a unique inbound position can
+    # substitute for a missing vessel location. Identities stay in this worker.
+    inbound, positions = {}, {}
+    for box in picture or ():
+        ident = norm(box.get('cntrNo'))
+        if not ident or norm(box.get('voyIefg')) not in ('', 'I'):
+            continue
+        pos = slot(box.get('vpcLocation'), box.get('vpcSize'), box.get('onDeckFlag'))
+        if pos:
+            position = pos['bay'], pos['row'], pos['tier']
+            if position in positions:
+                inbound[positions[position]] = None
+                pos = None
+            positions[position] = ident
+        inbound[ident] = None if ident in inbound else pos
+    moves = {}
+    for job in changes:
+        if not matches(job, vessel) or job.get('oisOpstatus') in ('D','RC','R'):
+            continue
+        load = job['soaTaskType'] == 'LOAD'
+        pos = slot(job.get('oisToloc') if load else job.get('oisVlocation'), job.get('containerSize'))
+        if not load and not pos:
+            pos = inbound.get(norm(job.get('containerNo')))
+        if not pos:
+            continue
+        key = (pos['bay'], pos['row'], pos['tier'], 'LOAD' if load else 'DSCH')
+        done = job.get('oisOpstatus') == 'C'
+        seconds = _move_seconds(job) if done else None
+        if key not in moves or (done and (seconds is not None or not moves[key][0])):
+            moves[key] = (done,seconds)
+    return [list(key + moves[key]) for key in sorted(moves)]
+
+
 def compose(vessel, structure, picture, tasks, history=(), *, lift_tasks=None, picture_fresh=True):
     """Do not treat structural capacity, inbound positions and LOAD targets alike."""
     info = {k:vessel[k] for k in FIELDS if vessel.get(k) is not None}
@@ -178,10 +255,17 @@ def compose(vessel, structure, picture, tasks, history=(), *, lift_tasks=None, p
     info['status'] = '在泊'
     if tasks is not None:
         task_summary(info, tasks)
+        if not (info.get('vslVtpcode') or info.get('vesselType')):
+            kinds = {norm(t.get('vslVtpcode')) for t in tasks if matches(t,vessel)} & {'BAR','FCS'}
+            if len(kinds)==1:
+                info['vslVtpcode'] = kinds.pop()
     aboard, planned = {}, {}
     changes = [*history, *(tasks or ())]
     if lift_tasks is None:
         lift_tasks = tasks or ()
+    # Per-call executing work, independent of whether a slot can be drawn.
+    info['quayOps'] = {t['machNo']: t['soaTaskType'] for t in lift_tasks
+                       if _executing(t) and matches(t, vessel)}
     info['liftHints'] = _lift_hints(vessel, lift_tasks, picture if picture_fresh else None, changes)
     unloaded = {norm(t['containerNo']) for t in changes if t.get('containerNo')
                 and t['soaTaskType']=='DSCH' and t.get('oisOpstatus') in ('C','L')}
@@ -201,6 +285,8 @@ def compose(vessel, structure, picture, tasks, history=(), *, lift_tasks=None, p
         elif key(p) in aboard:
             repeats += 1
         else:
+            if traits := _box_traits(box):
+                p['traits'] = traits
             aboard[key(p)] = p
         if p and (norm(box.get('cntrNo')) in protected_ids or norm(box.get('voyIefg')) != 'I'):
             protected.add(key(p))
@@ -213,6 +299,8 @@ def compose(vessel, structure, picture, tasks, history=(), *, lift_tasks=None, p
         pos = key(p)
         if task.get('oisOpstatus') == 'C':
             confirmed.add(pos)
+            if traits := _box_traits(task):
+                p['traits'] = traits
             if p['tier'] >= 82:
                 # Distinguish a completed deck move from the inbound picture.
                 # Never copy task IDs, container numbers or the whole job.
@@ -249,7 +337,8 @@ def compose(vessel, structure, picture, tasks, history=(), *, lift_tasks=None, p
     data = dict(slots=[aboard[k] for k in sorted(aboard)],
                 plannedSlots=[planned[k] for k in sorted(planned.keys()-aboard.keys())], structure=bays)
     version = hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()[:16]
-    return dict(data, info=info, layoutVersion=version)
+    return dict(data, info=info, layoutVersion=version,
+                bayMoves=_bay_moves(vessel, changes, picture if picture_fresh else None))
 
 
 class VesselFeed:

@@ -84,8 +84,11 @@ VIEWER_HEAD = """
     }
   }
 </script>
-<link rel="stylesheet" href="/static/smartport-agent.css?v=41">
-<script type="module" src="/static/smartport-session.js?v=33"></script>
+<link rel="stylesheet" href="/static/smartport-agent.css?v=44">
+<link rel="stylesheet" href="/static/smartport-hdt.css?v=26">
+<link rel="stylesheet" href="/static/smartport-hdt-realtime.css?v=2">
+<link rel="stylesheet" href="/static/smartport-hdt-tablet.css?v=5">
+<script type="module" src="/static/smartport-session.js?v=73"></script>
 <link rel="stylesheet" href="/static/smartport-iecs.css?v=11">
 <link rel="stylesheet" href="/static/smartport-aiv.css?v=1">
 <script type="module" src="/static/smartport-aiv-scale-map.js?v=1"></script>
@@ -96,8 +99,8 @@ VIEWER_HEAD = """
 <script type="module" src="/static/smartport-iecs.js?v=23"></script>
 <link rel="stylesheet" href="/static/smartport-sim.css?v=4">
 <script type="module" src="/static/smartport-sim.js?v=19"></script>
-<script type="module" src="/static/smartport-agent.js?v=32"></script>
-<script type="module" src="/static/smartport-navigation.js?v=34"></script>
+<script type="module" src="/static/smartport-agent.js?v=33"></script>
+<script type="module" src="/static/smartport-navigation.js?v=46"></script>
 <script type="module" src="/static/smartport-cinema.js?v=2"></script>
 <script type="module" src="/static/smartport-driver.js?v=7"></script>
 <script type="module" src="/static/smartport-rtg-driver.js?v=11"></script>
@@ -221,6 +224,11 @@ def install_viewer_page(web_root: Path) -> Path:
         temporary.replace(index)
     assets = Path(__file__).resolve().parents[1] / "web"
     for name in ("smartport-agent.js", "smartport-agent.css", "smartport-panel-drag.js", "smartport-sts-statistics.js", "smartport-navigation.js", "smartport-roam.js", "smartport-device-map.js", "smartport-map-controls.js", "smartport-port-basemap.json", "smartport-session.js", "smartport-speech.js", "smartport-recorder.js", "smartport-cinema.js"):
+        (web_root / name).write_bytes((assets / name).read_bytes())
+    for name in ("smartport-touch.js", "smartport-hdt-art.js", "smartport-hdt-tablet.css", "smartport-hdt.css", "smartport-hdt.js", "smartport-hdt-analysis.js", "smartport-hdt-realtime.js",
+                 "smartport-hdt-realtime.css", "smartport-hdt-ships.js", "smartport-hdt-yard.js", "smartport-hdt-trucks.js",
+                 "smartport-hdt-vehicles.js", "smartport-hdt-quay.js", "smartport-hdt-ship-bays.js", "smartport-hdt-eta.js",
+                 "smartport-hdt-ship-3d.js", "smartport-hdt-hull.bin", "smartport-hdt-rtg.js"):
         (web_root / name).write_bytes((assets / name).read_bytes())
     return index
 

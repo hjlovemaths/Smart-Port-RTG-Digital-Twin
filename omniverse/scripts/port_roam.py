@@ -86,14 +86,13 @@ class PortRoam:
         self.deadline = 0.
 
     def _leave_in_place(self):
-        # The standard orbit controller adopts cameras at or above 2 m
-        # with a downward pitch. Keep the bearing and avoid its reset pose.
-        if self.pose and str(self.viewport.camera_path) == self.path:
+        # The orbit controller can adopt an upward-looking ground camera,
+        # but still requires at least two metres of elevation.
+        if self.pose and str(self.viewport.camera_path) == self.path and self.pose.eye[2] < 2.01:
             p = self.pose
-            if p.eye[2] < 2.01 or p.pitch > -2.:
-                eye = Gf.Vec3d(p.eye[0],p.eye[1],max(p.eye[2],2.01))
-                self.pose = Pose(eye,p.yaw,min(p.pitch,-2.),p.distance,p.focal)
-                self._write()
+            eye = Gf.Vec3d(p.eye[0],p.eye[1],2.01)
+            self.pose = Pose(eye,p.yaw,p.pitch,p.distance,p.focal)
+            self._write()
         self._release()
 
     @property
@@ -149,7 +148,8 @@ class PortRoam:
             self.viewport.camera_path = self.path
 
     def _enter(self, data, session, now):
-        pose = Pose.read(self.stage, str(self.viewport.camera_path))
+        source = str(self.viewport.camera_path)
+        pose = Pose.read(self.stage, source)
         destination = None
         mode = data.get('mode','fly')
         if mode == 'walk':
@@ -185,6 +185,21 @@ class PortRoam:
                 self.pose = destination
             else:
                 self.flight = Flight(pose,destination)
+        # Retain the source framing on keyboard takeover. Yard and truck
+        # cameras shift their lens to fit the scene above the bottom panel.
+        height, offset_x, offset_y = 20.25, 0., 0.
+        if mode=='fly' and data['op']=='enter':
+            camera = UsdGeom.Camera.Get(self.stage, source)
+            scale = 36. / max(.001, camera.GetHorizontalApertureAttr().Get())
+            height = camera.GetVerticalApertureAttr().Get() * scale
+            offset_x = camera.GetHorizontalApertureOffsetAttr().Get() * scale
+            offset_y = camera.GetVerticalApertureOffsetAttr().Get() * scale
+        if self.camera is None:
+            self._create()
+        with Usd.EditContext(self.stage,self.stage.GetSessionLayer()), Sdf.ChangeBlock():
+            self.camera.GetVerticalApertureAttr().Set(height)
+            self.camera.GetHorizontalApertureOffsetAttr().Set(offset_x)
+            self.camera.GetVerticalApertureOffsetAttr().Set(offset_y)
         self._write()
 
     def _command(self, data, session, received, now):
@@ -224,8 +239,10 @@ class PortRoam:
         steps = max(1,math.ceil(math.hypot(*delta[:2])/.8)) if min(z,z+delta[2]) < 60. else 1
         dx,dy,dz = delta/steps
         for _ in range(steps):
-            nx = clamp(x+dx,left-1100.,right+1100.)
-            ny = clamp(y+dy,bottom-1100.,top+1100.)
+            # An overview may start beyond the normal flight envelope.
+            # Allow movement back inside without snapping to the boundary.
+            nx = clamp(x+dx,min(x,left-1100.),max(x,right+1100.))
+            ny = clamp(y+dy,min(y,bottom-1100.),max(y,top+1100.))
             floor = self.surface.floor(nx,ny) + EYE_HEIGHT
             if z+dz < 60.:
                 floor = max(floor,self.surface.flight_floor(nx,ny)+.65)
@@ -234,7 +251,7 @@ class PortRoam:
                     dx = dy = 0.
                     nx,ny = x,y
                     floor = max(self.surface.floor(x,y)+EYE_HEIGHT, self.surface.flight_floor(x,y)+.65)
-            nz = clamp(z+dz,floor,1800.)
+            nz = clamp(z+dz,floor,max(z,1800.))
             # Looking down while travelling forward naturally levels out at
             # ground clearance. Do not report a wall while still advancing.
             self.blocked |= (nx != x+dx or ny != y+dy or

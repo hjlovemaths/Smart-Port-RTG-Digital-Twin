@@ -12,6 +12,14 @@ const browser = [process.env.SMARTPORT_TEST_BROWSER,
 ].find(p=>p && fs.existsSync(p));
 
 function mockApi() {
+  const monitor=document.createElement('div');
+  monitor.id='port-monitor';
+  monitor.hdt={agentAction:async command=>{
+    document.body.dataset.slot=command.slot;
+    document.body.dataset.moves=String(Number(document.body.dataset.moves||0)+1);
+    return '已定位到 '+command.box+'，12 堆 07 贝 3 排 3 层。';
+  }};
+  document.body.append(monitor);
   const state={chat:[],busy:false,production_reports:[['场桥任务汇总','RTG 任务统计']]};
   const base={view:'dataset',production:true,source:'生产监视 · getAllRTGTask',summary:'共 2 条任务。',
     input_rows:2,rows:[['H220',2]],columns:['设备','条数'],unit:'条',
@@ -20,7 +28,14 @@ function mockApi() {
   window.fetch=async (url,opts)=>{
     let body=state;
     if(url.endsWith('/send')) {
-      document.body.dataset.sent=JSON.parse(opts.body).text;
+      const {text,previousBox}=JSON.parse(opts.body);
+      document.body.dataset.sent=text;
+      if(text.includes('聚焦') || text.includes('只查')){
+        const box=previousBox||'TCKU7341695';
+        document.body.dataset.previous=previousBox||'';
+        return {ok:true,json:async()=>({accepted:true,port:{text:box+' 在 120733。',box,
+          action:text.includes('聚焦')?{kind:'box',slot:'120733',box}:undefined}})};
+      }
       state.sts_analysis='v0';
       body={accepted:true};
     }
@@ -36,10 +51,18 @@ async function exercise() {
   const get=s=>document.querySelector(s), wait=ms=>new Promise(r=>setTimeout(r,ms)), result={};
   try {
     await wait(120);
-    const menu=get('.agent-report-menu');
-    result.visible=!menu.hidden;
-    menu.selectedIndex=1;
-    menu.dispatchEvent(new Event('change'));
+    result.clean=!get('.agent-report-menu') && get('.agent-dataset-button').hidden && !!get('#web-agent-open');
+    const input=get('#web-agent-input');
+    input.value='只查 TCKU7341695 在哪';
+    get('#web-agent form').requestSubmit();
+    await wait(85);
+    result.query=get('.conversation').textContent.includes('120733') && !document.body.dataset.moves;
+    input.value='聚焦刚才那个箱子';
+    get('#web-agent form').requestSubmit();
+    await wait(85);
+    result.focus=get('.conversation').textContent.includes('12 堆 07 贝 3 排 3 层') &&
+      document.body.dataset.slot==='120733' && document.body.dataset.previous==='TCKU7341695';
+    input.value='RTG 任务统计';
     get('#web-agent form').requestSubmit();
     await wait(120);
     result.sent=document.body.dataset.sent;
@@ -54,11 +77,12 @@ async function exercise() {
     pane.querySelector('.sts-statistics-close').click();
     await wait(800);
     result.closed=pane.hidden;
+    result.moves=document.body.dataset.moves;
   } catch(e){result.error=e.stack;}
   get('#result').textContent=encodeURIComponent(JSON.stringify(result));
 }
 
-test('production report selector sends a prompt and displays the summary, pie, chart and table',{skip:!browser},()=>{
+test('Waisi Agent hides the two controls, focuses a box once and opens reports from text',{skip:!browser},()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'port-report-'));
   try{
     const file=path.join(dir,'index.html');
@@ -74,7 +98,8 @@ test('production report selector sends a prompt and displays the summary, pie, c
     const r=JSON.parse(decodeURIComponent(html.match(/<pre id="result">([^<]+)<\/pre>/)[1]));
     assert.equal(r.error,undefined);
     assert.equal(r.sent,'RTG 任务统计');
-    assert.ok(r.visible && r.pie && r.closed);
+    assert.ok(r.clean && r.pie && r.closed,JSON.stringify(r));
+    assert.ok(r.query && r.focus && r.moves==='1',JSON.stringify(r));
     assert.match(r.summary,/2 条任务/);
     assert.match(r.chart,/H220/);
     assert.match(r.detail,/H220/);

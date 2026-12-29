@@ -210,6 +210,43 @@ def offline_panel(panel):
     assert not panel._busy
 
 
+def test_production_box_end_to_end_without_model(offline_panel,monkeypatch):
+    from smartport.agent_panel import agent_api
+    from smartport.agent_panel.web_bridge import AgentWebBridge
+
+    monkeypatch.syspath_prepend(str(SOURCE.parents[4]/'scripts'))
+    panel=offline_panel
+    stamp=time.time()*1000
+    number='TCKU7341695'
+    yard=SimpleNamespace(boxes={733:SimpleNamespace(real=True,number=number)},synced=True,hidden=set(),bays={7:1})
+    stacks=SimpleNamespace(yards={'12':yard},held={},stock_number=Mock(return_value=number))
+    monitor=SimpleNamespace(stacks=stacks,link='subscribed',highlight=None,layouts={'12':dict(updated=stamp)},
+                            yards={'12':dict(updated=stamp)},rows={})
+    panel._web_bridge=SimpleNamespace(port_monitor=monitor)
+    def ask(text):
+        assert AgentWebBridge.execute(panel,'send',{'text':text})['accepted']
+        event=panel._ui_events.get(timeout=3)
+        assert event['kind']=='production_scene'
+        panel._handle_ui_event(event)
+        return panel._chat_lines[-1][1]
+    assert '12 堆 07 贝 3 排 3 层' in ask('只查 TCKU7341695 在哪')
+    assert not monitor.highlight
+    assert '聚焦' in ask('聚焦到刚才那个箱子')
+    assert monitor.highlight[1]=='120733'
+    monitor.highlight=None
+    stacks.stock_number.return_value='OTHER'
+    assert '变化' in ask('你能聚焦到箱号TCKU7341695的箱子吗')
+    assert not monitor.highlight and not panel._history
+    tool=agent_api.production_assistant.TOOL
+    args=agent_api.validate_tool_arguments(tool,dict(question='TCKU7341695在哪'))
+    assert '120733' in panel._dispatch_kit_tool(tool,args)['result']['summary']
+    assert monitor.highlight is None
+    with pytest.raises(ValueError):
+        panel._dispatch_kit_tool(tool,args,active=lambda:True)
+    with pytest.raises(ValueError):
+        agent_api.validate_tool_arguments(tool,dict(args,action='move'))
+
+
 def test_production_report_end_to_end_without_model(offline_panel, tmp_path, monkeypatch):
     from smartport.agent_panel import production_reports
     from smartport.agent_panel.web_bridge import AgentWebBridge
